@@ -17,3 +17,11 @@ export function supabaseEnv(): SupabaseEnv | null {
 }
 
 export const accountsEnabled = (): boolean => supabaseEnv() !== null;
+
+/**
+ * Do these cookie names include a session? Supabase keeps one in
+ * `sb-<project>-auth-token`, in numbered pieces when it is long, and holds a
+ * `…-code-verifier` under the same prefix during a sign-in, which is not one.
+ */
+export const isSession = (names: readonly string[]): boolean =>
+  names.some((name) => /^sb-.+-auth-token(\.\d+)?$/.test(name));

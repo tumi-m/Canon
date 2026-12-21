@@ -50,7 +50,7 @@ export default function CanonList({
 }
 
 function Item({ entry, region }: { entry: Entry; region: Region }) {
-  const offers = offersFor(entry.work.id, region);
+  const offers = offersFor(entry.work, region) ?? [];
   return (
     <article className={styles.item}>
       <a

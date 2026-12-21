@@ -15,7 +15,7 @@
  * Until the API key exists this reads from a seeded table. The shape is the
  * shape the normaliser will return, so M4 replaces the data, not the callers.
  */
-import type { Region } from "./schema";
+import type { Region, Work } from "./schema";
 
 export const ATTRIBUTION = "via JustWatch / TMDB";
 
@@ -44,9 +44,10 @@ export type ProviderId = keyof typeof PROVIDERS;
 
 export type Offer = {
   readonly provider: Provider;
-  /** TMDB's watch page for the title. Never a synthesised provider deep link. */
+  /** TMDB's page for the title, or the piece's own link. Never a synthesised provider deep link. */
   readonly watchUrl: string;
-  readonly attribution: string;
+  /** the credit this offer must be shown with; null when it did not come from TMDB */
+  readonly attribution: string | null;
 };
 
 export const REGIONS = {
@@ -91,33 +92,44 @@ const SEED: Record<string, RegionTable> = {
   miya: { nz: ["rent"], za: ["rent"], jp: ["netflix"], us: ["max", "rent"] },
 };
 
-/** TMDB's watch page — the only link the provider data legitimately supports. */
-function watchUrl(workId: string, region: Region): string {
-  return `https://www.themoviedb.org/search?query=${encodeURIComponent(workId)}&region=${region}`;
+/** What it takes to say where something is: which piece, what it is called, where its link goes. */
+export type Watchable = Pick<Work, "id" | "title" | "url" | "youtubeId">;
+
+/** TMDB's search for the title — the only link the provider data legitimately supports. */
+function watchUrl(title: string, region: Region): string {
+  return `https://www.themoviedb.org/search?${new URLSearchParams({ query: title, region })}`;
 }
 
 /**
- * Offers for a work in a region. An empty array is a first-class state — "not
- * streaming here" is information, not a failure.
+ * Where a piece can be watched from a region: a list, an empty list, or null.
+ *
+ * Empty is an answer — looked, and it is not streaming there. Null is not
+ * knowing, which is where every piece somebody adds starts until M4 can ask
+ * TMDB about it, and saying "not streaming here" about one of those would be
+ * making it up.
+ *
+ * A link to a video on youtube is on youtube. That much is known from the
+ * link itself, so it goes to the video and carries nobody's credit; what came
+ * from TMDB goes to TMDB, with the credit it requires.
  */
-export function offersFor(workId: string, region: Region): readonly Offer[] {
-  const table = SEED[workId];
-  if (!table) return [];
+export function offersFor(work: Watchable, region: Region): readonly Offer[] | null {
+  const table = SEED[work.id];
+  const own: readonly Offer[] = work.youtubeId ? [{ provider: PROVIDERS.youtube, watchUrl: work.url, attribution: null }] : [];
+  if (!table) return own.length ? own : null;
   const ids = table["*"] ?? (isKnownRegion(region) ? table[region] : undefined) ?? [];
-  return ids.map((id) => ({
-    provider: PROVIDERS[id],
-    watchUrl: watchUrl(workId, region),
-    attribution: ATTRIBUTION,
-  }));
+  return [
+    ...own,
+    ...ids
+      .filter((id) => id !== "youtube" || !own.length)
+      .map((id) => ({ provider: PROVIDERS[id], watchUrl: watchUrl(work.title, region), attribution: ATTRIBUTION })),
+  ];
 }
 
-/** Does this work land on any of the services the visitor actually pays for? */
-export function onYourServices(
-  workId: string,
-  region: Region,
-  services: ReadonlySet<string>,
-): boolean {
-  return offersFor(workId, region).some(
-    (offer) => offer.provider.kind === "free" || services.has(offer.provider.id),
-  );
+/** The credit an item owes, if anything on it came from TMDB. */
+export const creditFor = (offers: readonly Offer[] | null): string | null =>
+  offers?.find((offer) => offer.attribution)?.attribution ?? null;
+
+/** Does this piece land on any of the services the visitor actually pays for? */
+export function onYourServices(work: Watchable, region: Region, services: ReadonlySet<string>): boolean {
+  return (offersFor(work, region) ?? []).some((offer) => offer.provider.kind === "free" || services.has(offer.provider.id));
 }

@@ -3,14 +3,17 @@ import { defineConfig, devices } from "@playwright/test";
 const PORT = 3000;
 const baseURL = `http://127.0.0.1:${PORT}`;
 
-/* The same app built a second time with accounts switched on, against a
-   Supabase address with nothing behind it. Enough to prove each way in
-   starts the right provider's sign-in with the right way back — the part
-   this code owns — and that a sign-in that cannot complete says so. */
+/* The same app built a second time with accounts switched on, against the
+   stand-in in tests/stack: PostgREST over a real Postgres holding the real
+   migration, with sessions signed by the test. Google and Apple are not
+   there, which is enough to prove each way in starts the right provider's
+   sign-in, and that a sign-in that cannot complete says so. Without
+   RLS_DATABASE_URL there is nothing behind the address at all, and the tests
+   that need a database say so rather than pass. */
 const ACCOUNTS_PORT = 3001;
 const accountsURL = `http://127.0.0.1:${ACCOUNTS_PORT}`;
-const ACCOUNTS_ENV =
-  "NEXT_DIST_DIR=.next-accounts NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321 NEXT_PUBLIC_SUPABASE_ANON_KEY=e2e-anon-key";
+const supabaseURL = "http://127.0.0.1:54321";
+const ACCOUNTS_ENV = `NEXT_DIST_DIR=.next-accounts NEXT_PUBLIC_SUPABASE_URL=${supabaseURL} NEXT_PUBLIC_SUPABASE_ANON_KEY=e2e-anon-key YOUTUBE_OEMBED_URL=${supabaseURL}/oembed`;
 /* that build points next-env.d.ts at its own directory; it goes back, so a
    test run leaves the working tree as it found it */
 const RESTORE_ENV_TYPES = `node -e "const fs=require('fs'),f='next-env.d.ts';fs.writeFileSync(f,fs.readFileSync(f,'utf8').replace('.next-accounts/','.next/'))"`;
@@ -38,6 +41,13 @@ export default defineConfig({
       url: baseURL,
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,
+    },
+    {
+      command: "node tests/stack/supabase.ts",
+      url: `${supabaseURL}/health`,
+      reuseExistingServer: !process.env.CI,
+      gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 },
+      timeout: 60_000,
     },
     {
       command: `${ACCOUNTS_ENV} npm run build && ${RESTORE_ENV_TYPES} && ${ACCOUNTS_ENV} npm run start -- --port ${ACCOUNTS_PORT}`,

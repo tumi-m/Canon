@@ -36,7 +36,7 @@ export default async function Image({ params }: { params: Promise<{ handle: stri
      still gets a card — the handle on paper — rather than a broken preview. */
   const canon =
     getCanon(handle) ??
-    (await accountCanon(handle).catch((error: unknown) => {
+    (await accountCanon(handle, { asVisitor: false }).catch((error: unknown) => {
       console.error(`no sharing card details for /${handle}:`, error);
       return null;
     }));

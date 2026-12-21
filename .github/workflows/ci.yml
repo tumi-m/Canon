@@ -9,9 +9,24 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # a real postgres for the suites that need one, and the api supabase puts in
+  # front of it: pinned to the build the tests were written against
+  RLS_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+  POSTGREST_VERSION: v13.0.7
+  POSTGREST_SHA256: 4153f81ccc40e7b735edc89cd84b49da25ba27eb37d57c7f6a82c9005a0b762b
+
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services: &postgres
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -24,6 +39,13 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npx playwright install --with-deps chromium
+      - &postgrest
+        name: install postgrest
+        run: |
+          curl -fsSL -o postgrest.tar.xz "https://github.com/PostgREST/postgrest/releases/download/$POSTGREST_VERSION/postgrest-$POSTGREST_VERSION-linux-static-x86-64.tar.xz"
+          echo "$POSTGREST_SHA256  postgrest.tar.xz" | sha256sum --check
+          sudo tar -xJf postgrest.tar.xz -C /usr/local/bin
+          rm postgrest.tar.xz
       - run: npm run test:e2e
       - uses: actions/upload-artifact@v4
         if: failure()
@@ -32,20 +54,11 @@ jobs:
           path: playwright-report/
           retention-days: 7
 
-  # row level security, proved against a real Postgres: the security boundary
-  # is tested where it lives, not in application code
+  # row level security, and the app's own reads and writes, proved against a
+  # real Postgres: the security boundary is tested where it lives
   rls:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
-    env:
-      RLS_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+    services: *postgres
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -53,4 +66,5 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - *postgrest
       - run: npm run test:rls

@@ -262,7 +262,7 @@ function RoomScene({
   const providerFor = useCallback(
     (entry: Entry) =>
       // a draft says so on its own cover, so it is never mistaken for the canon
-      isDraft(entry) ? "draft · this device" : (offersFor(entry.work.id, region)[0]?.provider.name ?? "—"),
+      isDraft(entry) ? "draft · this device" : (offersFor(entry.work, region)?.[0]?.provider.name ?? "—"),
     [region],
   );
 
@@ -1000,7 +1000,7 @@ function RoomScene({
   /** a card in your hands or the big screen up: what is behind is out of reach */
   const covered = covering;
   const openedEntry = opened === null ? undefined : entries[opened];
-  const offers = openedEntry ? offersFor(openedEntry.work.id, region) : [];
+  const offers = openedEntry ? (offersFor(openedEntry.work, region) ?? []) : [];
   const openedThumb = openedEntry ? thumbnailForEntry(openedEntry) : undefined;
 
   return (

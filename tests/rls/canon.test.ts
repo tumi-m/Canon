@@ -1,0 +1,111 @@
+import { createClient } from "@supabase/supabase-js";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Database } from "@/lib/database.types";
+import { newLinkSchema } from "@/lib/drafts";
+import { AlreadyThere, arrange, change, openTo, putOn, readShelf, takeOff, type Client } from "@/lib/shelf";
+import { ANON_KEY, newPerson, sessionFor, startStack, type Person, type Stack } from "../stack/supabase";
+
+/**
+ * Keeping a canon, end to end on the server's side: the app's own functions,
+ * through supabase-js and PostgREST, onto the real migration with row level
+ * security deciding. What a component does with the answers is e2e's to test.
+ */
+let stack: Stack;
+const as = (person?: Person): Client =>
+  createClient<Database>(stack.url, ANON_KEY, {
+    auth: { persistSession: false },
+    ...(person ? { global: { headers: { Authorization: `Bearer ${sessionFor(person).access_token}` } } } : {}),
+  });
+const link = (n: number | string, more: object = {}) =>
+  newLinkSchema.parse({ url: `https://example.com/${n}`, title: `piece ${n}`, why: `because ${n}`, weight: 2, ...more });
+
+beforeAll(async () => {
+  stack = await startStack({ port: 54331, database: "canon_shelf_test", server: process.env.RLS_DATABASE_URL!, postgrest: process.env.POSTGREST ?? "postgrest" });
+}, 30_000);
+afterAll(() => stack?.stop());
+
+describe("keeping a canon", () => {
+  it("puts things on in order, and reads them back as they were written", async () => {
+    const ada = newPerson(stack.database, "ada_reads");
+    const client = as(ada);
+    expect(await readShelf(client, ada.id)).toBeNull();
+
+    const first = await putOn(client, ada.id, link("h1", { runtime: "1hr 47m", weight: 3, highlighted: true }));
+    await putOn(client, ada.id, newLinkSchema.parse({ url: "https://youtu.be/THjekE5p2aw?si=x", title: "second sky", why: "it is", weight: 1 }));
+    const shelf = await readShelf(client, ada.id);
+    expect(shelf?.entries.map((e) => e.work.title)).toEqual(["piece h1", "second sky"]);
+    expect(shelf?.entries[0]).toEqual(first);
+    expect(first).toMatchObject({ why: "because h1", weight: 3, highlighted: true, work: { runtime: "1hr 47m", url: "https://example.com/h1" } });
+    expect(shelf?.entries[1]?.work).toMatchObject({ kind: "youtube", youtubeId: "THjekE5p2aw", url: "https://www.youtube.com/watch?v=THjekE5p2aw" });
+  });
+
+  it("says so when a piece is already there, however it was shared", async () => {
+    const bo = newPerson(stack.database, "bo_twice");
+    await putOn(as(bo), bo.id, link("same"));
+    await expect(putOn(as(bo), bo.id, link("same?utm_source=friend#top"))).rejects.toBeInstanceOf(AlreadyThere);
+  });
+
+  it("keeps one row in the catalogue for a piece two people keep", async () => {
+    const [one, two] = [newPerson(stack.database, "one_of_us"), newPerson(stack.database, "two_of_us")];
+    const [a, b] = await Promise.all([putOn(as(one), one.id, link("shared")), putOn(as(two), two.id, link("shared"))]);
+    expect(a.work.id).toBe(b.work.id);
+    expect(a.id).not.toBe(b.id);
+  });
+
+  it("copes with the first two things arriving at once", async () => {
+    const eve = newPerson(stack.database, "eve_at_once");
+    await Promise.all([putOn(as(eve), eve.id, link("e1")), putOn(as(eve), eve.id, link("e2"))]);
+    expect((await readShelf(as(eve), eve.id))?.entries).toHaveLength(2);
+  });
+
+  it("changes, reorders and takes off, only what is theirs", async () => {
+    const [mine, theirs] = [newPerson(stack.database, "it_is_mine"), newPerson(stack.database, "not_theirs")];
+    const client = as(mine);
+    const kept = [];
+    for (const n of ["a", "b", "c", "d"]) kept.push(await putOn(client, mine.id, link(n)));
+    const ids = kept.map((k) => k.id);
+
+    await arrange(client, mine.id, [ids[3]!, ids[0]!, ids[2]!, ids[1]!]);
+    const titles = async () => (await readShelf(client, mine.id))?.entries.map((e) => e.work.title);
+    expect(await titles()).toEqual(["piece d", "piece a", "piece c", "piece b"]);
+
+    expect(await change(client, ids[0]!, { why: "said better", weight: 3, highlighted: false })).toBe(true);
+    await openTo(client, mine.id, true);
+
+    // a stranger may read it now, and still not touch it
+    const stranger = as(theirs);
+    expect((await readShelf(stranger, mine.id))?.entries.find((e) => e.id === ids[0])?.why).toBe("said better");
+    expect(await change(stranger, ids[0]!, { why: "defaced", weight: 1, highlighted: false })).toBe(false);
+    expect(await takeOff(stranger, ids[0]!)).toBe(false);
+    await expect(arrange(stranger, mine.id, ids)).resolves.toBeUndefined();
+    expect(await titles()).toEqual(["piece d", "piece a", "piece c", "piece b"]);
+
+    expect(await takeOff(client, ids[0]!)).toBe(true);
+    expect(await titles()).toEqual(["piece d", "piece c", "piece b"]);
+  });
+});
+
+describe("who can see it", () => {
+  it("is nobody but its owner until it is opened, and nobody again once it is closed", async () => {
+    const [shy, passer] = [newPerson(stack.database, "shy_at_first"), newPerson(stack.database, "passer_by")];
+    await putOn(as(shy), shy.id, link("secret"));
+    expect(await readShelf(as(), shy.id)).toBeNull();
+    expect(await readShelf(as(passer), shy.id)).toBeNull();
+    // positive control: it is there, for the person whose it is
+    expect(await readShelf(as(shy), shy.id)).toMatchObject({ open: false, entries: [{ why: "because secret" }] });
+
+    await openTo(as(shy), shy.id, true);
+    expect((await readShelf(as(), shy.id))?.entries).toHaveLength(1);
+    await openTo(as(shy), shy.id, false);
+    expect(await readShelf(as(), shy.id)).toBeNull();
+  });
+
+  it("does not let anybody add to somebody else's shelf, or open it", async () => {
+    const [host, guest] = [newPerson(stack.database, "the_host"), newPerson(stack.database, "the_guest")];
+    await putOn(as(host), host.id, link("house"));
+    await expect(putOn(as(guest), host.id, link("graffiti"))).rejects.toThrow();
+    await expect(openTo(as(guest), host.id, true)).rejects.toThrow();
+    expect(await readShelf(as(guest), host.id)).toBeNull();
+    expect((await readShelf(as(host), host.id))?.entries).toHaveLength(1);
+  });
+});

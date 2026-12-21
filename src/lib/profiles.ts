@@ -1,8 +1,10 @@
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import type { User } from "@supabase/supabase-js";
 import type { Profile } from "./schema";
 import { handleSchema } from "./schema";
 import type { ProfileRecord } from "./database.types";
+import { readShelf, type Kept } from "./shelf";
+import { isSession } from "./supabase/env";
 import { publicSupabase, serverSupabase } from "./supabase/server";
 
 /**
@@ -29,28 +31,50 @@ export async function currentAccount(): Promise<Account | null> {
   return { user, profile };
 }
 
+/** A canon, and whether the person looking at it is the person it belongs to. */
+export type AccountCanon = Omit<Profile, "entries"> & {
+  readonly entries: readonly Kept[];
+  /** the owner's side of it — null for everybody else */
+  readonly own: { readonly open: boolean } | null;
+};
+
 /**
- * The canon at a handle that belongs to an account. Its shelves arrive with
- * M3; until then it is the person — name, line, region — and an empty room
- * to start putting things in.
+ * The canon at a handle that belongs to an account, as the person asking may
+ * see it. Which rows come back is row level security's decision, not this
+ * function's: a shelf that is not open to them is simply not there, and the
+ * page says the canon is closed rather than that it is empty.
+ *
+ * Only a visitor with a session costs a question to the auth server; for
+ * everybody else this is one or two reads as nobody in particular.
  */
-export async function accountCanon(handle: string): Promise<Profile | null> {
+export async function accountCanon(handle: string, { asVisitor = true } = {}): Promise<AccountCanon | null> {
   const parsed = handleSchema.safeParse(handle.toLowerCase());
   if (!parsed.success) return null;
-  const supabase = publicSupabase();
+  const supabase = (asVisitor && (await hasSession()) ? await serverSupabase() : null) ?? publicSupabase();
   if (!supabase) return null;
   const { data, error } = await supabase.from("profiles").select("*").eq("handle", parsed.data).maybeSingle();
   // a database that cannot be reached is an outage, not a missing page
   if (error) throw new Error(`could not look up /${parsed.data}: ${error.message}`);
   if (!data) return null;
+
+  const [shelf, viewer] = await Promise.all([
+    readShelf(supabase, data.id),
+    asVisitor && (await hasSession()) ? supabase.auth.getUser().then((r) => r.data.user) : null,
+  ]);
   return {
     handle: data.handle,
     displayName: data.display_name,
     bio: data.bio,
     region: data.region,
-    audience: data.default_audience,
-    entries: [],
+    audience: shelf?.open ? "everyone" : data.default_audience,
+    entries: shelf?.entries ?? [],
+    own: viewer?.id === data.id ? { open: shelf?.open ?? data.default_audience === "everyone" } : null,
   };
+}
+
+/** Is there a session cookie at all? Not whether it is any good: only whether it is worth asking. */
+async function hasSession(): Promise<boolean> {
+  return isSession((await cookies()).getAll().map(({ name }) => name));
 }
 
 /**

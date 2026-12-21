@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { allHandles, getCanon } from "@/lib/canon";
-import type { Profile } from "@/lib/schema";
-import { accountCanon } from "@/lib/profiles";
+import { accountCanon, type AccountCanon } from "@/lib/profiles";
+import type { Entry } from "@/lib/schema";
 import AccountLink from "@/components/AccountLink";
 import { isKnownRegion, PROVIDERS, regionName } from "@/lib/availability";
 import { formatMinutes, totalMinutes } from "@/lib/runtime";
@@ -23,8 +23,9 @@ export function generateStaticParams(): Params[] {
 }
 
 /** A seed canon, or the canon of the account that claimed this handle. */
-async function canonAt(handle: string): Promise<Profile | null> {
-  return getCanon(handle) ?? (await accountCanon(handle));
+async function canonAt(handle: string): Promise<(Omit<AccountCanon, "entries"> & { entries: readonly Entry[] }) | null> {
+  const seed = getCanon(handle);
+  return seed ? { ...seed, own: null } : accountCanon(handle);
 }
 
 export async function generateMetadata({

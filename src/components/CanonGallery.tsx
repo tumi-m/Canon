@@ -24,7 +24,7 @@ export default function CanonGallery({
     <div className={styles.wall}>
       {entries.map((entry, i) => {
         const art = thumbnailForEntry(entry);
-        const offers = offersFor(entry.work.id, region);
+        const offers = offersFor(entry.work, region) ?? [];
         return (
           <a
             key={entry.work.id}

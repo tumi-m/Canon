@@ -2,14 +2,9 @@
 
 import Link from "next/link";
 import { useSyncExternalStore } from "react";
-import { accountsEnabled } from "@/lib/supabase/env";
+import { accountsEnabled, isSession } from "@/lib/supabase/env";
 
-/** A session is a cookie Supabase sets; the one held during a sign-in is not a session yet. */
-const hasSession = () =>
-  document.cookie.split(/;\s*/).some((pair) => {
-    const name = pair.split("=")[0] ?? "";
-    return name.startsWith("sb-") && name.includes("-auth-token") && !name.includes("code-verifier");
-  });
+const hasSession = () => isSession(document.cookie.split(/;\s*/).map((pair) => pair.split("=")[0] ?? ""));
 const unchanging = () => () => {};
 
 /**

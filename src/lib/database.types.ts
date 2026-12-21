@@ -11,6 +11,8 @@
  */
 export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
 
+type Audience = "private" | "invited" | "household" | "everyone";
+
 type ProfileRow = {
   id: string;
   handle: string;
@@ -18,20 +20,69 @@ type ProfileRow = {
   bio: string;
   region: string;
   theme: Json;
-  default_audience: "private" | "invited" | "household" | "everyone";
+  default_audience: Audience;
   created_at: string;
+};
+
+type WorkRow = {
+  id: string;
+  kind: "youtube" | "film" | "tv" | "article" | "music" | "other";
+  title: string;
+  canonical_url: string;
+  external_ids: Json;
+  runtime: string | null;
+  created_at: string;
+};
+
+type ShelfRow = {
+  id: string;
+  owner_id: string;
+  name: string;
+  slug: string;
+  audience: Audience;
+  opens_at: string | null;
+  capsule_message: string | null;
+  created_at: string;
+};
+
+type EntryRow = {
+  id: string;
+  shelf_id: string;
+  work_id: string;
+  why: string;
+  weight: number;
+  highlighted: boolean;
+  position: number;
+  created_at: string;
+};
+
+/** A table whose `Needed` columns must be given on insert; the rest have defaults. */
+type Table<Row, Needed extends keyof Row, Relationships extends unknown[] = []> = {
+  Row: Row;
+  Insert: Pick<Row, Needed> & Partial<Omit<Row, Needed>>;
+  Update: Partial<Row>;
+  Relationships: Relationships;
+};
+
+type Points<Name extends string, Column extends string, To extends string> = {
+  foreignKeyName: Name;
+  columns: [Column];
+  isOneToOne: false;
+  referencedRelation: To;
+  referencedColumns: ["id"];
 };
 
 export type Database = {
   public: {
     Tables: {
-      profiles: {
-        Row: ProfileRow;
-        Insert: Pick<ProfileRow, "id" | "handle" | "display_name"> &
-          Partial<Omit<ProfileRow, "id" | "handle" | "display_name">>;
-        Update: Partial<ProfileRow>;
-        Relationships: [];
-      };
+      profiles: Table<ProfileRow, "id" | "handle" | "display_name">;
+      works: Table<WorkRow, "kind" | "title" | "canonical_url">;
+      shelves: Table<ShelfRow, "owner_id" | "name" | "slug", [Points<"shelves_owner_id_fkey", "owner_id", "profiles">]>;
+      entries: Table<
+        EntryRow,
+        "shelf_id" | "work_id" | "why",
+        [Points<"entries_shelf_id_fkey", "shelf_id", "shelves">, Points<"entries_work_id_fkey", "work_id", "works">]
+      >;
     };
     Views: { [_ in never]: never };
     Functions: { [_ in never]: never };

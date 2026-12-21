@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
-import { supabaseEnv } from "@/lib/supabase/env";
+import { isSession, supabaseEnv } from "@/lib/supabase/env";
 
 /**
  * Keeps a signed-in session alive: an access token lasts an hour, and this
@@ -13,7 +13,7 @@ import { supabaseEnv } from "@/lib/supabase/env";
  */
 export async function middleware(request: NextRequest) {
   const env = supabaseEnv();
-  const session = request.cookies.getAll().some(({ name }) => name.startsWith("sb-") && name.includes("-auth-token"));
+  const session = isSession(request.cookies.getAll().map(({ name }) => name));
   if (!env || !session) return NextResponse.next({ request });
 
   let response = NextResponse.next({ request });
