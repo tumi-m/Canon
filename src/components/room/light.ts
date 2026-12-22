@@ -39,7 +39,7 @@ const GRID = {
   max: SHELL.max.clone().addScalar(-INSET),
 };
 /** Where the room is photographed from for its reflections. */
-const EYE = new THREE.Vector3(60, 0, -330);
+export const EYE = new THREE.Vector3(60, 0, -330);
 
 /** three.js coordinates of a probe. */
 export const probeAt = (x: number, y: number, z: number, out = new THREE.Vector3()) =>
@@ -486,8 +486,10 @@ function onePixel(r: number, g: number, b: number): THREE.DataTexture {
 }
 
 export type RoomLight = {
-  /** put every lit material under `root` in this light */
+  /** put every lit material under `root` in this light: the room once it is built, and after that whatever is brought into it */
   light(root: THREE.Object3D): void;
+  /** a material that is going: it has no more reflections to be given */
+  forget(material: THREE.Material): void;
   /** photograph the room for its own reflections: once built, and when what lights it changes */
   photograph(scene: THREE.Scene): void;
   /** readings per shadow: more is smoother */
@@ -551,9 +553,12 @@ export function createRoomLight(
   return {
     light(root) {
       /* what a card must be able to hold in one drawing, less the reflections,
-         the bounced light and a shadow map for every lamp */
+         the bounced light and a shadow map for every lamp in the room, whatever
+         corner of it was asked about */
       let slots = renderer.capabilities.maxTextures - 2;
-      root.traverse((object) => {
+      let room = root;
+      while (room.parent) room = room.parent;
+      room.traverse((object) => {
         if ((object as THREE.Light).isLight && object.castShadow) slots--;
       });
       const shared = SLOTS.slice(0, Math.max(0, slots));
@@ -580,6 +585,9 @@ export function createRoomLight(
         material.envMap = reflections.texture;
         material.needsUpdate = true;
       });
+    },
+    forget(material) {
+      lit.delete(material as THREE.MeshStandardMaterial);
     },
     /* Each side is taken on the same kind of film as every frame after it, four
        samples a pixel and squeezed, and printed onto the cube from there. A

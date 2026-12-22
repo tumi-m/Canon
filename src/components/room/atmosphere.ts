@@ -32,6 +32,8 @@ export type HomeAnchors = {
   readonly fireOut: THREE.Vector3;
   /** world y of the lintel: where the chimney takes the embers */
   readonly fireTop: number;
+  /** what the mug and the candles are standing on, if it can be moved: they are measured from it, and go where it goes */
+  readonly on?: THREE.Object3D;
   /** the rim of the mug on the coffee table */
   readonly mug: THREE.Vector3;
   /** the wicks that are lit */
@@ -682,10 +684,11 @@ export function buildAir(options: {
       varying float vSeed;
       varying float vDistance;
       void main() {
-        vec3 toEye = cameraPosition - centre;
+        vec3 foot = (modelMatrix * vec4(centre, 1.0)).xyz;
+        vec3 toEye = cameraPosition - foot;
         toEye.y = 0.0;
         vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), normalize(toEye + vec3(1e-4, 0.0, 0.0))));
-        vec3 world = centre + right * corner.x * extent.x + vec3(0.0, corner.y * extent.y, 0.0);
+        vec3 world = foot + right * corner.x * extent.x + vec3(0.0, corner.y * extent.y, 0.0);
         vUv = vec2(corner.x * 2.0, corner.y);
         vSeed = seed;
         vec4 view = viewMatrix * vec4(world, 1.0);
@@ -721,6 +724,9 @@ export function buildAir(options: {
       );
       mesh.layers.set(AIR);
       mesh.frustumCulled = false;
+      // asked as it is drawn: whatever they stand on may be in somebody's arms
+      const { on } = anchors;
+      if (on) mesh.onBeforeRender = () => void mesh.matrixWorld.copy(on.matrixWorld);
       group.add(mesh);
     };
     const shapes = /* glsl */ `

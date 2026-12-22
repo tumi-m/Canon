@@ -22,6 +22,11 @@ import { billet, buildHearth, MOUTH } from "./hearth";
  * you see and what you bump into are the same thing. The pieces themselves
  * are scans of real ones (scans.ts); one that never arrived stands under a
  * dust sheet, because there is still something there to walk into.
+ *
+ * Whatever somebody might want somewhere else is one object, with everything
+ * that goes with it inside: its cushions, its cups, the light of its lamp.
+ * `userData.movable` says which, and scene.ts moves them (world.ts knows where
+ * to). Nothing of theirs may be put in the scene itself, or it stays behind.
  */
 
 /** world.ts is +y down; three.js is +y up. See scene.ts. */
@@ -52,6 +57,13 @@ function standing(piece: Furnishing): THREE.Group {
   const group = new THREE.Group();
   group.position.set(piece.x, FLOOR, piece.z);
   group.rotation.y = (piece.rot * Math.PI) / 180;
+  return group;
+}
+
+/** The same, for something that can be picked up and stood somewhere else. */
+function movable(piece: Furnishing): THREE.Group {
+  const group = standing(piece);
+  group.userData["movable"] = piece.key;
   return group;
 }
 
@@ -118,7 +130,7 @@ export function buildHome(
   /** a scan at a furnishing's spot, or a sheet over the shape of one */
   const furnish = (key: Furnishing["key"], model: THREE.Group | null, height: number) => {
     const spot = piece(key);
-    const group = standing(spot);
+    const group = movable(spot);
     group.add(model ?? put(slab(spot.width * 0.9, height, spot.depth * 0.9, { ease: 24 }), oatmeal, 0, height / 2, 0));
     scene.add(group);
     return group;
@@ -232,15 +244,14 @@ export function buildHome(
   bulb.position.set(0, bulbY, 0);
   side.add(bulb);
   weld(side);
-  side.updateMatrixWorld(true);
   // a pool of warm light low in the room: the light a home is actually lit by
-  const lamp = bareLamp({ colour: "#ffc585", candela: 620_000, at: side.localToWorld(new THREE.Vector3(0, bulbY, 0)), size: 11, map: 1024 });
+  const lamp = bareLamp({ colour: "#ffc585", candela: 620_000, at: new THREE.Vector3(0, bulbY, 0), size: 11, map: 1024 });
   lamp.shadow.camera.near = 12;
-  scene.add(lamp);
+  side.add(lamp);
   // and what comes through the cloth: a tenth of it, and it throws no shadow anybody could find the edge of
   const through = new THREE.PointLight(new THREE.Color("#ffab5e"), 85_000, 900, 2);
   through.position.copy(lamp.position);
-  scene.add(through);
+  side.add(through);
 
   /* ---------- the fireplace ---------- */
   const fireSpot = piece("fireplace");
@@ -310,8 +321,8 @@ export function buildHome(
 
   /* ---------- plants ---------- */
   furnish("plant-window", scans.model("plant", 1.95), 90);
-  const leafy = furnish("plant-sofa", scans.model("plant", 1.25), 60);
-  leafy.rotation.y = 2.1;
+  // the same plant with its other side to you: it is turned in its place, whichever way its place is turned
+  furnish("plant-sofa", scans.model("plant", 1.25), 60).children[0]!.rotation.y = 2.1;
 
   /* ---------- the window, with the night in it ----------
      A field under a moon, wrapped round outside the way the world is, so the
@@ -365,6 +376,7 @@ export function buildHome(
      lamp stands out there as far behind the pane as it is in front of it, and
      slides against the trees the way it should when you walk. Twice, a finger
      apart, because a pane has two faces. */
+  const ghosts: { again: THREE.Object3D; off: number }[] = [];
   const glass = new THREE.Group();
   glass.name = "the glass in the window";
   const mirrored = new THREE.Group();
@@ -377,7 +389,7 @@ export function buildHome(
   const bulbGhost = ghost(p.light, 0.3, keep(softSpot()));
   for (const [off, dim] of [[0, 1], [5, 0.45]] as const) {
     const again = new THREE.Mesh(shadeShape, dim === 1 ? clothGhost : keep(Object.assign(clothGhost.clone(), { color: clothGhost.color.clone().multiplyScalar(dim) })));
-    drum.getWorldPosition(again.position).add(new THREE.Vector3(off, off * 0.4, 0));
+    ghosts.push({ again, off });
     mirrored.add(again);
     for (const l of world.lamps) {
       const lit = new THREE.Mesh(new THREE.PlaneGeometry(170, 78), bulbGhost);
@@ -387,6 +399,11 @@ export function buildHome(
     }
   }
   glass.add(mirrored);
+  /** the lamp in the glass is wherever the lamp is */
+  const reflect = () => {
+    for (const { again, off } of ghosts) drum.getWorldPosition(again.position).add(new THREE.Vector3(off, off * 0.4, 0));
+  };
+  reflect();
   // and the pane itself, which is never quite clean
   const pane = new THREE.Mesh(new THREE.PlaneGeometry(win.width - 40, win.height - 40), ghost("#c08a58", 0.0045));
   pane.position.set(win.x, wy, sash + 1);
@@ -589,29 +606,32 @@ export function buildHome(
   /* ---------- rugs ---------- */
   const binding = keep(finished(scans, "linen", { colour: "#3a2018", relief: 2.4 }));
   const warp = keep(finished(scans, "linen", { colour: "#b8a27c", relief: 2 }));
-  const edges: THREE.Object3D[] = [];
   home.rugs.forEach((r, i) => {
     const pattern = keep(rugTexture(i === 0 ? p.rugA : p.rugB, i === 0 ? "#1d2c3a" : "#3a2a20", r.width / r.depth, 40 + i));
     pattern.repeat.set(METRE / r.width, METRE / r.depth);
     pattern.offset.set(0.5, 0.5);
     const wool = keep(finished(scans, "carpet", { colour: p.rugA, pattern, relief: 1.5 }));
     const rug = layRug(r.width, r.depth, 40 + i, { wool, binding, warp });
-    rug.position.set(r.x, FLOOR + i * 0.4, r.z);
+    rug.position.y = i * 0.4;
     // nobody has ever put a rug down square
     rug.rotation.y = [0.006, -0.014, 0.017][i % 3]!;
-    scene.add(rug);
-    edges.push(...rug.children.filter((c) => (c as THREE.Mesh).material !== wool));
+    const spread = new THREE.Group().add(rug);
+    spread.position.set(r.x, FLOOR, r.z);
+    spread.userData["movable"] = `rug-${i}`;
+    scene.add(spread);
   });
-  weld(scene, edges);
 
-  table.updateMatrixWorld(true);
+  candles.updateMatrix();
   const anchors: HomeAnchors = {
     fire: fire.localToWorld(new THREE.Vector3(0, 30, back + 72)),
     fireAcross: new THREE.Vector3(1, 0, 0).applyQuaternion(fire.quaternion),
     fireOut: new THREE.Vector3(0, 0, 1).applyQuaternion(fire.quaternion),
     fireTop: FLOOR + MOUTH.h,
-    mug: table.localToWorld(new THREE.Vector3(cup.x, TABLETOP + 17, cup.z)),
-    candles: scans.model("candelabra") ? WICKS.map(([x, y]) => candles.localToWorld(new THREE.Vector3(x * METRE * 1.3, y * METRE * 1.3 + 3.4, 0))) : [],
+    on: table,
+    mug: new THREE.Vector3(cup.x, TABLETOP + 17, cup.z),
+    candles: scans.model("candelabra")
+      ? WICKS.map(([x, y]) => new THREE.Vector3(x * METRE * 1.3, y * METRE * 1.3 + 3.4, 0).applyMatrix4(candles.matrix))
+      : [],
     moon: moonFrom,
     moonAt,
     moonCone: [moon.angle, moon.angle * (1 - moon.penumbra)],
@@ -630,6 +650,7 @@ export function buildHome(
     glass,
     tick(t) {
       tell();
+      reflect();
       if (still) return;
       // a fire never burns the same way twice: sums of unrelated sines
       const flicker = Math.sin(t * 9.1) * 0.5 + Math.sin(t * 13.7 + 1.3) * 0.3 + Math.sin(t * 4.3) * 0.2;
@@ -658,7 +679,7 @@ export function buildHome(
  * anything. It is there because a wall with nothing on it is a wall nobody has
  * lived with.
  */
-export function dressDen(scene: THREE.Scene, scans: Scans, keep: Keep): void {
+export function dressDen(scene: THREE.Scene, world: World, scans: Scans, keep: Keep): void {
   /* The bounced light is measured at points an arm's length apart, and the side
      of a sofa nobody's lamp reaches falls between them: it came out as black as
      a hole. This is the last of it, the light that has been round the room twice. */
@@ -705,10 +726,11 @@ export function dressDen(scene: THREE.Scene, scans: Scans, keep: Keep): void {
   const behind = wall(0, G.frontZ, Math.PI);
   for (const [x, y, w, h, n, roll] of [[470, 340, 108, 140, 3, -0.006], [622, 348, 84, 110, 1, 0.01]] as const) hang(behind, -x, y, w, h, n, roll);
 
-  /* ---------- the lamp by the wireless ---------- */
-  const lampAt = new THREE.Vector3(-1000, FLOOR + 164, -894);
-  const stand = new THREE.Matrix4().makeTranslation(lampAt.x, lampAt.y, lampAt.z);
-  add(turned([[0, 0], [15, 0], [15.5, 2], [8, 4.5], [3.4, 9], [3, 18], [5.2, 23], [3, 28], [2.4, 46], [0, 47]], 28), brass, stand);
+  /* ---------- the lamp by the wireless ----------
+     It stands on the console, and says so: see movable. */
+  const lampAt = new THREE.Vector3(114, 164, 3);
+  const beside = movable(world.home!.furniture.find((f) => f.key === "console")!);
+  beside.add(put(turned([[0, 0], [15, 0], [15.5, 2], [8, 4.5], [3.4, 9], [3, 18], [5.2, 23], [3, 28], [2.4, 46], [0, 47]], 28), brass, lampAt.x, lampAt.y, lampAt.z));
   const small = keep(
     finished(scans, "linen", { colour: "#b98f5a", relief: 2, extra: { emissive: new THREE.Color("#ff9c46"), emissiveMap: keep(shadeGlow()), emissiveIntensity: 0.85, side: THREE.DoubleSide } }),
   );
@@ -721,8 +743,9 @@ export function dressDen(scene: THREE.Scene, scans: Scans, keep: Keep): void {
   const bulb = new THREE.Mesh(new THREE.SphereGeometry(4.5, 14, 10), keep(lightSource("#ffcf96", 8)));
   bulb.position.set(lampAt.x, lampAt.y + 56, lampAt.z);
   const glow = new THREE.PointLight(new THREE.Color("#ffb468"), 78_000, 900, 2);
-  glow.position.copy(bulb.position).add(new THREE.Vector3(14, 0, 0));
-  scene.add(cap, bulb, glow);
+  glow.position.copy(bulb.position).add(new THREE.Vector3(0, 0, 14));
+  beside.add(cap, bulb, glow);
+  scene.add(beside);
 
   /* ---------- by the door ----------
      A bracket with the same small shade on it, to find your hat by. */

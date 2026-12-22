@@ -9,7 +9,7 @@ import { isDraft } from "@/lib/drafts";
 import type { Entry } from "@/lib/schema";
 import { draw as spineOf } from "@/lib/spine";
 import { channelsFrom, MISSING, posterForEntry, thumbnailForEntry } from "@/lib/youtube";
-import { G, GAP, hash, lensFor, SET, type Accepts, type Unit, type World } from "./world";
+import { G, GAP, hash, lensFor, reach, SET, type Accepts, type Unit, type World } from "./world";
 import type { Palette, Venue } from "./venues";
 import {
   boardTexture,
@@ -32,9 +32,11 @@ import { mirrors, satin } from "./vault";
 import { axminster, coveLight } from "./cinema";
 import { AIR, buildAir, type Air } from "./atmosphere";
 import type { Quality } from "./pace";
-import { coneLamp, createRoomLight, EXPAND, flatBounce, type RoomLight } from "./light";
+import { coneLamp, createRoomLight, EXPAND, EYE, flatBounce, type RoomLight } from "./light";
 import { finished, newBatch, put, rod, sheet, slab, turned, weld } from "./joinery";
 import { METRE, NO_SCANS, type Scans } from "./scans";
+import { onStand, onWall, type Bench, type Piece } from "./placed";
+import { createArms } from "./carry";
 
 /**
  * The room, on the GPU.
@@ -144,6 +146,38 @@ export type Stage = {
    * ray then passed behind it, let it go, and caught it again as it slid home.
    */
   atRest<T>(ask: () => T): T;
+  /**
+   * Everything that can be stood somewhere else, by what it is called: "sofa",
+   * "crate", "rug-0". Each is one object with its origin on the floor under it
+   * and everything of its own inside it, so moving it is setting its x, its z
+   * and its turn. Then say `settled`.
+   */
+  readonly movables: ReadonlyMap<string, THREE.Object3D>;
+  /**
+   * Put everything where this world has it, and settle: the furniture, and the
+   * pieces that are off their shelves. It has to be a world of the same pieces
+   * as the room was built with, and the room has to have been built as it came,
+   * with nothing moved: a piece that was already out has no place kept for it
+   * on its shelf, and nothing to go back there.
+   */
+  arrange(world: World): void;
+  /** what `arrange` has out of its place, by which entry it is */
+  readonly pieces: ReadonlyMap<number, Piece>;
+  /** something has moved, and is staying there: its shadow, what the varnish reflects and the stills are all of how it was */
+  settled(): void;
+  /**
+   * What is in somebody's arms, or null once it is put down. It is a stop
+   * brighter, its shadow is gone from where it was, and a lamp in it goes on
+   * shining from wherever it has got to.
+   */
+  carry(thing: THREE.Object3D | null): void;
+  /**
+   * A piece out on its own: its case on a stand, or a print of it in a frame.
+   * It is in the room from now on, at the origin until its `object` is put
+   * somewhere, and its artwork arrives by itself. `hit` is what it says when
+   * it is pointed at. `dispose` takes it out again.
+   */
+  bring(entry: Entry, mount: Piece["mount"], hit?: Hit): Piece;
   resize(width: number, height: number, dpr: number): void;
   /**
    * Advance everything that moves on its own: dust in the lamplight, the
@@ -581,6 +615,22 @@ function fabricOf(venue: Venue, scans: Scans, keep: <T extends { dispose(): void
   }
 }
 
+/**
+ * Where a world has each thing that can be moved. A rug has not been turned
+ * unless it says so.
+ */
+function standsIn(world: World): ReadonlyMap<string, { readonly x: number; readonly z: number; readonly rot: number }> {
+  const { capsule, home, units, movable } = world as World & { readonly movable?: readonly { readonly key: string; readonly x: number; readonly z: number; readonly rot: number }[] };
+  // one that says for itself what can be moved is taken at its word
+  if (movable) return new Map(movable.map((thing) => [thing.key, thing]));
+  return new Map([
+    ...(home?.furniture ?? []).map(({ key, x, z, rot }) => [key as string, { x, z, rot }] as const),
+    ...(home?.rugs ?? []).map((rug, i) => [`rug-${i}`, { rot: 0, ...rug }] as const),
+    ...units.filter((u) => u.furniture === "crate").map((u) => ["crate", { x: u.fx, z: u.fz, rot: u.rot }] as const),
+    ["capsule", { x: capsule.fx, z: capsule.fz, rot: capsule.rot }] as const,
+  ]);
+}
+
 /** Ease a value toward a target at a rate that does not depend on frame rate. */
 const approach = (from: number, to: number, rate: number, dt: number) =>
   to + (from - to) * Math.exp(-rate * dt);
@@ -607,10 +657,11 @@ export function buildStage(
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  /* Nothing that casts a shadow here ever moves — the shelves are furniture,
-     the lamps hang still. A bare lamp's shadow is a cube map, six extra
-     renders of the whole scene every frame to redraw shadows identical to the
-     last ones. They are drawn once, on the first frame, and kept. */
+  /* Nothing that casts a shadow here moves by itself — the shelves are
+     furniture, the lamps hang still. A bare lamp's shadow is a cube map, six
+     extra renders of the whole scene every frame to redraw shadows identical
+     to the last ones. They are drawn once, on the first frame, and kept until
+     somebody picks something up or puts it down: see carry.ts. */
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
   // AgX, printed: see light.ts
@@ -645,7 +696,7 @@ export function buildStage(
   scene.add(floor);
   if (venue.id === "den") {
     scene.add(layBoards(scans, p.floor, keep));
-    dressDen(scene, scans, keep);
+    dressDen(scene, world, scans, keep);
   }
 
   // a furnished room lays its own rugs where its furniture is
@@ -754,6 +805,8 @@ export function buildStage(
 
   /* ---------- shelves and sleeves ---------- */
   const targets: THREE.Object3D[] = [];
+  /** what can be picked up and stood somewhere else: the ones built here first, and the rest once everything is */
+  const movables = new Map<string, THREE.Object3D>();
   /** cases and framed pictures → the artwork we would like on each, once it arrives */
   const pending: { material: THREE.MeshStandardMaterial; entry: Entry; paint(image?: HTMLImageElement): THREE.Texture }[] = [];
   // a case's five sides are the cloth it is bound in, whichever that is
@@ -809,7 +862,18 @@ export function buildStage(
     group.position.set(unit.fx, up(unit.fy), unit.fz);
     group.rotation.y = (unit.rot * Math.PI) / 180;
     group.rotation.x = up(unit.tilt * Math.PI) / 180;
-    scene.add(group);
+    // the pile goes where its table goes. a crate can be picked up, so its origin is under it, on the floor
+    const table = unit.furniture === "table" && scene.children.find((o) => ["coffee-table", "reading-table"].includes(o.userData["movable"]));
+    if (table) table.attach(group);
+    else if (unit.furniture === "crate") {
+      const stood = new THREE.Group();
+      stood.position.set(unit.fx, up(G.floorY), unit.fz);
+      stood.rotation.y = group.rotation.y;
+      movables.set("crate", stood);
+      group.position.set(0, G.floorY - unit.fy, 0);
+      group.rotation.y = 0;
+      scene.add(stood.add(group));
+    } else scene.add(group);
 
     /* The shelf's name board, and the place to add to it. A bookcase's is on
        the cupboard under it — there is no headroom above one — and a crate's
@@ -870,7 +934,7 @@ export function buildStage(
         const i = Math.floor(nth / piles);
         const aside = piles === 1 ? 0 : nth % 2 ? 46 : -46;
         const turn = (((hash(sleeve.key) % 31) - 15) / piles) * (Math.PI / 180);
-        mesh.position.set(aside + Math.sin(i * 2.1) * (10 / piles), Math.cos(i * 1.7) * 8, 11 + i * 22.5);
+        mesh.position.set(aside + Math.sin(i * 2.1) * (10 / piles), Math.cos(i * 1.7) * 8, 11 + i * PILED);
         mesh.rotation.z = turn;
       } else {
         // put back by hand: none of them is quite in line, or quite square
@@ -1060,6 +1124,7 @@ export function buildStage(
   capsule.add(label, wax);
   capsule.position.set(place.fx, up(G.floorY), place.fz);
   capsule.rotation.y = (place.rot * Math.PI) / 180;
+  movables.set("capsule", capsule);
   capsule.userData["hit"] = {
     kind: "capsule",
     key: "__capsule",
@@ -1075,9 +1140,10 @@ export function buildStage(
      standing on it, each with its why written on a card beside it. */
   const moulding = keep(finished(scans, "walnut", { colour: "#3c281c", rough: 0.6 }));
   const mount = keep(new THREE.MeshStandardMaterial({ color: "#ece4d2", roughness: 0.95 }));
+  const bench: Bench = { scans, keep, fine, banded, printed: { color: STOCK, specularIntensity: PRINT }, weaveAt, binding, walnut: moulding };
   for (const locus of world.loci) {
     const entry = entries[locus.entry];
-    if (!entry) continue;
+    if (!entry || locus.put) continue;
     const { width: w, height: h } = locus;
     const group = new THREE.Group();
     group.position.set(locus.x, up(locus.y), locus.z);
@@ -1140,12 +1206,55 @@ export function buildStage(
     scene.add(group);
   }
 
+  /* ---------- what can be moved ----------
+     The crate and the capsule, and whatever else in the room says it is
+     something somebody could pick up. If two objects say they are the same
+     thing, the second belongs to the first and goes with it: a building's own
+     file can bolt what it likes to the capsule, or stand the crate on wheels. */
+  const marked: THREE.Object3D[] = [];
+  scene.traverse((object) => void (typeof object.userData["movable"] === "string" && marked.push(object)));
+  for (const object of marked) {
+    const key = object.userData["movable"] as string;
+    const thing = movables.get(key);
+    if (thing) thing.attach(object);
+    else movables.set(key, object);
+  }
+  for (const [key, thing] of movables) thing.userData["movable"] = key;
+  /* The crate's name board had nothing holding it up, and now you can walk
+     right round it. This is its stake, down among the records. It is cut last,
+     or every plank after it would come from further along the tree. */
+  const box = world.units.find((u) => u.furniture === "crate");
+  if (box && !fitted) movables.get("crate")!.add(put(slab(16, 64, 3, { ease: 0.8 }), crateMat, 0, G.floorY - box.fy + box.height / 2 + 6, depthOf(box) / 2 - 11.5));
+  // one rug on top of another lies on it, and not in it
+  const RUGS_DEEP = 3.6;
+  const stand = (to: World) => {
+    const rugs: { x: number; z: number; dx: number; dz: number; lies: number }[] = [];
+    for (const [key, { x, z, rot }] of standsIn(to)) {
+      const thing = movables.get(key);
+      if (!thing) continue;
+      const rug = to.home?.rugs[Number(/^rug-(\d+)$/.exec(key)?.[1] ?? NaN)];
+      const over = rug && { x, z, ...reach(rug.width, rug.depth, rot) };
+      const lies = over ? Math.max(0, ...rugs.map((r) => (Math.abs(r.x - x) < r.dx + over.dx && Math.abs(r.z - z) < r.dz + over.dz ? r.lies + RUGS_DEEP : 0))) : 0;
+      if (over) rugs.push({ ...over, lies });
+      thing.position.set(x, up(G.floorY) + lies, z);
+      thing.rotation.set(0, (rot * Math.PI) / 180, 0);
+    }
+  };
+
+  stand(world);
+
   /* Everything is built: put it all in the room's light, and photograph the
      room for its own reflections. */
   light.light(scene);
   let photographed = false;
 
   let version = 0;
+  const arms = keep(createArms(renderer, scene));
+  const settled = () => {
+    arms.settle();
+    photographed = false;
+    version++;
+  };
   let quality: Quality = 0;
 
   /* ---------- artwork, once it loads ---------- */
@@ -1165,15 +1274,16 @@ export function buildStage(
       image.onerror = () => done(null);
       image.src = src;
     });
-  for (const { material, entry, paint } of pending) {
+  const dress = ({ material, entry, paint }: (typeof pending)[number], over: () => boolean) => {
     const show = (image: HTMLImageElement) => {
-      if (disposed) return;
+      if (over()) return;
       material.map?.dispose();
       material.map = paint(image);
+      arms.relit();
       version++;
     };
     const src = thumbnailForEntry(entry);
-    if (!src) continue;
+    if (!src) return;
     awaited++;
     // a thumbnail that never arrives simply leaves the drawn cover in place
     void fetched(src).then(async (image) => {
@@ -1181,17 +1291,56 @@ export function buildStage(
       // the last of them: what a varnished shelf reflects has changed colour
       if (--awaited === 0 && quality > 0) photographed = false;
       // then the one worth standing in front of, where there is one
-      const poster = image && !plain && !disposed ? posterForEntry(entry) : null;
+      const poster = image && !plain && !over() ? posterForEntry(entry) : null;
       const large = poster && (await fetched(poster));
       if (large) show(large);
     });
-  }
+  };
+  for (const one of pending) dress(one, () => disposed);
+
+  /* ---------- pieces somebody put somewhere ---------- */
+  const out = new Set<Piece>();
+  let carried: THREE.Object3D | null = null;
+  const bring: Stage["bring"] = (entry, mount, hit) => {
+    const made = (mount === "wall" ? onWall : onStand)(bench, entry);
+    const { object } = made;
+    if (hit) object.userData["hit"] = hit;
+    scene.add(object);
+    light.light(object);
+    targets.push(object);
+    let taken = false;
+    const piece: Piece = {
+      ...made,
+      dispose() {
+        if (taken) return;
+        taken = true;
+        if (carried === object) arms.take((carried = null));
+        out.delete(piece);
+        targets.splice(targets.indexOf(object), 1);
+        for (const material of made.own) {
+          light.forget(material);
+          arms.forget(material);
+        }
+        made.dispose();
+        version++;
+      },
+    };
+    out.add(piece);
+    dress(made, () => disposed || taken);
+    version++;
+    return piece;
+  };
 
   let lifted: Case | null = null;
   /** the piece that is in somebody's hands, and not here */
   let taken: Case | null = null;
   /** cases still on their way out or back */
   const moving = new Set<Case>();
+  /** cases whose piece has been put somewhere else: there is a gap for each, kept for when it comes back */
+  const away = new Set<Case>();
+  /** where each piece is when nobody has moved it. one that changed you is in the pile as well as on its shelf */
+  const homes = [...cases.values()];
+  const isOf = (one: Case) => (one.mesh.userData["hit"] as Hit).entry!;
   let screenOn = false;
 
   /** which case that is, if it is one that comes out: the ray lands on its front, its sides or the air round it */
@@ -1211,7 +1360,7 @@ export function buildStage(
     const { mesh, way, pile } = one;
     if (!way || !pile) return;
     mesh.parent!.worldToLocal(eye.copy(camera.position)).sub(mesh.position).setZ(0).normalize();
-    way.copy(eye).setZ(pile.some((that) => liesOn(that, one)) ? 0 : 0.5);
+    way.copy(eye).setZ(pile.some((that) => !away.has(that) && liesOn(that, one)) ? 0 : 0.5);
   };
 
   /** put it where it has got to, lit as it would be there */
@@ -1260,6 +1409,80 @@ export function buildStage(
     one.shade = shade;
   };
 
+  /** a pile with some of it gone comes down on what is left. `gone` is what is not on it now */
+  const restack = (gone: (one: Case) => boolean) => {
+    for (const one of cases.values()) {
+      if (!one.pile) continue;
+      const sits = one.high - PILED * one.pile.filter((that) => gone(that) && liesOn(one, that)).length;
+      if (sits === one.sits) continue;
+      one.sits = sits;
+      moving.add(one);
+    }
+  };
+
+  const pieces = new Map<number, Piece>();
+  const lay = (to: World) => {
+    const put = new Map(to.loci.filter((l) => l.put && entries[l.entry]).map((l) => [l.entry, l]));
+    const keyOf = (piece: Piece) => (piece.object.userData["hit"] as Hit).key;
+    for (const [entry, piece] of pieces) {
+      if (put.get(entry)?.mount === piece.mount) continue;
+      const one = cases.get(keyOf(piece));
+      if (one) {
+        moving.delete(one);
+        caseOf.delete(one.mesh);
+        cases.delete(keyOf(piece));
+      }
+      piece.dispose();
+      pieces.delete(entry);
+    }
+    for (const one of homes) {
+      const there = !put.has(isOf(one));
+      if (there === !away.has(one)) continue;
+      // a case is on its shelf by itself; a picture goes with its frame and its card
+      const whole = one.way ? one.mesh : one.mesh.parent!;
+      whole.visible = there && one !== taken;
+      // what cannot be seen can still be pointed at, unless it is not asked about
+      if (there) {
+        away.delete(one);
+        targets.push(one.mesh);
+      } else {
+        away.add(one);
+        targets.splice(targets.indexOf(one.mesh), 1);
+        if (lifted === one) lifted = null;
+        moving.delete(one);
+        one.shade?.removeFromParent();
+        one.shade = null;
+        one.out = 0;
+        pose(one);
+      }
+    }
+    restack((one) => away.has(one) || one === taken);
+    for (const [entry, locus] of put) {
+      const had = pieces.get(entry);
+      const key = `locus-${locus.key}`;
+      const piece = had ?? bring(entries[entry]!, locus.mount, { kind: "sleeve", key, entry, label: entries[entry]!.work.title, shelf: locus.place });
+      pieces.set(entry, piece);
+      const { object, print } = piece;
+      // it can be taken in the hand like any other, and leaves its stand or its frame behind
+      if (!had) file(key, { mesh: print, face: piece.material, size: piece.size, home: print.position.clone(), way: null, out: 0, sits: print.position.z, high: print.position.z, shade: null });
+      scene.add(object);
+      // hung by its middle, and stood on its foot
+      object.position.set(locus.x, up(locus.y + (locus.mount === "stand" ? locus.height / 2 : 0)), locus.z);
+      object.rotation.set(0, (locus.rot * Math.PI) / 180, 0);
+      // and goes where the table goes
+      if (locus.on) movables.get(locus.on)?.attach(object);
+    }
+    // the shadows are about to be drawn, once: nothing may still be on its way down when they are
+    for (const one of moving) {
+      if (one === lifted || one === taken) continue;
+      one.home.z = one.sits;
+      one.out = 0;
+      pose(one);
+      moving.delete(one);
+    }
+  };
+  if (world.loci.some((l) => l.put)) lay(world);
+
   /* ---------- the picture: what happens after the scene is drawn ----------
      Every machine goes this way; a slow one leaves the extras out. Everything
      up to the last pass is linear and unclamped, so a bulb can be many times
@@ -1300,9 +1523,11 @@ export function buildStage(
   };
 
   const draw = (dt: number, source?: FrameSource) => {
+    arms.ready(chainFor().frame.room);
     if (!photographed) {
       photographed = true;
-      light.photograph(scene);
+      arms.aside([...movables.values(), ...[...out].map((piece) => piece.object)], EYE, chainFor().frame.room, () => light.photograph(scene));
+      arms.relit();
     }
     const c = chainFor();
     const room = c.frame.room;
@@ -1398,7 +1623,7 @@ export function buildStage(
     take(key, coming = false) {
       const next = key === null ? null : (cases.get(key) ?? null);
       const back = taken === next ? null : taken;
-      for (const one of cases.values()) one.mesh.visible = one !== next;
+      for (const one of cases.values()) one.mesh.visible = one !== next && !away.has(one);
       taken = next;
       if (next) {
         /* It stays as far out as it was when a hand closed on it: that is
@@ -1413,13 +1638,7 @@ export function buildStage(
         moving.add(back);
       }
       // whatever was on top of it comes down by one
-      for (const one of cases.values()) {
-        if (!one.pile || one === next) continue;
-        const sits = one.high - (next?.pile && !coming && liesOn(one, next) ? PILED : 0);
-        if (sits === one.sits) continue;
-        one.sits = sits;
-        moving.add(one);
-      }
+      restack((one) => away.has(one) || (one === next && !coming));
       version++;
     },
     whereIs(key) {
@@ -1478,7 +1697,25 @@ export function buildStage(
       }
       return answer;
     },
+    movables,
+    arrange(to) {
+      stand(to);
+      lay(to);
+      settled();
+    },
+    pieces,
+    settled,
+    carry(thing) {
+      carried = thing;
+      if (arms.take(thing)) version++;
+      // a rug is carried over the others, and not under them
+      if (thing && /^rug-/.test(String(thing.userData["movable"]))) thing.position.y = up(G.floorY) + RUGS_DEEP * (world.home?.rugs.length ?? 0);
+      // put down: everything is as it will stay
+      if (!thing) settled();
+    },
+    bring,
     tick(t, dt) {
+      if (arms.moved()) version++;
       homeParts?.tick(t, dt);
       fitted?.tick?.(t, dt);
       air.tick(t, dt);
@@ -1516,6 +1753,7 @@ export function buildStage(
       disposed = true;
       if (screenMat.emissiveMap !== standby) screenMat.emissiveMap?.dispose();
       for (const image of loading) image.onload = null;
+      for (const piece of [...out]) piece.dispose();
       for (const thing of disposables) thing.dispose();
       for (const { material } of pending) material.map?.dispose();
       scene.traverse((object) => {

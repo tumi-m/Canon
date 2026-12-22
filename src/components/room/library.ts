@@ -144,12 +144,35 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
   const binding = bookBinding(keep);
 
   /** cut a piece at a time, hung as one: everything of one stuff is one thing to draw */
-  const fixed = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  type Pieces = Map<THREE.Material, THREE.BufferGeometry[]>;
+  const building: Pieces = new Map();
+  /** what is being cut: the building, or something that only stands in it */
+  let fixed = building;
   const fix: Fix = (geometry, material, wall) => {
     if (wall) geometry.applyMatrix4(wall);
     const pieces = fixed.get(material);
     if (pieces) pieces.push(geometry);
     else fixed.set(material, [geometry]);
+  };
+  /**
+   * Something that can be picked up and stood somewhere else is one object,
+   * its origin on the floor where world.ts has it, and none of it is part of
+   * the building. Inside `make`, everything is cut and placed as if it stood in
+   * the middle of the floor facing you, and anything not cut is added to `into`.
+   * `turn` is for something that was cut facing another way.
+   */
+  const movable = (spot: { readonly key: string; readonly x: number; readonly z: number; readonly rot: number }, make: (into: THREE.Group) => void, turn = 0) => {
+    const thing = new THREE.Group();
+    const into = new THREE.Group();
+    thing.position.set(spot.x, FLOOR, spot.z);
+    thing.rotation.y = (spot.rot * Math.PI) / 180;
+    thing.userData["movable"] = spot.key;
+    into.rotation.y = turn;
+    fixed = new Map();
+    make(into);
+    for (const [material, pieces] of fixed) into.add(put(joined(pieces), material));
+    fixed = building;
+    scene.add(thing.add(into));
   };
   /** a box with its middle at a place on a wall */
   const on = (wall: THREE.Matrix4, w: number, h: number, d: number, x: number, y: number, z: number, material: THREE.Material = timber, ease = 1.4) =>
@@ -947,24 +970,26 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
       v.setXYZ(i, x + Math.sin(z * 0.011) * 3.5 + Math.sin(z * 0.031) * 1.2, lie(x, z), z + Math.sin(x * 0.013 + 2) * 4);
     }
     pile.computeVertexNormals();
-    const mesh = put(pile, wool, rug.x, FLOOR, rug.z);
-    mesh.castShadow = false;
-    scene.add(mesh);
-    // the sides are bound over in one plain colour, and the warp hangs out at both ends
-    const bound = keep(finished(scans, "linen", { colour: "#3d3021", relief: 2 }));
-    for (const s of [-1, 1]) {
-      const line = Array.from({ length: 40 }, (_, i) => {
-        const z = -rug.depth / 2 + (rug.depth * i) / 39;
-        return new THREE.Vector3(rug.x + (s * rug.width) / 2 + Math.sin(z * 0.011) * 3.5 + Math.sin(z * 0.031) * 1.2, FLOOR + lie((s * rug.width) / 2, z) - 0.8, rug.z + z + Math.sin((s * rug.width) / 2 * 0.013 + 2) * 4);
-      });
-      fix(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(line), 80, 2.3, 6), bound);
-    }
-    const warp = keep(finished(scans, "linen", { colour: "#a08d6c", relief: 1.5 }));
-    for (const s of [-1, 1]) for (let x = -rug.width / 2 + 3; x < rug.width / 2; x += 4.6) {
-      const long = 9 + r() * 9;
-      const g = new THREE.BoxGeometry(1.5, 0.9, long).translate(0, 0, (s * long) / 2).rotateY((r() - 0.5) * 0.9);
-      fix(g.translate(rug.x + x + Math.sin(rug.depth * 0.011) * 3 * s, FLOOR + 1, rug.z + (s * rug.depth) / 2 + Math.sin(x * 0.013 + 2) * 4 - s), warp);
-    }
+    movable({ key: `rug-${which}`, x: rug.x, z: rug.z, rot: 0 }, (thing) => {
+      const mesh = put(pile, wool);
+      mesh.castShadow = false;
+      thing.add(mesh);
+      // the sides are bound over in one plain colour, and the warp hangs out at both ends
+      const bound = keep(finished(scans, "linen", { colour: "#3d3021", relief: 2 }));
+      for (const s of [-1, 1]) {
+        const line = Array.from({ length: 40 }, (_, i) => {
+          const z = -rug.depth / 2 + (rug.depth * i) / 39;
+          return new THREE.Vector3((s * rug.width) / 2 + Math.sin(z * 0.011) * 3.5 + Math.sin(z * 0.031) * 1.2, lie((s * rug.width) / 2, z) - 0.8, z + Math.sin((s * rug.width) / 2 * 0.013 + 2) * 4);
+        });
+        fix(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(line), 80, 2.3, 6), bound);
+      }
+      const warp = keep(finished(scans, "linen", { colour: "#a08d6c", relief: 1.5 }));
+      for (const s of [-1, 1]) for (let x = -rug.width / 2 + 3; x < rug.width / 2; x += 4.6) {
+        const long = 9 + r() * 9;
+        const g = new THREE.BoxGeometry(1.5, 0.9, long).translate(0, 0, (s * long) / 2).rotateY((r() - 0.5) * 0.9);
+        fix(g.translate(x + Math.sin(rug.depth * 0.011) * 3 * s, 1, (s * rug.depth) / 2 + Math.sin(x * 0.013 + 2) * 4 - s), warp);
+      }
+    });
   });
 
   /* ---------- the reading table ---------- */
@@ -1012,10 +1037,10 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
     return g;
   };
   const desk = piece("reading-table");
-  if (desk) {
+  if (desk) movable(desk, (thing) => {
     const HIGH = 138;
     const [long, wide] = [desk.width, 172];
-    const tableAt = new THREE.Matrix4().makeTranslation(desk.x, FLOOR, desk.z);
+    const tableAt = new THREE.Matrix4();
     // five boards, each its own stretch of tree, with a line of dark between
     const planks = 5;
     for (let i = 0; i < planks; i++) {
@@ -1041,7 +1066,7 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
 
     /** brass, with a shade of green glass: the light a library is read by */
     const lamp = (z: number, turn: number) => {
-      const stand = new THREE.Matrix4().makeRotationY(turn).setPosition(desk.x, FLOOR + HIGH, desk.z + z);
+      const stand = new THREE.Matrix4().makeRotationY(turn).setPosition(0, HIGH, z);
       fix(turned([[0, 0], [23, 0], [24.5, 1.6], [23, 4], [14, 6.4], [8, 10], [4.6, 15], [3.4, 24], [5.6, 29], [3.4, 34], [3, 46], [5, 50], [3, 54], [0, 54]], 36), brass, stand);
       for (const s of [-1, 1]) {
         const arm = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 48, 0), new THREE.Vector3(0, 50, s * 9), new THREE.Vector3(0, 57, s * 14), new THREE.Vector3(0, 70, s * 15)]);
@@ -1059,17 +1084,16 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
       fix(turned([[0, 0], [3, 0], [3.4, 2], [1.6, 4], [2.4, 6], [0, 8]], 14).translate(0, 74.6, 0), brass, stand);
       // the chain it is pulled on by
       for (let i = 0; i < 9; i++) fix(new THREE.SphereGeometry(0.9, 6, 5).translate(9, 55 - i * 2.6, 22), brass, stand);
-      scene.add(g);
       const light = new THREE.SpotLight(new THREE.Color("#ffdba4"), 52_000, 270, 1.28, 0.7, 2);
-      light.position.set(desk.x, FLOOR + HIGH + 60, desk.z + z);
-      light.target.position.set(desk.x, FLOOR, desk.z + z);
-      scene.add(light, light.target);
+      light.position.set(0, HIGH + 60, z);
+      light.target.position.set(0, 0, z);
+      thing.add(g, light, light.target);
     };
     lamp(-218, 0.05);
     lamp(-18, -0.08);
 
     // what has been left on it
-    const top = (x: number, z: number, turn: number) => new THREE.Matrix4().makeRotationY(turn).setPosition(desk.x + x, FLOOR + HIGH, desk.z + z);
+    const top = (x: number, z: number, turn: number) => new THREE.Matrix4().makeRotationY(turn).setPosition(x, HIGH, z);
     openBook(74, 50, top(52, -72, Math.PI / 2 + 0.12));
     openBook(66, 44, top(-48, -150, -Math.PI / 2 - 0.2));
     const pile = (x: number, z: number, turn: number, how: number, size: number) => {
@@ -1082,45 +1106,44 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
     pile(-46, -40, -1.4, 3, 58);
     pile(34, -272, 0.5, 5, 66);
     pile(-52, 262, -1.2, 2, 60);
-    scene.add(put(mergeGeometries(piles)!, binding));
+    thing.add(put(mergeGeometries(piles)!, binding));
     for (const g of piles) g.dispose();
     // letters, and somebody's notes
-    for (const [x, z, t] of [[-42, 34, 0.3], [-38, 40, 0.12], [-16, -236, -0.5], [62, 34, 1.8]] as const) fix(sheet(34, 46).rotateX(-Math.PI / 2).rotateY(t).translate(desk.x + x, FLOOR + HIGH + 0.5 + r() * 0.5, desk.z + z), leaf);
-    const thing = (name: "candelabra" | "magnifying-glass" | "goblet", size: number, x: number, z: number, turn: number) => {
+    for (const [x, z, t] of [[-42, 34, 0.3], [-38, 40, 0.12], [-16, -236, -0.5], [62, 34, 1.8]] as const) fix(sheet(34, 46).rotateX(-Math.PI / 2).rotateY(t).translate(x, HIGH + 0.5 + r() * 0.5, z), leaf);
+    const left = (name: "candelabra" | "magnifying-glass" | "goblet", size: number, x: number, z: number, turn: number) => {
       const model = scans.model(name, size);
       if (!model) return null;
       const g = new THREE.Group();
-      g.position.set(desk.x + x, FLOOR + HIGH, desk.z + z);
+      g.position.set(x, HIGH, z);
       g.rotation.y = turn;
       g.add(model);
-      scene.add(g);
+      thing.add(g);
       return model;
     };
-    thing("goblet", 0.95, -66, 6, 0);
-    const glassy = thing("magnifying-glass", 1.1, 60, 0, 0.7);
+    left("goblet", 0.95, -66, 6, 0);
+    const glassy = left("magnifying-glass", 1.1, 60, 0, 0.7);
     if (glassy) glassy.rotation.x = -Math.PI / 2;
-    if (thing("candelabra", 1.3, -20, -262, 0.5)) {
+    if (left("candelabra", 1.3, -20, -262, 0.5)) {
       alight(([[-0.1063, 0.3639], [0, 0.3794], [0.1073, 0.3623]] as const).map(([x, y]) => {
         const at = new THREE.Vector3(x * METRE * 1.3, y * METRE * 1.3 + 1.5, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.5);
-        return { x: desk.x - 20 + at.x, y: FLOOR + HIGH + at.y, z: desk.z - 262 + at.z, tall: 0.6 + r() * 0.2 };
-      }), scene, 2.1, 18);
+        return { x: at.x - 20, y: HIGH + at.y, z: at.z - 262, tall: 0.6 + r() * 0.2 };
+      }), thing, 2.1, 18);
     }
     // chairs, pushed in; and one that was not
     for (const [x, z, turn] of [[88, -170, -92], [90, 60, -86], [-92, -60, 93], [-104, 168, 64]] as const) {
       const chair = scans.model("reading-chair", 1.06) ?? new THREE.Group().add(put(slab(80, 84, 80, { ease: 6 }), timber, 0, 42, 0));
-      chair.position.set(desk.x + x, FLOOR, desk.z + z);
+      chair.position.set(x, 0, z);
       chair.rotation.y = (turn * Math.PI) / 180;
-      scene.add(chair);
+      thing.add(chair);
     }
-  }
+    // it was cut with its length going away from you
+  }, -Math.PI / 2);
 
   /* ---------- the chair by the fire, and the great one nobody sits in ---------- */
   for (const [key, name, size] of [["armchair", "fireside-chair", 1.16], ["carved-chair", "carved-chair", 1.05]] as const) {
     const spot = piece(key);
     if (!spot) continue;
     const chair = scans.model(name, size) ?? new THREE.Group().add(put(slab(spot.width * 0.8, 90, spot.depth * 0.8, { ease: 10 }), timber, 0, 45, 0));
-    chair.position.set(spot.x, FLOOR, spot.z);
-    chair.rotation.y = (spot.rot * Math.PI) / 180;
     // it was scanned in cream, and two hundred years by a fire is not good for cream
     if (name === "fireside-chair") chair.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -1129,20 +1152,20 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
       own.color.set("#8f6c48");
       m.material = own;
     });
-    scene.add(chair);
+    movable(spot, (thing) => void thing.add(chair));
   }
 
   /* ---------- the globe ---------- */
   const world3 = piece("globe");
-  if (world3) {
-    const stand = new THREE.Matrix4().makeRotationY(0.5).setPosition(world3.x, FLOOR, world3.z);
+  if (world3) movable(world3, (thing) => {
+    const stand = new THREE.Matrix4().makeRotationY(0.5);
     const R = 45;
     const high = 122;
     const ball = put(new THREE.SphereGeometry(R, 48, 32), keep(new THREE.MeshPhysicalMaterial({ map: keep(oldWorld()), roughness: 0.42, clearcoat: 0.5, clearcoatRoughness: 0.3 })));
-    ball.position.set(world3.x, FLOOR + high, world3.z);
+    ball.position.y = high;
     // with the old world to the room and the ocean to the wall
     ball.rotation.set(0.15, -2.1, 0.41, "ZYX");
-    scene.add(ball);
+    thing.add(ball);
     const tip = (g: THREE.BufferGeometry) => g.rotateZ(0.41).translate(0, high, 0);
     fix(tip(new THREE.TorusGeometry(R + 4, 1.7, 8, 64)), brass, stand);
     for (const s of [-1, 1]) fix(tip(rod(1.6, 9, 8).translate(0, s * (R + 3), 0)), brass, stand);
@@ -1155,14 +1178,14 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
       fix(rod(2.8, R + 12, 10).rotateZ(Math.PI / 2).translate((R + 12) / 2, 24, 0).rotateY(-a), timber, stand);
     }
     fix(turned([[0, 14], [7, 16], [9, 24], [6, 31], [3, 36], [0, 40]], 20), timber, stand);
-  }
+  });
 
   const ribbon = keep(new THREE.MeshStandardMaterial({ color: "#2b4a3a", roughness: 0.8, side: THREE.DoubleSide }));
 
   /* ---------- the lectern, with the biggest book in the place open on it ---------- */
   const lectern = piece("lectern");
-  if (lectern) {
-    const stand = new THREE.Matrix4().makeRotationY((lectern.rot * Math.PI) / 180).setPosition(lectern.x, FLOOR, lectern.z);
+  if (lectern) movable(lectern, () => {
+    const stand = new THREE.Matrix4();
     for (const [w, h, y] of [[86, 9, 4.5], [70, 8, 13]] as const) on(stand, w, h, w * 0.86, 0, y, 0, timber, 3);
     fix(turned([[0, 17], [20, 17], [22, 21], [15, 27], [9, 36], [8, 60], [12, 72], [14, 80], [8, 90], [7.4, 140], [10, 150], [17, 160], [17, 166], [0, 166]], 8), timber, stand);
     const slope = stand.clone().multiply(new THREE.Matrix4().makeRotationX(0.56).setPosition(0, 190, 0));
@@ -1175,7 +1198,7 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
     openBook(104, 70, slope);
     // a ribbon down the gutter of it
     fix(sheet(3, 84).rotateX(-Math.PI / 2).translate(3, 5.4, 6), ribbon, slope);
-  }
+  });
 
   /* ---------- the ladder, on a brass rail along the shelves in the corner ---------- */
   {
@@ -1199,22 +1222,21 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
   }
 
   /* ---------- heads: two over the canon, looking down on you, and one on a plinth by the door ---------- */
-  const heads: { x: number; y: number; z: number; turn: number; size: number }[] = [];
+  const head = (into: THREE.Object3D, x: number, y: number, z: number, turn: number, size: number) => {
+    const bust = scans.model("bust", size);
+    if (!bust) return;
+    bust.position.set(x, y, z);
+    bust.rotation.y = turn;
+    into.add(bust);
+  };
   const chief = at(0)[0];
-  if (chief) for (const s of [-1, 1]) heads.push({ x: chief.fx + s * (chief.width / 2 + 2), y: TOP + 67, z: G.backZ + 92, turn: s * -0.3 + 0.1, size: 1.42 });
+  if (chief) for (const s of [-1, 1]) head(scene, chief.fx + s * (chief.width / 2 + 2), TOP + 67, G.backZ + 92, s * -0.3 + 0.1, 1.42);
   const plinth = piece("bust");
-  if (plinth) {
-    const stand = new THREE.Matrix4().makeRotationY((plinth.rot * Math.PI) / 180).setPosition(plinth.x, FLOOR, plinth.z);
+  if (plinth) movable(plinth, (thing) => {
+    const stand = new THREE.Matrix4();
     for (const [w, h, y] of [[80, 14, 7], [66, 10, 19], [56, 66, 57], [56, 62, 121], [66, 8, 156], [76, 10, 165]] as const) block(w, h, w, 0, y, 0, stand);
-    heads.push({ x: plinth.x, y: FLOOR + 170, z: plinth.z, turn: (plinth.rot * Math.PI) / 180, size: 1.4 });
-  }
-  for (const h of heads) {
-    const bust = scans.model("bust", h.size);
-    if (!bust) continue;
-    bust.position.set(h.x, h.y, h.z);
-    bust.rotation.y = h.turn;
-    scene.add(bust);
-  }
+    head(thing, 0, 170, 0, 0, 1.4);
+  });
 
   /* ---------- the door you came in by, and what hangs on that wall ---------- */
   const south = wallAt(0, G.frontZ, 180);
@@ -1327,9 +1349,7 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
   const clockSpot = piece("clock");
   const clock = clockSpot ? scans.model("tall-clock", [1.12, 1.16, 1.12]) : null;
   if (clock && clockSpot) {
-    clock.position.set(clockSpot.x, FLOOR, clockSpot.z);
-    clock.rotation.y = (clockSpot.rot * Math.PI) / 180;
-    scene.add(clock);
+    movable(clockSpot, (thing) => void thing.add(clock));
     for (const [name, found, turns] of [
       ["HourHand", 226, (d: Date) => ((d.getHours() % 12) + d.getMinutes() / 60) / 12],
       ["MinuteHand", 205.2, (d: Date) => (d.getMinutes() + d.getSeconds() / 60) / 60],
@@ -1350,7 +1370,7 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
   };
   tell();
 
-  for (const [material, pieces] of fixed) {
+  for (const [material, pieces] of building) {
     scene.add(put(joined(pieces), material));
   }
 
