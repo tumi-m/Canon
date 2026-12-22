@@ -84,6 +84,36 @@ test.describe("a canon", () => {
     }
   });
 
+  test("in the list, the book is the link: pressing it anywhere opens the piece", async ({ page }) => {
+    await page.goto("/tumelo?view=list");
+    const pieces = page.locator("main article");
+    expect(await pieces.count()).toBe(16);
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      // asked of what is really on top there: a link under a picture of its title is no use to a hand
+      const missed = await pieces.evaluateAll((all) =>
+        all.flatMap((article) => {
+          const link = article.querySelector("h3 a");
+          const book = article.querySelector("h3 > span:last-child")!;
+          book.scrollIntoView({ block: "center", behavior: "instant" });
+          const box = book.getBoundingClientRect();
+          const reach = parseFloat(getComputedStyle(link!, "::after").width);
+          return [0.1, 0.5, 0.9]
+            .filter((at) => document.elementFromPoint(box.left + reach * at, box.top + box.height / 2)?.closest("a") !== link)
+            .map((at) => `${link?.textContent} at ${at}`);
+        }),
+      );
+      expect(missed, `${width} wide`).toEqual([]);
+    }
+
+    const book = page.locator("main article", { has: page.getByRole("heading", { name: "making of gta 1, 1996" }) }).locator("h3 > span").last();
+    await book.scrollIntoViewIfNeeded();
+    const box = (await book.boundingBox())!;
+    const opened = page.waitForEvent("popup");
+    await page.mouse.click(box.x + box.width / 3, box.y + box.height / 2);
+    await opened;
+  });
+
   test("unfurls as a card with whose canon it is when the link is sent", async ({ page, request }) => {
     await page.goto("/tumelo");
     const image = await page.locator('meta[property="og:image"]').getAttribute("content");

@@ -29,7 +29,8 @@ export function useDrag(onDrop: (work: string, to: number) => void) {
     const by = press.target.closest<HTMLElement>("[data-grip]") ?? (press.pointerType === "mouse" ? press.target.closest<HTMLElement>("li[data-piece] h3 a") : null);
     const li = by?.closest<HTMLElement>("li[data-piece]");
     const pile = li?.parentElement;
-    if (!li || !pile || pile.children.length < 2) return;
+    // one with no grip is not to be moved just now, by its book either: it is still being saved, or being written on
+    if (!li?.querySelector("[data-grip]") || !pile || pile.children.length < 2) return;
 
     const { pointerId } = press;
     const start = press.clientY + window.scrollY;

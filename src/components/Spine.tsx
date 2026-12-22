@@ -33,12 +33,7 @@ function Print({ set, className }: { set: Lettering; className: string | undefin
       style={vars({ "--size": set.size, "--leading": set.leading, "--nudge": set.nudge, "--rise": set.rise })}
     >
       {set.lines.map((line, i) => (
-        <i
-          key={i}
-          dir="auto"
-          data-t={line.text}
-          style={cut(line)}
-        />
+        <i key={i} data-t={line.text} style={cut(line)} />
       ))}
     </span>
   );
@@ -92,7 +87,6 @@ export function StandingSpine({ piece }: { piece: Placed }) {
       {label ? (
         <span
           className={styles.label}
-          dir="auto"
           data-t={title}
           style={{ ...vars({ "--at": label.at, "--aside": label.aside, "--long": label.long, "--size": LABEL.size }), ...cut(LABEL) }}
         />

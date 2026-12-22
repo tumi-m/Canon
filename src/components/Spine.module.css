@@ -29,6 +29,13 @@
   display: block;
   font-style: normal;
 }
+/* which way it reads is for the words to say, and they are only here in the css, where dir="auto" does not look:
+   hebrew and arabic had their full stops at the wrong end */
+.print i,
+.label,
+.why {
+  unicode-bidi: plaintext;
+}
 /* the picture of a title. the empty string after the slash is what a screen reader hears */
 .print i::before,
 .label::before,

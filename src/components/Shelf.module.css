@@ -491,6 +491,8 @@
       min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
+      /* as on the spines: the words are only in the css, and say which way they read */
+      unicode-bidi: plaintext;
     }
     span:last-child {
       flex: none;

@@ -103,6 +103,8 @@
   content: "";
   position: absolute;
   inset: 0 auto 0 0;
+  /* over the spine, which comes after it and is only a picture: under it, there was nothing to press */
+  z-index: 1;
   width: calc(var(--long) * var(--pu));
   /* never less than a finger, however short the piece was */
   min-height: 24px;
