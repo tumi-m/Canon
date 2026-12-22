@@ -57,6 +57,24 @@ describe("the room's pace", () => {
     for (let i = 0; i < 40; i++) expect(pace.frame(3600)).toBeNull();
   });
 
+  it("follows the screen when the page is zoomed or moved to another monitor", () => {
+    const pace = createPace({ sharpest: 1, software: false, quality: 2 });
+    pace.setSharpest(1.5);
+    expect(pace.picture.dpr).toBe(1.5);
+    pace.setSharpest(1);
+    expect(pace.picture.dpr).toBe(1);
+  });
+
+  it("keeps what a slow machine managed when the screen changes", () => {
+    const pace = createPace({ sharpest: 2, software: false, quality: 1 });
+    run(pace, 30, () => 0.2);
+    expect(pace.picture.dpr).toBe(1);
+    pace.setSharpest(1.5);
+    expect(pace.picture.dpr).toBe(1);
+    pace.setSharpest(0.8);
+    expect(pace.picture.dpr).toBe(0.8);
+  });
+
   it("notices within seconds that a software rasteriser is one", () => {
     const pace = createPace({ sharpest: 1, software: true, quality: 0 });
     run(pace, 15, () => 1.2);

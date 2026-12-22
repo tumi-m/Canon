@@ -141,6 +141,14 @@ function plate(ctx: CanvasRenderingContext2D, image: HTMLImageElement, x: number
   ctx.drawImage(image, (image.width - sw) / 2, (image.height - sh) / 2, sw, sh, x, y, w, h);
 }
 
+/** What is playing, on the glass of the set: the picture, without its bars, at the shape of the screen. */
+export function stillTexture(image: HTMLImageElement): THREE.Texture {
+  const width = image.width > 480 ? 1280 : 640;
+  const ctx = surface(width, (width * 9) / 16, 1);
+  plate(ctx, image, 0, 0, width, (width * 9) / 16);
+  return printed(ctx);
+}
+
 /**
  * The front of a case: the artwork tipped on to cloth, the title under it, and
  * where it plays and how long it takes along the foot. Until the artwork

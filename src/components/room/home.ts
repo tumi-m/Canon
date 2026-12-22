@@ -38,6 +38,13 @@ export type HomeParts = {
 
 type Keep = <T extends { dispose(): void }>(thing: T) => T;
 
+/** Lit as the side of it that faces the room, whatever the light behind it is doing. */
+function facing(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  const normal = geometry.getAttribute("normal");
+  for (let i = 0; i < normal.count; i++) normal.setXYZ(i, 0, 0, 1);
+  return geometry;
+}
+
 /** A group standing on the floor at a furnishing's spot, turned to face its way. */
 function standing(piece: Furnishing): THREE.Group {
   const group = new THREE.Group();
@@ -292,10 +299,7 @@ export function buildHome(
      behind it, on its top edge, and from in here that is a line a fraction of a
      pixel thick and forty times brighter than the bar: a row of sparks. */
   const bar = (w: number, h: number, d: number, x: number, y: number, z: number) => {
-    const geometry = slab(w, h, d, { ease: 0.5 });
-    const normal = geometry.getAttribute("normal");
-    for (let i = 0; i < normal.count; i++) normal.setXYZ(i, 0, 0, 1);
-    fix(geometry, timber, x, y, z);
+    fix(facing(slab(w, h, d, { ease: 0.5 })), timber, x, y, z);
   };
   for (const s of [-1, 1]) {
     casing(8, win.height, reveal, win.x + s * (win.width / 2 - 4), wy, wz - reveal / 2);
@@ -303,7 +307,7 @@ export function buildHome(
     // the architrave, on the room side
     casing(26, win.height + 52, 10, win.x + s * (win.width / 2 + 11), wy, wz + 5);
   }
-  casing(win.width + 60, 28, 12, win.x, wy + win.height / 2 + 14, wz + 6);
+  casing(win.width + 60, 28, 12, win.x, wy + win.height / 2 + 12, wz + 6);
   // the sashes: a frame, and bars between six panes
   const sash = wz - 26;
   for (const s of [-1, 1]) {
@@ -374,7 +378,7 @@ export function buildHome(
   for (const z of [-1150, -540, 70, 600]) fix(slab(G.roomX * 2, 40, 58, { ease: 4 }), beamWood, 0, up(G.ceilY) - 20, z);
 
   /** panelling along a wall: rails, and stiles between recessed boards. `at` is the wall's middle. */
-  const panel = (length: number, x: number, z: number, turn: number) => {
+  const panel = (length: number, x: number, z: number, turn: number, opening?: { from: number; to: number }) => {
     const cos = Math.cos(turn);
     const sin = Math.sin(turn);
     // along the wall, and out from it
@@ -385,8 +389,13 @@ export function buildHome(
     on(slab(length, 5, 9), 0, 32, 4.5);
     on(slab(length, 20, 8), 0, 134, 4); // top rail
     on(slab(length, 11, 19, { ease: 3 }), 0, 150, 9.5); // chair rail
-    on(slab(length, 9, 11, { ease: 3 }), 0, 470, 5.5); // picture rail
-    on(slab(length, 26, 14, { ease: 5 }), 0, roomH - 13, 7); // cornice
+    // picture rail: up to a window and on from the other side of it, not across the glass
+    for (const [from, to] of opening ? [[-length / 2, opening.from], [opening.to, length / 2]] as const : [[-length / 2, length / 2]] as const) {
+      on(slab(to - from, 9, 11, { ease: 3 }), (from + to) / 2, 470, 5.5);
+    }
+    // cornice: over a window the moon is behind it, and none of it is lit from there
+    const cornice = slab(length, 26, 14, { ease: 5 });
+    on(opening ? facing(cornice) : cornice, 0, roomH - 13, 7);
     const count = Math.max(1, Math.round(length / 138));
     for (let i = 0; i <= count; i++) {
       const along = -length / 2 + (length * i) / count;
@@ -400,7 +409,7 @@ export function buildHome(
   panel(breast.from - G.backZ, -G.roomX, (G.backZ + breast.from) / 2, Math.PI / 2);
   panel(G.frontZ - breast.to, -G.roomX, (breast.to + G.frontZ) / 2, Math.PI / 2);
   panel(deep, G.roomX, midZ, -Math.PI / 2);
-  panel(G.roomX * 2, 0, G.backZ, 0);
+  panel(G.roomX * 2, 0, G.backZ, 0, { from: win.x - win.width / 2 - 20, to: win.x + win.width / 2 + 20 });
   const door = home.door;
   const beside = G.roomX - (door.width / 2 + 24);
   for (const s of [-1, 1]) panel(beside, door.x + s * (door.width / 2 + 24 + beside / 2), G.frontZ, Math.PI);

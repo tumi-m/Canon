@@ -176,6 +176,10 @@ const SOFT_SHADOWS = /* glsl */ `
 		float unit = ${SPOT_NEAR}.0 * ${SPOT_FAR}.0 / ( ${SPOT_FAR - SPOT_NEAR}.0 * here * here );
 		// bias is how wide a texel of the map is, a unit away: nothing closer than one can be told apart
 		float slack = - ( 0.8 + 1.2 * bias * here ) * unit;
+		/* Nothing leans more steeply than this and is still seen. An edge rounded
+		   off in less than a pixel says it does, and found itself lit. */
+		float steep = 4.0 * bias * mapSize.x * here * unit;
+		slope = clamp( slope, - steep, steep );
 		float search = max( lamp * ( 1.0 / clear - 1.0 / max( here, clear * 1.1 ) ), 1.4 / mapSize.x );
 		float found = 0.0;
 		float sum = 0.0;

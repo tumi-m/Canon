@@ -495,3 +495,41 @@
     display: none;
   }
 }
+
+/* a phone on its side: every pixel of height is the picture's. No plastic, no
+   stand, no taskbar to share it with but the one that takes you back */
+@media (max-height: 520px) {
+  .desk {
+    justify-content: flex-start;
+  }
+  .monitor {
+    padding: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+  }
+  .glass {
+    --w: 100vw;
+    width: var(--w);
+    height: 100dvh;
+    aspect-ratio: auto;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .desktop,
+  .tube {
+    inset: 0;
+    border-radius: 0;
+  }
+  .window {
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(100cqw, calc((100cqh - 100px) * 16 / 9));
+  }
+  .icons,
+  .chin,
+  .stand {
+    display: none;
+  }
+}

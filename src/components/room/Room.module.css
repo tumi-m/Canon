@@ -84,7 +84,7 @@
   font-family: var(--mono);
   color: #f0e2cb;
   letter-spacing: 0.1em;
-  font-size: 0.68rem;
+  font-size: 0.7rem;
 }
 .hudTop {
   top: 18px;
@@ -124,7 +124,7 @@
 }
 .exitHint {
   display: block;
-  font-size: 0.56rem;
+  font-size: 0.7rem;
   letter-spacing: 0.18em;
   opacity: 0.7;
   margin-top: 3px;
@@ -145,6 +145,11 @@
   align-items: center;
   flex-wrap: wrap;
   padding: 0 16px;
+  /* the width of the screen, and mostly air: it lay over the walking pad and took every touch meant for it */
+  pointer-events: none;
+}
+.hudBot > * {
+  pointer-events: auto;
 }
 /* controls travel in the groups they belong to: walking, the set, the room */
 .pad,
@@ -170,18 +175,12 @@
 .hudTouch .group {
   justify-content: flex-end;
 }
-.hudTouch button {
-  height: 38px;
-  min-width: 0;
-  padding: 0 10px;
-  font-size: 0.62rem;
-}
 .hudTouch .venueLabel {
   display: none;
 }
 .hudTouch .venuePick select {
   padding: 9px 6px;
-  font-size: 0.62rem;
+  font-size: 0.7rem;
 }
 .hudBot button {
   min-width: 50px;
@@ -192,6 +191,12 @@
   background: rgba(0, 0, 0, 0.55);
   color: #f0e2cb;
   font-size: 0.72rem;
+}
+.hudTouch button {
+  height: 38px;
+  min-width: 0;
+  padding: 0 10px;
+  font-size: 0.7rem;
 }
 .hudBot button:disabled {
   opacity: 0.35;
@@ -266,8 +271,8 @@
   position: fixed;
   z-index: 205;
   left: 50%;
-  /* in the lower third, not over the very thing it is naming */
-  bottom: 92px;
+  /* in the lower third, not over the very thing it is naming, and clear of the controls when they take two rows */
+  bottom: 128px;
   transform: translateX(-50%);
   font-family: var(--mono);
   font-size: 0.7rem;
@@ -304,7 +309,7 @@
 .aimLabel small {
   display: block;
   opacity: 0.6;
-  font-size: 0.58rem;
+  font-size: 0.7rem;
   letter-spacing: 0.16em;
   margin-top: 3px;
 }
@@ -321,7 +326,7 @@
   border-radius: 5px;
   padding: 10px;
   font-family: var(--mono);
-  font-size: 0.56rem;
+  font-size: 0.7rem;
   letter-spacing: 0.08em;
   color: #d6c8ae;
 }
@@ -337,7 +342,7 @@
   letter-spacing: inherit;
   color: inherit;
   cursor: pointer;
-  opacity: 0.5;
+  opacity: 0.75;
   transition:
     opacity 0.3s,
     color 0.3s,
@@ -405,7 +410,7 @@
   border: 1px solid rgba(240, 226, 203, 0.16);
   color: #f0e2cb;
   font-family: var(--mono);
-  font-size: 0.6rem;
+  font-size: 0.7rem;
   letter-spacing: 0.14em;
   pointer-events: none;
   overflow: hidden;
@@ -490,7 +495,8 @@
   backdrop-filter: blur(3px);
 }
 .flip {
-  width: min(330px, 80vw);
+  /* as tall as the window has room for, with its own buttons under it and not over it */
+  width: min(330px, 80vw, calc((100dvh - 150px) * 2 / 3));
   aspect-ratio: 2/3;
   perspective: 1200px;
   cursor: pointer;
@@ -522,6 +528,8 @@
   flex-direction: column;
 }
 .big {
+  position: relative;
+  overflow: hidden;
   flex: 1;
   margin: 8px 8px 0;
   border-radius: 2px;
@@ -529,7 +537,15 @@
   align-items: flex-end;
   padding: 14px;
 }
+/* the title is printed over the foot of the picture: enough dark behind it to read by */
+.big::before {
+  content: "";
+  position: absolute;
+  inset: 45% 0 0;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.72));
+}
 .big span {
+  position: relative;
   font-family: var(--mono);
   font-size: 0.86rem;
   color: #fff;
@@ -578,7 +594,7 @@
   padding: 7px 9px;
   border-radius: 2px;
   font-family: var(--mono);
-  font-size: 0.58rem;
+  font-size: 0.7rem;
   color: #2a2118;
   letter-spacing: 0.06em;
 }
@@ -609,7 +625,7 @@
 }
 .rt {
   font-family: var(--mono);
-  font-size: 0.56rem;
+  font-size: 0.7rem;
   letter-spacing: 0.1em;
   opacity: 0.65;
 }
@@ -620,7 +636,7 @@
 }
 .offer {
   font-family: var(--mono);
-  font-size: 0.58rem;
+  font-size: 0.7rem;
   letter-spacing: 0.04em;
   padding: 5px 9px;
   border-radius: 3px;
@@ -633,7 +649,7 @@
   display: flex;
   gap: 10px;
   font-family: var(--mono);
-  font-size: 0.66rem;
+  font-size: 0.7rem;
   flex-wrap: wrap;
   justify-content: center;
   padding: 0 12px;
@@ -841,17 +857,32 @@
 .shelfList {
   animation: rise 0.7s 0.5s var(--ease) both;
 }
+/* until then it is not to be seen, but it keeps its place: whoever changed
+   building from the keyboard still has the menu they did it with */
+.waiting {
+  animation: none;
+  opacity: 0;
+}
+.waiting,
+.waiting > * {
+  pointer-events: none;
+}
+/* the page, while the room is over it */
+.behind,
+.behind body {
+  background: var(--room-void);
+}
 
 @media (max-width: 760px) {
   .exit {
     padding: 8px 14px;
-    font-size: 0.64rem;
+    font-size: 0.7rem;
   }
   .exitHint {
     display: none;
   }
   .now {
-    font-size: 0.6rem;
+    font-size: 0.7rem;
     max-width: 52vw;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -892,7 +923,7 @@
 }
 .capsuleKicker {
   font-family: var(--mono);
-  font-size: 0.6rem;
+  font-size: 0.7rem;
   letter-spacing: 0.2em;
   text-transform: uppercase;
   color: #d6aa60;
@@ -914,7 +945,7 @@
 .capsuleNote {
   margin-top: 14px;
   font-family: var(--mono);
-  font-size: 0.62rem;
+  font-size: 0.7rem;
   line-height: 1.7;
   letter-spacing: 0.04em;
   opacity: 0.6;
@@ -937,9 +968,38 @@
 }
 .shelfKey {
   font-family: var(--mono);
-  font-size: 0.52rem;
+  font-size: 0.7rem;
   padding: 1px 5px;
   border: 1px solid rgba(240, 226, 203, 0.3);
   border-radius: 3px;
   opacity: 0.7;
+}
+
+/* narrow enough for the controls to take three rows: the label clears those too */
+@media (max-width: 800px) {
+  .aimLabel:not(.aimTap) {
+    bottom: 176px;
+  }
+}
+
+/* a phone on its side: what is in your hands beside its buttons, not under them */
+@media (max-height: 520px) {
+  .theatre {
+    padding: 0;
+  }
+  .inspect {
+    gap: 16px;
+  }
+  .flip {
+    width: min(330px, 60vw, calc((100dvh - 24px) * 2 / 3));
+  }
+  .tools {
+    position: static;
+    flex-direction: column;
+    padding: 0;
+  }
+  .capsuleCard {
+    max-height: calc(100dvh - 32px);
+    overflow-y: auto;
+  }
 }

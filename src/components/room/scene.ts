@@ -20,6 +20,7 @@ import {
   plaqueTexture,
   rugTexture,
   screenTexture,
+  stillTexture,
   wallpaperTexture,
 } from "./textures";
 import { buildHome, type HomeParts } from "./home";
@@ -104,6 +105,12 @@ export type Stage = {
   setScreen(state: Screen): void;
   /** lift whatever the reticle is on, and drop whatever it left */
   highlight(object: THREE.Object3D | null): void;
+  /**
+   * Ask something of the room with every case where it lives. A held case
+   * slides out from under the ray that is holding it: seen from the side, the
+   * ray then passed behind it, let it go, and caught it again as it slid home.
+   */
+  atRest<T>(ask: () => T): T;
   resize(width: number, height: number, dpr: number): void;
   /**
    * Advance everything that moves on its own: dust in the lamplight, the
@@ -230,7 +237,8 @@ function buildUnit(unit: Unit, { timber, back, crate, metal }: Joinery): THREE.G
   }
   group.add(put(mergeGeometries(pieces), timber));
   for (const g of pieces) g.dispose();
-  group.add(put(sheet(w, h), back, 0, 0, -depth / 2 + 4));
+  // one against a side wall is let into it: its back is in front of the panelling, not buried behind it
+  group.add(put(sheet(w, h), back, 0, 0, unit.rot ? -10 : -depth / 2 + 4));
   return group;
 }
 
@@ -528,7 +536,8 @@ export function buildStage(
       fitting.position.set(lamp.x, roof, lamp.z);
       scene.add(fitting);
       pendants.push({ group: fitting, phase });
-      fitting.add(put(turned([[0, 0], [20, 0], [19, -5], [7, -11], [0, -12]], 28), ironMat));
+      // the rose is screwed to the ceiling; it is what hangs from it that sways
+      scene.add(put(turned([[0, -12], [7, -11], [19, -5], [20, 0], [0, 0]], 28), ironMat, lamp.x, roof, lamp.z));
 
       if (venue.fixture === "pendant") {
         const hang = -drop - 34;
@@ -878,7 +887,8 @@ export function buildStage(
       label: entry.work.title,
       shelf: locus.place,
     } satisfies Hit;
-    face.userData["rest"] = face.position.z;
+    /* no resting place, so looking at it lifts nothing: a print that slid out
+       of its frame like a case off a shelf hung in the air in front of its own card */
     group.add(face);
     targets.push(face);
     pending.push({ material: picture, entry, paint });
@@ -908,6 +918,8 @@ export function buildStage(
 
   let version = 0;
   let quality: Quality = 0;
+  /** the frame has gone through its passes once, and goes through them from then on */
+  let composed = false;
 
   /* ---------- artwork, once it loads ---------- */
   /* Artwork arrives whenever the network gets round to it — sometimes after
@@ -1025,7 +1037,9 @@ export function buildStage(
     setQuality(next) {
       quality = next;
       light.setTaps([16, 24, 32][next]!);
-      if (next > 0) chainFor();
+      if (next === 0) return;
+      composed = true;
+      chainFor();
     },
     async warm() {
       // compiled for the buffer they will be drawn into: a program for one is not a program for the other
@@ -1039,7 +1053,11 @@ export function buildStage(
         photographed = true;
         light.photograph(scene);
       }
-      if (!source && quality === 0) {
+      /* Only for a machine that started here. Going from the passes to this in
+         the middle of a visit needs every shader built a second time, with the
+         room frozen while they are, and flames and bulbs come back a different
+         colour: a machine that slows down keeps the passes, less their extras. */
+      if (!source && quality === 0 && !composed) {
         // one pass, room and air together, and the depth buffer does the air's testing
         air.setDepth(null, size.width * size.ratio, size.height * size.ratio);
         camera.layers.enable(AIR);
@@ -1073,7 +1091,7 @@ export function buildStage(
         // the artwork if it arrived; otherwise the channel, set in type — a
         // deleted video or a blocked cdn should not leave a switched-on set dark
         screenMat.emissiveMap = state.image
-          ? new THREE.CanvasTexture(state.image)
+          ? stillTexture(state.image)
           : screenTexture(
               [
                 { text: state.channel, size: 30, colour: "#6fe8a9" },
@@ -1096,6 +1114,22 @@ export function buildStage(
       lifted = owner;
       if (lifted) moving.add(lifted);
       version++;
+    },
+    atRest(ask) {
+      const out = [...(lifted ? [lifted] : []), ...moving].filter((object, i, all) => all.indexOf(object) === i);
+      const where = out.map((object) => ({ object, z: object.position.z, scale: object.scale.x }));
+      for (const { object } of where) {
+        object.position.z = object.userData["rest"] as number;
+        object.scale.setScalar(1);
+        object.updateWorldMatrix(false, true);
+      }
+      const answer = ask();
+      for (const { object, z, scale } of where) {
+        object.position.z = z;
+        object.scale.setScalar(scale);
+        object.updateWorldMatrix(false, true);
+      }
+      return answer;
     },
     tick(t, dt) {
       homeParts?.tick(t, dt);
@@ -1148,6 +1182,11 @@ export function buildStage(
         chain.output.dispose();
         chain.composer.dispose();
       }
+      /* The next building draws on this same canvas, with a renderer that
+         believes nothing has been touched. Whatever this one left switched on
+         — blending, after the air — would still be on when the next one drew
+         its shadow maps, and every shadow came out as no shadow. */
+      renderer.resetState();
       renderer.dispose();
     },
   };

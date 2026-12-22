@@ -290,7 +290,9 @@ export function buildAir(options: {
           varying float vDistance;
           ${depthTest}
           void main() {
-            float line = 0.5 + 0.5 * sin(vUv.y * rows * 6.2831853);
+            // from across the room there are more lines than pixels: they fade to their average, or they crawl
+            float cycles = vUv.y * rows;
+            float line = mix(0.5 + 0.5 * sin(cycles * 6.2831853), 0.5, smoothstep(0.25, 0.5, fwidth(cycles)));
             float band = smoothstep(0.12, 0.0, abs(fract(vUv.y + time * 0.11) - 0.5));
             float shade = 1.0 - 0.22 * line + 0.1 * band;
             // only where the screen is the nearest thing: a hand of 8 units for the glass

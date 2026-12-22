@@ -1,8 +1,31 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { channelLabel, embedUrl, type Channel } from "@/lib/youtube";
+import { useEffect, useRef, useState } from "react";
+import { channelLabel, embedUrl, sayTo, type Channel } from "@/lib/youtube";
 import styles from "./Monitor.module.css";
+
+/**
+ * The official embed, full size, with its own controls: this is a screen you
+ * are watching, not a prop in a room. Its address is settled when the video
+ * goes on, sound and all; after that the sound is changed by asking.
+ */
+function Player({ playing, muted }: { playing: Channel; muted: boolean }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [src] = useState(() => embedUrl(playing.videoId, { muted, origin: window.location.origin }));
+  useEffect(() => sayTo(frame.current, muted), [muted]);
+  return (
+    <iframe
+      ref={frame}
+      src={src}
+      // changed while it was loading, the asking was lost: say it again
+      onLoad={() => sayTo(frame.current, muted)}
+      title={playing.title}
+      allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+      allowFullScreen
+      referrerPolicy="strict-origin-when-cross-origin"
+    />
+  );
+}
 
 /**
  * The big screen, as the screen most of these were first watched on: an
@@ -81,16 +104,7 @@ export default function Monitor({
                 </button>
               </header>
               <div className={styles.screen}>
-                {/* the official embed, full size, with its own controls: this is
-                    a screen you are watching, not a prop in a room */}
-                <iframe
-                  key={`${playing.videoId}:${muted ? "m" : "s"}:big`}
-                  src={embedUrl(playing.videoId, { muted })}
-                  title={playing.title}
-                  allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
-                  allowFullScreen
-                  referrerPolicy="strict-origin-when-cross-origin"
-                />
+                <Player key={playing.videoId} playing={playing} muted={muted} />
               </div>
               <footer className={styles.transport}>
                 <button onClick={() => onTune(-1)} title="previous channel ([)">

@@ -62,9 +62,23 @@ export function embedUrl(videoId: string, options: EmbedOptions = {}): string {
     playsinline: "1",
     // no related-video grid at the end — this is somebody's shelf, not a feed
     iv_load_policy: "3",
+    // so it can be told to unmute while it plays: see `sayTo`
+    enablejsapi: "1",
   });
   if (origin) params.set("origin", origin);
   return `${HOST}${videoId}?${params.toString()}`;
+}
+
+/**
+ * Turn the sound of a playing embed on or off. Asked for in its address
+ * instead, a change of mind was a new address: the player loaded again, and
+ * the video started from the beginning.
+ */
+export function sayTo(frame: HTMLIFrameElement | null, muted: boolean) {
+  frame?.contentWindow?.postMessage(
+    JSON.stringify({ event: "command", func: muted ? "mute" : "unMute", args: [] }),
+    new URL(HOST).origin,
+  );
 }
 
 /**
@@ -92,9 +106,12 @@ export function thumbnailForEntry(entry: HasArtwork): string | null {
  * one: ask for the small one first, and only trust this when it arrives wider
  * than `MISSING`, which is what comes back in its place.
  */
+export function posterFor(videoId: string): string {
+  return `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`;
+}
 export function posterForEntry(entry: HasArtwork): string | null {
   const id = artworkId(entry);
-  return id ? `https://i.ytimg.com/vi/${id}/maxresdefault.jpg` : null;
+  return id ? posterFor(id) : null;
 }
 /** how wide the grey placeholder youtube sends for a picture it does not have is */
 export const MISSING = 120;

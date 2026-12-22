@@ -171,6 +171,44 @@ test.describe("the room", () => {
   });
 });
 
+test.describe("walking to a place on the list", () => {
+  test("the set leaves you somewhere you can walk away from", async ({ page }) => {
+    // it used to stand you between the sofa and the table, held by both
+    await openRoom(page);
+    await page.getByRole("button", { name: /^the set/ }).click();
+    await expect(page.locator("[class*=aimLabel]")).toContainText("SIT DOWN AND WATCH", { timeout: 20_000 });
+    await page.keyboard.down("s");
+    await page.keyboard.down("d");
+    await expect(page.locator("[class*=now]")).not.toHaveText("the set", { timeout: 20_000 });
+    await page.keyboard.up("s");
+    await page.keyboard.up("d");
+  });
+
+  test("a browser shortcut is not a step", async ({ page }) => {
+    await openRoom(page);
+    const toggle = page.getByRole("button", { name: /ray tracing/ });
+    await page.keyboard.press("Control+p");
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  });
+});
+
+test.describe("the graphics being taken away", () => {
+  test("the room comes back when they do", async ({ page }) => {
+    // it used to stay black for the rest of the visit, saying it could not be drawn
+    await openRoom(page);
+    await page.evaluate(() => {
+      const canvas = document.querySelector<HTMLCanvasElement>("[data-canon-room] canvas")!;
+      const lose = canvas.getContext("webgl2")!.getExtension("WEBGL_lose_context")!;
+      lose.loseContext();
+      setTimeout(() => lose.restoreContext(), 500);
+    });
+    await expect(page.locator("[data-canon-room] [role=status]")).toHaveCount(1);
+    await expect(page.locator("[data-canon-room] [role=status]")).toHaveCount(0, { timeout: 60_000 });
+    await expect(page.getByText("would not draw the room")).toHaveCount(0);
+    await walkUntilAimed(page);
+  });
+});
+
 test.describe("the mouse", () => {
   test("clicking in the room never takes the cursor away", async ({ page }) => {
     // the first click anywhere used to capture the pointer: the cursor vanished
@@ -250,6 +288,19 @@ test.describe("watching and leaving", () => {
     await expect(page.locator("[data-venue=vault]")).toHaveCount(1);
     // the shelves are renamed in the vocabulary of the building
     await expect(page.getByText("sealed").first()).toBeVisible();
+  });
+
+  test("unmuting changes the sound, not the video", async ({ page }) => {
+    // the sound used to be part of the address: asking for it loaded the player again, from the start
+    await openRoom(page);
+    await page.keyboard.press("t");
+    const frame = page.getByRole("dialog", { name: /watching/ }).locator("iframe");
+    const address = await frame.getAttribute("src");
+    await frame.evaluate((el) => el.setAttribute("data-same", "yes"));
+    await page.getByRole("region", { name: "the player" }).getByRole("button", { name: "unmute" }).click();
+    await expect(page.getByRole("region", { name: "the player" }).getByRole("button", { name: "🔊 mute" })).toBeVisible();
+    await expect(frame).toHaveAttribute("data-same", "yes");
+    await expect(frame).toHaveAttribute("src", address!);
   });
 
   test("the start menu on the big screen tunes to any channel", async ({ page }) => {
@@ -359,5 +410,33 @@ test.describe("on a touch screen", () => {
         box.y + box.height > stick!.y;
       expect(overlaps, `control ${i} sits under the stick`).toBe(false);
     }
+  });
+
+  test("the stick is under your thumb, with the set off and on", async ({ page }) => {
+    // the controls' row lay over it, mostly empty, and took every touch meant for it
+    await openRoom(page);
+    const underThumb = () =>
+      page.evaluate(() => {
+        const stick = document.querySelector("[class*=stick]")!;
+        const box = stick.getBoundingClientRect();
+        return [0.15, 0.5, 0.85].map((down) =>
+          stick.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height * down)),
+        );
+      });
+    expect(await underThumb()).toEqual([true, true, true]);
+    await page.getByRole("button", { name: "set on" }).click();
+    await expect(page.getByRole("button", { name: "set off" })).toBeVisible();
+    expect(await underThumb()).toEqual([true, true, true]);
+  });
+
+  test("a tap takes one thing, and what it opens stays as it was", async ({ page }) => {
+    // the finger coming up opened the card, and the click after it turned the card over
+    await openRoom(page);
+    await page.getByRole("button", { name: "the ones that changed me" }).click();
+    await expect(page.locator("[class*=aimLabel]")).toBeVisible({ timeout: 20_000 });
+    const view = page.viewportSize()!;
+    await page.touchscreen.tap(view.width / 2, view.height / 2);
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expect(page.locator("[class*=flipped]")).toHaveCount(0);
   });
 });

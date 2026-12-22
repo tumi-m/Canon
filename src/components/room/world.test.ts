@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Entry } from "@/lib/schema";
-import { buildWorld, collide, G, nearestUnit, reach, sectionsFor, viewpointFor } from "./world";
+import { alongWay, buildWorld, clearAt, collide, G, nearestUnit, reach, routeTo, sectionsFor, viewpointFor, type Face } from "./world";
 import { getCanon } from "@/lib/canon";
 import { VENUES } from "./venues";
 
@@ -206,6 +206,47 @@ describe("viewpointFor", () => {
   it("puts the back bookcase straight ahead of the door", () => {
     const back = world.units[0]!;
     expect(viewpointFor(back, world).yaw).toBeCloseTo(0, 6);
+  });
+});
+
+describe("walking to a place picked from the list", () => {
+  /** every place on the list, in every building, on a wide screen, a squarish one and a phone */
+  const visits = VENUES.flatMap((v) => {
+    const world = buildWorld(entries, v.shelves, v.furnished, v.standing);
+    const faces: Face[] = [...world.units, ...(world.hearth ? [world.hearth] : []), world.screen, world.capsule, world.board];
+    return [16 / 9, 4 / 3, 390 / 844].map((aspect) => ({
+      name: `${v.id} at ${aspect.toFixed(2)}`,
+      world,
+      spots: [{ x: 0, z: G.spawnZ }, ...faces.map((face) => viewpointFor(face, world, aspect))],
+    }));
+  });
+
+  it("only ever stands you where there is room to stand", () => {
+    // the set used to put you between the sofa and the table, too close together to move in
+    for (const { name, world, spots } of visits)
+      for (const at of spots) expect(clearAt(at.x, at.z, world.boxes, world.bounds), `${name}: ${at.x},${at.z}`).toBe(true);
+  });
+
+  it("goes round the furniture, in steps the size of a step", () => {
+    for (const { name, world, spots } of visits) {
+      for (const from of spots) {
+        for (const to of spots) {
+          const way = routeTo(from, to, world.boxes, world.bounds);
+          const straight = Math.hypot(to.x - from.x, to.z - from.z);
+          let [px, pz, length] = [from.x, from.z, 0];
+          for (let i = 0; i <= 80; i++) {
+            const at = alongWay(way, i / 80);
+            length += Math.hypot(at.x - px, at.z - pz);
+            // nobody is pushed aside on the way: there is nothing for a collision to correct by more than a hair
+            const [cx, cz] = collide(at.x, at.z, world.boxes, world.bounds);
+            expect(Math.hypot(cx - at.x, cz - at.z), `${name}: ${from.x},${from.z} to ${to.x},${to.z}`).toBeLessThan(1);
+            [px, pz] = [at.x, at.z];
+          }
+          expect(Math.hypot(px - to.x, pz - to.z)).toBeLessThan(1);
+          expect(length, name).toBeLessThanOrEqual(straight * 2.5 + 1);
+        }
+      }
+    }
   });
 });
 

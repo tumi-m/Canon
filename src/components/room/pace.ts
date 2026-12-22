@@ -26,7 +26,7 @@ const QUICK = 1 / 55;
 
 export function createPace({ sharpest, software, quality }: { sharpest: number; software: boolean; quality: Quality }) {
   // a software rasteriser is seconds a frame at full size: there, blocks are the better trade
-  const floor = Math.min(sharpest, software ? 0.6 : 1);
+  const least = software ? 0.6 : 1;
   let picture: Picture = { quality, dpr: sharpest };
   let frames: number[] = [];
   let spent = 0;
@@ -46,6 +46,23 @@ export function createPace({ sharpest, software, quality }: { sharpest: number; 
   return {
     get picture() {
       return picture;
+    },
+    /**
+     * The screen has a different number of pixels now: the page was zoomed, or
+     * the window moved to another monitor. What this machine managed is kept —
+     * a picture as sharp as the last screen went is as sharp as this one goes,
+     * and one it had to make softer stays softer.
+     */
+    setSharpest(next: number) {
+      if (next === sharpest) return;
+      const full = picture.dpr >= sharpest;
+      sharpest = next;
+      tooSharp = Infinity;
+      retry = 0;
+      picture = { ...picture, dpr: full ? next : Math.max(Math.min(next, least), Math.min(next, picture.dpr)) };
+      settle = Math.max(settle, 1);
+      frames = [];
+      spent = 0;
     },
     /** what the time since the last frame, in seconds, changes about the picture: null for nothing */
     frame(elapsed: number): Picture | null {
@@ -67,6 +84,7 @@ export function createPace({ sharpest, software, quality }: { sharpest: number; 
       const { quality, dpr } = picture;
       if (typical > SLOW) {
         if (quality === 2) return change({ quality: 1, dpr }, 1);
+        const floor = Math.min(sharpest, least);
         if (dpr > floor) {
           tooSharp = dpr;
           retry = patience;

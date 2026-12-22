@@ -1,14 +1,17 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import * as THREE from "three";
 import type { Entry, Region } from "@/lib/schema";
 import { WEIGHT_LABEL } from "@/lib/schema";
 import { offersFor, regionName } from "@/lib/availability";
-import { channelLabel, channelsFrom, surf, thumbnailFor, thumbnailForEntry } from "@/lib/youtube";
+import { channelLabel, channelsFrom, MISSING, posterFor, posterForEntry, surf, thumbnailFor, thumbnailForEntry } from "@/lib/youtube";
 import { createRoomSound, STRIDE, type RoomSound } from "@/lib/roomSound";
-import { artFor, buildWorld, collide, G, nearestUnit, viewpointFor, type Face, type Pose } from "./world";
+import {
+  alongWay, artFor, buildWorld, clearAt, collide, G, nearestUnit, routeTo, standAt, viewpointFor,
+  type Face, type Pose,
+} from "./world";
 import { buildStage, hitOf, type Hit, type Screen, type Stage } from "./scene";
 import { createDarkroom, FULL_EXPOSURE, type Darkroom, type DarkroomState } from "./trace";
 import { VENUES, venueById, type VenueId } from "./venues";
@@ -43,6 +46,8 @@ type Live = {
   vx: number;
   vz: number;
   bob: number;
+  /** how much of the walk's sway is in your head: 0 standing, 1 at a walk */
+  sway: number;
   keys: Set<string>;
   /** which arrows are held: -1, 0 or 1 on each axis */
   look: { x: number; y: number };
@@ -64,7 +69,7 @@ type Live = {
   pointer: { x: number; y: number } | null;
 };
 
-type Glide = { from: Pose; to: Pose; t: number; seconds: number };
+type Glide = { from: Pose; to: Pose; way: readonly { x: number; z: number }[]; t: number; seconds: number };
 
 /** ease in and out: a walk starts and stops, it does not teleport or skid */
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
@@ -92,6 +97,15 @@ const TURN = 108;
 
 /** how close a shelf has to be before the badge says you are at it */
 const NEAR_SHELF = 620;
+
+/** a thumb this near the middle of the pad is resting, not walking */
+const RESTING = 0.12;
+
+/** how long a lost graphics card has to come back before the room asks for it again on a fresh canvas, in ms */
+const PATIENCE = 3000;
+
+/** and how many times in one visit: past that, it is not coming back for long */
+const LOSSES = 3;
 
 /** seconds of standing still before the room starts to develop */
 const STILL = 0.8;
@@ -155,7 +169,8 @@ export default function Room(props: Props) {
      moves focus to its own exit button */
   const opener = useRef<HTMLElement | null>(null);
 
-  useEffect(() => {
+  // before the first paint: the door's own dark curtain has gone, and an effect left a flash of the page
+  useLayoutEffect(() => {
     opener.current = document.activeElement as HTMLElement | null;
     const el = document.createElement("div");
     el.dataset.canonRoom = "";
@@ -203,6 +218,9 @@ function RoomScene({
   const [adding, setAdding] = useState<Accepts | null>(null);
   /** the room is drawn on the gpu; say which of the three states it is in */
   const [gl, setGl] = useState<"loading" | "ready" | "failed">("loading");
+  /** goes up when a lost graphics card comes back, and the room is built again where you stood */
+  const [attempt, setAttempt] = useState(0);
+  const losses = useRef(0);
   /**
    * Stand still and the room is path traced. Asked for, never assumed: the
    * room's own light is measured beforehand and comes to nearly the same
@@ -223,7 +241,7 @@ function RoomScene({
   const paused = useRef(false);
   const touch = useRef(false);
   const live = useRef<Live>({
-    x: 0, z: G.spawnZ, yaw: 0, pitch: 0, vx: 0, vz: 0, bob: 0,
+    x: 0, z: G.spawnZ, yaw: 0, pitch: 0, vx: 0, vz: 0, bob: 0, sway: 0,
     keys: new Set(), look: { x: 0, y: 0 }, stick: { x: 0, y: 0 },
     aim: null, raf: 0, last: 0, frame: 0, stride: 0, intro: 1, glide: null, pointer: null,
   });
@@ -332,13 +350,14 @@ function RoomScene({
         Object.assign(L, { x: to.x, z: to.z, yaw: to.yaw, pitch: to.pitch, glide: null });
         return;
       }
-      const distance = Math.hypot(to.x - from.x, to.z - from.z);
+      const way = routeTo(from, to, world.boxes, world.bounds);
+      const distance = way.slice(1).reduce((sum, p, i) => sum + Math.hypot(p.x - way[i]!.x, p.z - way[i]!.z), 0);
       const turn = Math.abs(turnTo(from.yaw, to.yaw));
       // a walk takes as long as the walk, a turn on the spot not much less
-      const seconds = Math.min(2.2, Math.max(0.7, distance / 900 + turn / 260));
+      const seconds = Math.min(2.8, Math.max(0.7, distance / 900 + turn / 260));
       L.keys.clear();
       L.look = { x: 0, y: 0 };
-      L.glide = { from, to, t: 0, seconds };
+      L.glide = { from, to, way, t: 0, seconds };
     },
     [world],
   );
@@ -372,29 +391,63 @@ function RoomScene({
 
       /* A rebuild — a different building, a different region — happens around
          you. It used to walk you back to the door every time. */
-      [L.x, L.z] = collide(L.x, L.z, world.boxes, world.bounds);
+      [L.x, L.z] = standAt(L.x, L.z, world.boxes, world.bounds);
+      L.glide = null;
 
-      // a driver reset or a backgrounded phone can take the gpu away mid-visit
+      /* A driver reset, a laptop waking or a phone switching apps can take the
+         gpu away mid-visit, and it is usually back a moment later. The curtain
+         comes down until it is, and the room is built again around you. */
+      let waiting = 0;
       const lost = (e: Event) => {
         e.preventDefault();
         cancelAnimationFrame(L.raf);
-        setGl("failed");
+        away = true;
+        if (++losses.current > LOSSES) return setGl("failed");
+        setGl("loading");
+        waiting = window.setTimeout(again, PATIENCE);
       };
+      const again = () => {
+        window.clearTimeout(waiting);
+        // a phone in a pocket: nobody is waiting, and it would only be taken away again
+        if (document.hidden) waiting = window.setTimeout(again, 1000);
+        else setAttempt((n) => n + 1);
+      };
+      const restored = () => {
+        if (losses.current <= LOSSES) again();
+      };
+      let away = false;
       canvas.addEventListener("webglcontextlost", lost);
+      canvas.addEventListener("webglcontextrestored", restored);
 
       // cap the pixel ratio: a 3x phone display is three times the pixels for
       // no visible gain in a room this dim
-      const sharpest = Math.min(window.devicePixelRatio || 1, 2);
+      const sharpestNow = () => Math.min(window.devicePixelRatio || 1, 2);
       /* The picture starts as good as the machine is likely to manage: every
          pass on a desktop with a graphics card, bloom without occlusion on a
          phone, the plain room on a software rasteriser. Then it follows the
          frame rate: see pace.ts. */
-      const pace = createPace({ sharpest, software, quality: software ? 0 : touch.current ? 1 : 2 });
+      const pace = createPace({ sharpest: sharpestNow(), software, quality: software ? 0 : touch.current ? 1 : 2 });
       stage.setQuality(pace.picture.quality);
+      // a new size empties the buffers: whatever was drawn last has to be drawn again
+      let resized = false;
       const fit = () => {
+        /* Asked every time: zooming the page, or taking the window to another
+           monitor, changes how many pixels there are to a pixel. Read once, a
+           page zoomed in was drawn small and stretched. */
+        pace.setSharpest(sharpestNow());
         stage.resize(window.innerWidth, window.innerHeight, pace.picture.dpr);
+        resized = true;
       };
       fit();
+      // a window dragged to a denser monitor keeps its size, so nothing says "resize"
+      let density: MediaQueryList | null = null;
+      const watchDensity = () => {
+        density?.removeEventListener("change", watchDensity);
+        if (density) fit();
+        density = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+        density.addEventListener("change", watchDensity);
+      };
+      watchDensity();
 
       /* ---------- the darkroom ----------
          Fetched the first time you stand still with stills on, not before. */
@@ -443,36 +496,35 @@ function RoomScene({
          should take what the hand is on now, not what the last frame saw */
       pickRef.current = (x, y) => {
         stage.camera.updateMatrixWorld();
-        raycaster.setFromCamera(pointerAt.set(x, y), stage.camera);
-        const first = raycaster.intersectObjects(stage.targets, true)[0];
-        return first && first.distance < 1500 ? hitOf(first.object) : null;
+        const first = aimAt(pointerAt.set(x, y));
+        return first ? hitOf(first.object) : null;
       };
-      const aimAt = (camera: THREE.Camera, targets: THREE.Object3D[], around = probes[0]!) => {
-        let best: THREE.Intersection | null = null;
-        for (const probe of probes) {
-          raycaster.setFromCamera(aimed.set(around.x + probe.x, around.y + probe.y), camera);
-          const first = raycaster.intersectObjects(targets, true)[0];
-          if (first && (!best || first.distance < best.distance)) best = first;
-        }
-        return best;
-      };
+      /* The middle decides if there is anything under it, and only then the
+         rim: a label for the case beside the cursor, over a click that took
+         nothing, came of asking them both at once. */
+      const aimAt = (around: THREE.Vector2) =>
+        stage.atRest(() => {
+          let best: THREE.Intersection | null = null;
+          for (const probe of probes) {
+            raycaster.setFromCamera(aimed.set(around.x + probe.x, around.y + probe.y), stage.camera);
+            const first = raycaster.intersectObjects(stage.targets, true)[0];
+            if (first && first.distance < 1500 && (!best || first.distance < best.distance)) best = first;
+            if (best && probe === probes[0]) break;
+          }
+          return best;
+        });
 
       const step = (dt: number) => {
         let moving: number;
         if (L.glide) {
-          /* Walking over to a shelf picked from the list. It goes through
-             collision like any other step, so it slides round the crate
-             rather than through it, and it lands exactly where it meant to:
-             the spot is one you could have walked to. */
+          /* Walking over to a shelf picked from the list, round the
+             furniture. It used to walk the straight line and let collision
+             push it aside, which held you against the near side of the sofa
+             and then, half way through, put you on the far side of it. */
           const g = L.glide;
           g.t = Math.min(1, g.t + dt / g.seconds);
           const e = easeInOut(g.t);
-          const [nx, nz] = collide(
-            g.from.x + (g.to.x - g.from.x) * e,
-            g.from.z + (g.to.z - g.from.z) * e,
-            world.boxes,
-            world.bounds,
-          );
+          const { x: nx, z: nz } = alongWay(g.way, e);
           moving = dt > 0 ? Math.hypot(nx - L.x, nz - L.z) / dt : 0;
           L.x = nx;
           L.z = nz;
@@ -492,8 +544,10 @@ function RoomScene({
           const yaw = (L.yaw * Math.PI) / 180;
           const ix = Math.sin(yaw) * f + Math.cos(yaw) * r;
           const iz = -Math.cos(yaw) * f + Math.sin(yaw) * r;
-          const mag = Math.hypot(ix, iz);
-          const speed = G.speed;
+          const push = Math.hypot(ix, iz);
+          // two keys at once are no faster than one; half way out on the pad is half the pace
+          const mag = push < RESTING ? 0 : push;
+          const speed = G.speed * Math.min(1, mag);
           const tx = mag ? (ix / mag) * speed : 0;
           const tz = mag ? (iz / mag) * speed : 0;
           const k = Math.min(1, dt * (reduced.current ? 40 : 9));
@@ -504,12 +558,17 @@ function RoomScene({
             L.vx = 0;
             L.vz = 0;
           }
-          const [nx, nz] = collide(L.x + L.vx * dt, L.z + L.vz * dt, world.boxes, world.bounds);
+          let [nx, nz] = collide(L.x + L.vx * dt, L.z + L.vz * dt, world.boxes, world.bounds);
+          // wedged between two things that each push you into the other: stay where you were
+          if (!clearAt(nx, nz, world.boxes, world.bounds)) [nx, nz] = [L.x, L.z];
+          // the step you took, not the one you asked for: against a wall there is none
+          moving = dt > 0 ? Math.hypot(nx - L.x, nz - L.z) / dt : 0;
           L.x = nx;
           L.z = nz;
-          moving = Math.hypot(L.vx, L.vz);
         }
 
+        L.sway += (Math.min(1, moving / G.speed) - L.sway) * Math.min(1, dt * 7);
+        if (L.sway < 0.001) L.sway = 0;
         L.bob += moving * dt * 0.024;
         L.stride += moving * dt;
         if (L.stride > STRIDE) {
@@ -525,12 +584,12 @@ function RoomScene({
         const arriving = L.intro * L.intro * L.intro;
 
         // world.ts measures +y down; the scene is built +y up (see scene.ts)
-        const bob = reduced.current ? 0 : -Math.sin(L.bob) * 6;
+        const bob = reduced.current ? 0 : -Math.sin(L.bob) * 6 * L.sway;
         stage.camera.position.set(L.x, bob + arriving * 36, L.z + arriving * 210);
         stage.camera.rotation.set(0, 0, 0);
         stage.camera.rotateY((L.yaw * Math.PI) / -180);
         stage.camera.rotateX(((L.pitch - arriving * 5) * Math.PI) / 180);
-        if (!reduced.current) stage.camera.rotateZ((Math.sin(L.bob * 0.5) * 0.45 * Math.PI) / 180);
+        if (!reduced.current) stage.camera.rotateZ((Math.sin(L.bob * 0.5) * 0.45 * L.sway * Math.PI) / 180);
       };
 
       const loop = (t: number) => {
@@ -555,10 +614,8 @@ function RoomScene({
           // without this the ray is aimed a frame behind where you are looking
           stage.camera.updateMatrixWorld();
           // under the mouse if the mouse was used last, else the middle of the view
-          const first = L.pointer
-            ? aimAt(stage.camera, stage.targets, pointerAt.set(L.pointer.x, L.pointer.y))
-            : aimAt(stage.camera, stage.targets);
-          const hit = first && first.distance < 1500 ? hitOf(first.object) : null;
+          const first = aimAt(L.pointer ? pointerAt.set(L.pointer.x, L.pointer.y) : pointerAt.set(0, 0));
+          const hit = first ? hitOf(first.object) : null;
           // the target, and how you are pointing at it: the label names both
           const how = touch.current ? "tap" : L.pointer ? "click" : "key";
           if (hit?.key !== L.aim?.key || how !== aimedWith) {
@@ -597,12 +654,14 @@ function RoomScene({
            over the frame. The first step hands it back. */
         stage.camera.updateMatrixWorld();
         const moved =
+          resized ||
           !sameMatrix(stage.camera.matrixWorld, view) ||
           !sameMatrix(stage.camera.projectionMatrix, lens) ||
           stage.version !== seen;
         view.copy(stage.camera.matrixWorld);
         lens.copy(stage.camera.projectionMatrix);
         seen = stage.version;
+        resized = false;
         stillFor = moved ? 0 : stillFor + dt;
         let developing = false;
         if (stillsRef.current && stillFor > STILL) {
@@ -628,7 +687,7 @@ function RoomScene({
          one that is not ready takes the whole page with it: the curtain stays
          down until they are, rather than sticking half way up. */
       void stage.warm().then(() => {
-        if (gone.signal.aborted) return;
+        if (gone.signal.aborted || away) return;
         L.last = performance.now();
         L.raf = requestAnimationFrame(loop);
         setGl("ready");
@@ -636,8 +695,11 @@ function RoomScene({
 
       return () => {
         cancelAnimationFrame(L.raf);
+        window.clearTimeout(waiting);
         window.removeEventListener("resize", fit);
+        density?.removeEventListener("change", watchDensity);
         canvas.removeEventListener("webglcontextlost", lost);
+        canvas.removeEventListener("webglcontextrestored", restored);
         pickRef.current = null;
         darkroom?.dispose();
         setPrint(null);
@@ -686,8 +748,11 @@ function RoomScene({
     return () => {
       gone.abort();
       unmount?.();
+      // what you were looking at went with the room: its name does not stay up on the curtain
+      L.aim = null;
+      setAimLabel(null);
     };
-  }, [world, place, entries, providerFor]);
+  }, [world, place, entries, providerFor, attempt]);
 
   /* The big screen pauses the room; nothing you were holding stays held.
      Paused only when there is a screen to look at: a canon with nothing
@@ -734,12 +799,24 @@ function RoomScene({
     }
     const tuned = { on: true, channel: channelLabel(channel), title: playing.title } as const;
     show({ ...tuned, image: null });
-    const image = new Image();
-    image.crossOrigin = "anonymous";
-    image.onload = () => show({ ...tuned, image });
-    image.src = thumbnailFor(playing.videoId);
+    // the small picture, then the large one if there is one: this is the biggest screen in the room
+    const pictures = [thumbnailFor(playing.videoId), posterFor(playing.videoId)];
+    let image: HTMLImageElement | null = null;
+    const next = () => {
+      const src = pictures.shift();
+      if (!src) return;
+      const coming = (image = new Image());
+      coming.crossOrigin = "anonymous";
+      coming.onload = () => {
+        if (coming.naturalWidth <= MISSING) return;
+        show({ ...tuned, image: coming });
+        next();
+      };
+      coming.src = src;
+    };
+    next();
     return () => {
-      image.onload = null;
+      if (image) image.onload = null;
     };
   }, [playing, channel]);
 
@@ -748,6 +825,9 @@ function RoomScene({
     const L = live.current;
     const down = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
+      // ctrl+p prints and cmd+d keeps a bookmark: those are the browser's, and a mac never says the key came up
+      // (altgr is how half of europe types a square bracket, and calls itself ctrl and alt)
+      if ((e.metaKey || e.ctrlKey || e.altKey) && !e.getModifierState("AltGraph")) return;
       // typing a link or a why is typing, not walking: the "w" in "why" stays in the box
       if (e.target instanceof Element && e.target.closest("input, textarea, [contenteditable]")) return;
       /* A focused control owns its own keys. Enter used to be taken for
@@ -759,7 +839,10 @@ function RoomScene({
       // with a card in your hands, or the big screen up, you are not walking
       if ((opened !== null || theatre || capsule || adding) && (KEYMAP[k] || LOOKMAP[k] || /^[1-9]$/.test(k)))
         return;
-      if (KEYMAP[k] || LOOKMAP[k]) L.pointer = null; // the keyboard is aiming now, from the middle
+      /* The keyboard is aiming now, from the middle — as of the press. A key
+         held down repeats thirty times a second, and each one took the aim
+         back from a mouse that was looking around while you walked. */
+      if (!e.repeat && (KEYMAP[k] || LOOKMAP[k])) L.pointer = null;
       if (KEYMAP[k]) {
         L.glide = null; // your own feet win over a walk you asked for
         L.keys.add(KEYMAP[k]!);
@@ -780,6 +863,8 @@ function RoomScene({
         e.preventDefault();
         return;
       }
+      // held down, the rest of these would open and shut like a door in the wind
+      if (e.repeat) return;
       if (k === "e" || k === "enter") {
         if (opened === null && !theatre && !capsule && !adding) activate(L.aim);
         e.preventDefault();
@@ -824,6 +909,8 @@ function RoomScene({
     };
     const up = (e: KeyboardEvent) => {
       const key = e.key.toLowerCase();
+      // anything let go of while cmd was down was never reported: let go of it all
+      if (key === "meta") blur();
       const k = KEYMAP[key];
       if (k) L.keys.delete(k);
       const look = LOOKMAP[key];
@@ -835,11 +922,19 @@ function RoomScene({
     const blur = () => {
       L.keys.clear();
       L.look = { x: 0, y: 0 };
+      L.stick = { x: 0, y: 0 };
+      if (nubRef.current) nubRef.current.style.transform = "";
+    };
+    // switching apps on a phone hides the page without blurring it
+    const hidden = () => {
+      if (document.hidden) blur();
     };
     document.addEventListener("keydown", down);
     document.addEventListener("keyup", up);
+    document.addEventListener("visibilitychange", hidden);
     window.addEventListener("blur", blur);
     return () => {
+      document.removeEventListener("visibilitychange", hidden);
       document.removeEventListener("keydown", down);
       document.removeEventListener("keyup", up);
       window.removeEventListener("blur", blur);
@@ -911,23 +1006,25 @@ function RoomScene({
       px = e.clientX;
       py = e.clientY;
     };
+    // `dragged` outlives the press: the click that follows it asks
     const pointerUp = (e: PointerEvent) => {
       if (!down || e.pointerId !== down.id) return;
-      const wasDrag = dragged;
       down = null;
-      dragged = false;
       root.classList.remove(styles.dragging!);
-      if (wasDrag || locked()) return;
-      // a click, or a tap: take whatever is under it, right now
-      const at = ndc(e);
-      activate(pickRef.current?.(at.x, at.y) ?? (touch.current ? L.aim : null));
     };
     const leave = () => {
       L.pointer = null;
       root.classList.remove(styles.over!);
     };
-    const lockedClick = () => {
-      if (locked()) activate(L.aim);
+    /* A click, or a tap: take whatever is under it, right now. On the click and
+       not on the finger coming up — a phone sends its click after that, to
+       whatever is under the finger by then, which was the card this had opened. */
+    const click = (e: MouseEvent) => {
+      if (locked()) return activate(L.aim);
+      // what stands in for the room when it cannot be drawn has buttons of its own
+      if (dragged || !(e.target instanceof HTMLCanvasElement)) return;
+      const at = ndc(e);
+      activate(pickRef.current?.(at.x, at.y) ?? (touch.current ? L.aim : null));
     };
 
     document.addEventListener("mousemove", lookLocked);
@@ -937,7 +1034,7 @@ function RoomScene({
     root.addEventListener("pointerup", pointerUp);
     root.addEventListener("pointercancel", pointerUp);
     root.addEventListener("pointerleave", leave);
-    root.addEventListener("click", lockedClick);
+    root.addEventListener("click", click);
     return () => {
       document.removeEventListener("mousemove", lookLocked);
       document.removeEventListener("pointerlockchange", onLock);
@@ -946,7 +1043,7 @@ function RoomScene({
       root.removeEventListener("pointerup", pointerUp);
       root.removeEventListener("pointercancel", pointerUp);
       root.removeEventListener("pointerleave", leave);
-      root.removeEventListener("click", lockedClick);
+      root.removeEventListener("click", click);
       if (document.pointerLockElement === root) document.exitPointerLock();
     };
   }, [activate]);
@@ -959,9 +1056,12 @@ function RoomScene({
     for (const el of others) el.setAttribute("inert", "");
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    // a phone on its side keeps the page clear of the notch: the strips either side are the room's dark, not paper
+    document.documentElement.classList.add(styles.behind!);
     return () => {
       for (const el of others) el.removeAttribute("inert");
       document.body.style.overflow = overflow;
+      document.documentElement.classList.remove(styles.behind!);
       if (back?.isConnected) back.focus({ preventScroll: true });
     };
   }, [host, opener]);
@@ -983,13 +1083,7 @@ function RoomScene({
     },
   });
 
-  const stickHandlers = {
-    onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
-      e.stopPropagation();
-      e.currentTarget.setPointerCapture(e.pointerId);
-    },
-    onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
-      if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+  const push = (e: React.PointerEvent<HTMLDivElement>) => {
       e.stopPropagation();
       const box = e.currentTarget.getBoundingClientRect();
       let dx = e.clientX - (box.left + box.width / 2);
@@ -1000,19 +1094,48 @@ function RoomScene({
         dy = (dy / d) * 44;
       }
       if (nubRef.current) nubRef.current.style.transform = `translate(${dx}px,${dy}px)`;
+      live.current.glide = null; // your own feet win over a walk you asked for
       live.current.stick = { x: dx / 44, y: -dy / 44 };
+  };
+  // however the thumb goes — lifted, or taken by a swipe home or a call — you stop
+  const letGo = () => {
+    live.current.stick = { x: 0, y: 0 };
+    if (nubRef.current) nubRef.current.style.transform = "";
+  };
+  const stickHandlers = {
+    onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      push(e);
     },
-    onPointerUp: () => {
-      live.current.stick = { x: 0, y: 0 };
-      if (nubRef.current) nubRef.current.style.transform = "";
+    onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) push(e);
     },
+    onPointerUp: letGo,
+    onPointerCancel: letGo,
+    onLostPointerCapture: letGo,
   };
 
   /** a card in your hands or the big screen up: what is behind is out of reach */
   const covered = covering;
+  /** the way out is there from the start; the rest of what you steer with waits for a room to steer in */
+  const inside = gl === "ready";
   const openedEntry = opened === null ? undefined : entries[opened];
   const offers = openedEntry ? (offersFor(openedEntry.work, region) ?? []) : [];
   const openedThumb = openedEntry ? thumbnailForEntry(openedEntry) : undefined;
+  /** the large version of its picture, once it has turned up: this close, the small one is soft */
+  const [poster, setPoster] = useState<{ of: string; src: string } | null>(null);
+  const wantedPoster = openedEntry ? posterForEntry(openedEntry) : null;
+  useEffect(() => {
+    if (!wantedPoster || !openedThumb) return;
+    const image = new Image();
+    image.onload = () => {
+      if (image.naturalWidth > MISSING) setPoster({ of: openedThumb, src: wantedPoster });
+    };
+    image.src = wantedPoster;
+    return () => {
+      image.onload = null;
+    };
+  }, [wantedPoster, openedThumb]);
 
   return (
     <>
@@ -1023,7 +1146,8 @@ function RoomScene({
         role="application"
         aria-label={`${displayName}'s ${place.noun}`}
       >
-        <canvas ref={canvasRef} className={styles.canvas} />
+        {/* a canvas whose graphics were lost may never draw again: each attempt has its own */}
+        <canvas key={attempt} ref={canvasRef} className={styles.canvas} />
         {gl === "failed" ? (
           <div className={styles.noGl}>
             <p>this browser would not draw the room.</p>
@@ -1049,8 +1173,13 @@ function RoomScene({
         )}
       </div>
 
-      <div className={styles.dust} />
-      <div className={styles.vign} />
+      {inside ? (
+        <>
+          <div className={styles.dust} />
+          <div className={styles.vign} />
+          <div className={`${styles.retic} ${aimLabel ? styles.reticHot : ""}`} />
+        </>
+      ) : null}
       {/* the darkroom's safelight: how far the print has come */}
       {print && !covered ? (
         <div className={styles.print} aria-hidden="true">
@@ -1063,8 +1192,7 @@ function RoomScene({
           />
         </div>
       ) : null}
-      <div className={`${styles.retic} ${aimLabel ? styles.reticHot : ""}`} />
-      {aimLabel && !covered ? (
+      {aimLabel && !covered && inside ? (
         coarse ? (
           // on touch the label is the button: there is no E key to press
           <button
@@ -1084,7 +1212,7 @@ function RoomScene({
       ) : null}
 
       {/* the shelves, and the way to each: click one, or press its number */}
-      <nav className={styles.shelfList} aria-label="places in the room" inert={covered ? true : undefined}>
+      <nav className={`${styles.shelfList} ${inside ? "" : styles.waiting}`} aria-label="places in the room" inert={covered ? true : undefined}>
         {places.map((place, i) => (
           <button
             key={place.key}
@@ -1104,7 +1232,7 @@ function RoomScene({
         ))}
       </nav>
 
-      {coarse ? (
+      {coarse && inside ? (
         <div className={styles.stick} {...stickHandlers}>
           <i ref={nubRef} />
         </div>
@@ -1130,7 +1258,7 @@ function RoomScene({
       </div>
 
       <div
-        className={`${styles.hud} ${styles.hudBot} ${coarse ? styles.hudTouch : ""}`}
+        className={`${styles.hud} ${styles.hudBot} ${coarse ? styles.hudTouch : ""} ${inside ? "" : styles.waiting}`}
         inert={covered ? true : undefined}
       >
         {/* on a touch screen the stick walks you; the pad would sit under it */}
@@ -1302,8 +1430,9 @@ function RoomScene({
                 <div
                   className={styles.big}
                   style={{
+                    // the small one has black bars above and below: a third as tall again puts them out of sight
                     background: openedThumb
-                      ? `center / cover no-repeat url("${openedThumb}"), ${artFor(openedEntry.work.title)}`
+                      ? `${poster?.of === openedThumb ? `center / cover no-repeat url("${poster.src}"), ` : ""}center / auto 134% no-repeat url("${openedThumb}"), ${artFor(openedEntry.work.title)}`
                       : artFor(openedEntry.work.title),
                   }}
                 >

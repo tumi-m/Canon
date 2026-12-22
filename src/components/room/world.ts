@@ -638,6 +638,118 @@ export function collide(
   return [nx, nz];
 }
 
+/** Is this somewhere a person fits: inside the walls, and in none of the furniture? */
+export function clearAt(x: number, z: number, boxes: readonly Box[], bounds: World["bounds"]): boolean {
+  const r = G.radius;
+  if (x < bounds.xMin || x > bounds.xMax || z < bounds.zMin || z > bounds.zMax) return false;
+  return !boxes.some((b) => x > b.x0 - r && x < b.x1 + r && z > b.z0 - r && z < b.z1 + r);
+}
+
+/**
+ * The nearest place to stand. Sliding out of the furniture is nearly always
+ * enough; between two pieces too close to stand between, each only pushes you
+ * into the other, and the nearest place is somewhere outside both.
+ */
+export function standAt(x: number, z: number, boxes: readonly Box[], bounds: World["bounds"]): [number, number] {
+  const slid = collide(x, z, boxes, bounds);
+  if (clearAt(slid[0], slid[1], boxes, bounds)) return slid;
+  for (let out = 20; out < 2000; out += 20) {
+    for (let i = 0; i < 16; i++) {
+      const turn = (i * Math.PI) / 8;
+      const [px, pz] = [x + Math.cos(turn) * out, z + Math.sin(turn) * out];
+      if (clearAt(px, pz, boxes, bounds)) return [px, pz];
+    }
+  }
+  return slid;
+}
+
+/** Does the straight walk from one place to another go through a box? */
+function through(ax: number, az: number, bx: number, bz: number, b: Box, r: number): boolean {
+  let from = 0;
+  let to = 1;
+  for (const [start, step, low, high] of [
+    [ax, bx - ax, b.x0 - r, b.x1 + r],
+    [az, bz - az, b.z0 - r, b.z1 + r],
+  ] as const) {
+    if (Math.abs(step) < 1e-9) {
+      if (start <= low || start >= high) return false;
+      continue;
+    }
+    const [one, two] = [(low - start) / step, (high - start) / step];
+    from = Math.max(from, Math.min(one, two));
+    to = Math.min(to, Math.max(one, two));
+    if (from >= to) return false;
+  }
+  return true;
+}
+
+/**
+ * The way from here to there on foot: round the furniture, by its corners.
+ * The first point is where you are and the last is where you are going; if
+ * nothing gets there, those two are all there is.
+ */
+export function routeTo(
+  from: { x: number; z: number },
+  to: { x: number; z: number },
+  boxes: readonly Box[],
+  bounds: World["bounds"],
+): { x: number; z: number }[] {
+  // a hair inside the reach of the furniture, so brushing past a corner counts as past it
+  const clear = (a: { x: number; z: number }, b: { x: number; z: number }) =>
+    !boxes.some((box) => through(a.x, a.z, b.x, b.z, box, G.radius - 0.5));
+  if (clear(from, to)) return [from, to];
+  const r = G.radius + 1;
+  const spots = [
+    from,
+    to,
+    ...boxes
+      .flatMap((b) => [
+        { x: b.x0 - r, z: b.z0 - r },
+        { x: b.x1 + r, z: b.z0 - r },
+        { x: b.x0 - r, z: b.z1 + r },
+        { x: b.x1 + r, z: b.z1 + r },
+      ])
+      .filter((p) => clearAt(p.x, p.z, boxes, bounds)),
+  ];
+  // the shortest way through them: a room has a few dozen corners, so the plain method will do
+  const far = spots.map(() => Infinity);
+  const back = spots.map(() => -1);
+  const left = new Set(spots.keys());
+  far[0] = 0;
+  while (left.size) {
+    let at = -1;
+    for (const i of left) if (at < 0 || far[i]! < far[at]!) at = i;
+    if (at === 1 || far[at] === Infinity) break;
+    left.delete(at);
+    for (const i of left) {
+      const [a, b] = [spots[at]!, spots[i]!];
+      const length = far[at]! + Math.hypot(b.x - a.x, b.z - a.z);
+      if (length < far[i]! && clear(a, b)) {
+        far[i] = length;
+        back[i] = at;
+      }
+    }
+  }
+  if (far[1] === Infinity) return [from, to];
+  const way = [];
+  for (let i = 1; i >= 0; i = back[i]!) way.unshift(spots[i]!);
+  return way;
+}
+
+/** Where you are `along` a walk, 0 at its start and 1 at its end. */
+export function alongWay(way: readonly { x: number; z: number }[], along: number): { x: number; z: number } {
+  const legs = way.slice(1).map((p, i) => Math.hypot(p.x - way[i]!.x, p.z - way[i]!.z));
+  let left = legs.reduce((sum, leg) => sum + leg, 0) * along;
+  for (const [i, leg] of legs.entries()) {
+    if (left <= leg && leg > 0) {
+      const [a, b] = [way[i]!, way[i + 1]!];
+      return { x: a.x + ((b.x - a.x) * left) / leg, z: a.z + ((b.z - a.z) * left) / leg };
+    }
+    left -= leg;
+  }
+  return way[way.length - 1]!;
+}
+
 export type Camera = { x: number; z: number; yaw: number; pitch: number };
 
 /** Which shelf you are standing closest to — what the room calls itself. */
@@ -664,9 +776,10 @@ export type Pose = { x: number; z: number; yaw: number; pitch: number };
  * straight out from its middle, as far back as it takes for the whole face
  * to fit the view — which depends on the screen's shape. A fixed distance
  * worked on a wide monitor and left a phone held upright looking at two
- * cases of a bookcase. Collision has the last word, and the facing is worked
- * out from wherever it leaves you, so the shelf is centred even if the ideal
- * spot was out of reach.
+ * cases of a bookcase. The furniture has the last word: where there is nowhere
+ * to stand at that distance you stand further off, looking over whatever is in
+ * the way. The facing is worked out from wherever that leaves you, so the shelf
+ * is centred even if the ideal spot was out of reach.
  *
  * Yaw follows the camera's convention: forward is (sin yaw, −cos yaw).
  */
@@ -686,12 +799,16 @@ export function viewpointFor(
   const fit = Math.max(unit.width / 2 / tanH, unit.height / 2 / tanV) * margin;
   // a crate is shallow and you look down into it; a bookcase is deep
   const back = fit + (unit.furniture === "crate" ? 40 : 75);
-  const [x, z] = collide(
-    unit.fx + Math.sin(theta) * back,
-    unit.fz + Math.cos(theta) * back,
-    world.boxes,
-    world.bounds,
-  );
+  const spot = (out: number) => [unit.fx + Math.sin(theta) * out, unit.fz + Math.cos(theta) * out] as const;
+  let [x, z] = collide(...spot(back), world.boxes, world.bounds);
+  for (let out = back; !clearAt(x, z, world.boxes, world.bounds); out += 20) {
+    // nowhere along the line of it: then the nearest place there is
+    if (out > back + 1600) {
+      [x, z] = standAt(...spot(back), world.boxes, world.bounds);
+      break;
+    }
+    [x, z] = spot(out);
+  }
   const dx = unit.fx - x;
   const dz = unit.fz - z;
   const yaw = (Math.atan2(dx, -dz) * 180) / Math.PI;
