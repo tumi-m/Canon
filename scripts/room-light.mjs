@@ -47,7 +47,7 @@ const LOOKS = [[1,0,0, 0,1,0],[-1,0,0, 0,1,0],[0,1,0, 0,0,1],[0,-1,0, 0,0,-1],[0
 window.measure = async (id, bounces) => {
   const venue = venueById(id);
   const entries = getCanon("tumelo").entries;
-  const world = buildWorld(entries, venue.shelves, venue.furnished);
+  const world = buildWorld(entries, venue.shelves, venue.furnished, venue.standing);
   const scans = await loadScans(wantedFor(id));
   const dark = flatBounce(new THREE.Color(0), new THREE.Color(0), 0);
   // thumbnails are somebody else's server, and a few inches of colour: the cloth will do

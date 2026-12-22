@@ -12,6 +12,8 @@
  * in the plan already say as much.
  */
 
+import type { Standing } from "./world";
+
 export type VenueId = "den" | "library" | "vault" | "seedbank" | "cinema";
 
 /**
@@ -74,6 +76,8 @@ export type Venue = {
    * with a sofa in it is not a vault.
    */
   readonly furnished: boolean;
+  /** what a building nobody lives in has standing on its floor: you walk round it */
+  readonly standing?: readonly Standing[];
 };
 
 export const VENUES: readonly Venue[] = [

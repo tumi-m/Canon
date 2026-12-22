@@ -24,12 +24,14 @@ function memo(key: string, make: () => THREE.Texture): THREE.Texture {
   return made;
 }
 
-function surface(w: number, h: number): CanvasRenderingContext2D {
+/** `fine` draws the same thing with more pixels in it: what is drawn on it does not change */
+function surface(w: number, h: number, fine = 1): CanvasRenderingContext2D {
   const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = Math.round(w * fine);
+  canvas.height = Math.round(h * fine);
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("2d context unavailable — the room cannot draw its materials");
+  if (fine !== 1) ctx.scale(fine, fine);
   return ctx;
 }
 
@@ -131,6 +133,7 @@ export const clothFor = (weight: 1 | 2 | 3): Cloth =>
 
 /** Cover-fit, cropping the bars youtube letterboxes a wide picture with. */
 function plate(ctx: CanvasRenderingContext2D, image: HTMLImageElement, x: number, y: number, w: number, h: number) {
+  ctx.imageSmoothingQuality = "high";
   const barred = Math.abs(image.width / image.height - 4 / 3) < 0.02;
   const tall = barred ? image.height * 0.75 : image.height;
   const scale = Math.max(w / image.width, h / tall);
@@ -149,10 +152,12 @@ export function coverTexture(opts: {
   provider: string;
   weight: 1 | 2 | 3;
   image?: HTMLImageElement | undefined;
+  /** how many pixels to draw it with: 1 is enough from across the room, not in the hand */
+  fine?: number;
 }): THREE.Texture {
-  const { title, runtime, provider, weight, image } = opts;
+  const { title, runtime, provider, weight, image, fine } = opts;
   const [w, h] = [400, 512];
-  const ctx = surface(w, h);
+  const ctx = surface(w, h, fine);
   const cloth = clothFor(weight);
   ctx.fillStyle = cloth.field;
   ctx.fillRect(0, 0, w, h);
@@ -244,10 +249,16 @@ export function plaqueTexture(): THREE.Texture {
  * A framed picture: the piece's artwork, landscape, the way a video is — or
  * its title, blocked on the cloth it is bound in, until the artwork arrives.
  */
-export function pictureTexture(opts: { title: string; weight: 1 | 2 | 3; aspect: number; image?: HTMLImageElement | undefined }): THREE.Texture {
-  const { title, weight, aspect, image } = opts;
+export function pictureTexture(opts: {
+  title: string;
+  weight: 1 | 2 | 3;
+  aspect: number;
+  image?: HTMLImageElement | undefined;
+  fine?: number;
+}): THREE.Texture {
+  const { title, weight, aspect, image, fine } = opts;
   const [w, h] = [Math.round(480 * Math.sqrt(aspect * 1.2)), Math.round(480 / Math.sqrt(aspect / 1.2))];
-  const ctx = surface(w, h);
+  const ctx = surface(w, h, fine);
   if (image) plate(ctx, image, 0, 0, w, h);
   else {
     const cloth = clothFor(weight);
@@ -268,14 +279,16 @@ export function pictureTexture(opts: { title: string; weight: 1 | 2 | 3; aspect:
 }
 
 /**
- * A rug, knotted: drawn small, a pixel to a knot, and blown up without
- * smoothing, so up close it is made of knots. The dye lots drift a little
- * from row to row, the way they do.
+ * A rug, in wool. It was once drawn a pixel to a knot and blown up, which is
+ * how a rug is made and not how one looks: from the sofa it was a rug in a
+ * video game. The pattern has clean edges now, a little unsteady where the
+ * pile leans over them, and the dye lots drift from row to row.
  */
 export function rugTexture(ground: string, second: string, aspect: number, seed: number): THREE.Texture {
   const kw = 300;
   const kh = Math.round(kw / aspect);
-  const ctx = surface(kw, kh);
+  const fine = 4;
+  const ctx = surface(kw, kh, fine);
   const cream = "#cdb88e";
   const gold = "#a87632";
   const dark = "#1c1512";
@@ -345,22 +358,28 @@ export function rugTexture(ground: string, second: string, aspect: number, seed:
   medallion(kw / 2, kh / 2, big);
   for (const x of [49, kw - 49]) for (const y of [49, kh - 49]) medallion(x, y, big * 0.72);
   ctx.restore();
-  // dye lots, and wear
+  // dye lots and wear; and every tuft leans, so an edge is wool against wool, not a line
   const r = rand(seed);
-  const img = ctx.getImageData(0, 0, kw, kh);
+  const [w, h] = [ctx.canvas.width, ctx.canvas.height];
+  const drawn = ctx.getImageData(0, 0, w, h);
+  const wool = ctx.createImageData(w, h);
   let lot = 0;
-  for (let y = 0; y < kh; y++) {
-    if (r() < 0.12) lot = (r() - 0.5) * 0.16;
-    for (let x = 0; x < kw; x++) {
-      const k = 1 + lot + (r() - 0.5) * 0.24;
-      for (let c = 0; c < 3; c++) img.data[(y * kw + x) * 4 + c] = img.data[(y * kw + x) * 4 + c]! * k;
+  for (let y = 0; y < h; y++) {
+    if (y % fine === 0 && r() < 0.12) lot = (r() - 0.5) * 0.14;
+    // the furrow between one row of knots and the next
+    const furrow = y % fine === 0 ? -0.07 : 0;
+    for (let x = 0; x < w; x++) {
+      const sx = Math.min(w - 1, Math.max(0, x + Math.round((r() + r() - 1) * 2.4)));
+      const sy = Math.min(h - 1, Math.max(0, y + Math.round((r() + r() - 1) * 2.4)));
+      const from = (sy * w + sx) * 4;
+      const to = (y * w + x) * 4;
+      const k = 1 + lot + furrow + (r() - 0.5) * 0.2;
+      for (let c = 0; c < 3; c++) wool.data[to + c] = drawn.data[from + c]! * k;
+      wool.data[to + 3] = 255;
     }
   }
-  ctx.putImageData(img, 0, 0);
-  const out = surface(kw * 4, kh * 4);
-  out.imageSmoothingEnabled = false;
-  out.drawImage(ctx.canvas, 0, 0, kw * 4, kh * 4);
-  return finish(out);
+  ctx.putImageData(wool, 0, 0);
+  return finish(ctx);
 }
 
 /**

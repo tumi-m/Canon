@@ -60,7 +60,7 @@ const FINE = new Set(["carpet", "linen", "jacquard", "plaster", "steel", "bark"]
 /** How much of a surface's own colour to keep. A cloth is dyed whatever the room wants; brick is brick. */
 const CHROMA = { boards: 0.5, mahogany: 0.45, walnut: 0.7, "worn-timber": 0.45, steel: 0.5, slate: 0.6, bark: 0.6, linen: 0, jacquard: 0, plaster: 0.4, "poured-wall": 0.5, "poured-floor": 0.5, carpet: 0.3 };
 /** Plaster was photographed patchy and damp. Its trowel marks are in its relief; its colour can be nearly even. */
-const EVEN = { plaster: 0.3 };
+const EVEN = { plaster: 0.3, "poured-floor": 0.45 };
 const SURFACES = {
   boards: "old_wooden_floor_03",
   flagstones: "monastery_stone_floor",

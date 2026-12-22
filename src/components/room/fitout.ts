@@ -1,0 +1,50 @@
+import type * as THREE from "three";
+import type { Scans } from "./scans";
+import type { Palette, VenueId } from "./venues";
+import type { World } from "./world";
+import { fitCinema } from "./cinema";
+import { fitSeedbank } from "./seedbank";
+import { fitVault } from "./vault";
+
+/**
+ * What makes a building that building.
+ *
+ * The four walls, the shelves, the set and the capsule are the same wherever
+ * you keep a canon; scene.ts makes those. A home is then made of furniture
+ * (home.ts). The buildings nobody lives in are made of what they are for, and
+ * each has a file that brings it: its lamps, and everything a person would
+ * expect to find on walking in.
+ *
+ * What stands on the floor is declared in venues.ts as `standing`, so that what
+ * you see and what you bump into are the same thing. Everything else keeps to
+ * the walls and the ceiling.
+ */
+export type Site = {
+  readonly scene: THREE.Scene;
+  readonly world: World;
+  readonly palette: Palette;
+  readonly scans: Scans;
+  /** hand over anything with a `dispose`, and it goes when the room does */
+  keep<T extends { dispose(): void }>(thing: T): T;
+  /** prefers-reduced-motion */
+  readonly still: boolean;
+  /** what the shelves are made of */
+  readonly timber: THREE.Material;
+  readonly metal: THREE.Material;
+  /** a lit bulb, bright enough to bloom */
+  readonly bulb: THREE.Material;
+  readonly enamel: THREE.Material;
+  /** the lit white inside of a shade */
+  readonly inside: THREE.Material;
+};
+
+export type Fitted = {
+  /** what moves, if anything does */
+  tick?(t: number, dt: number): void;
+};
+
+export const FITOUTS: Partial<Record<VenueId, (site: Site) => Fitted>> = {
+  vault: fitVault,
+  seedbank: fitSeedbank,
+  cinema: fitCinema,
+};

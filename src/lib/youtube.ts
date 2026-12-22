@@ -77,13 +77,27 @@ export function thumbnailFor(videoId: string): string {
   return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
 }
 
+type HasArtwork = { work: { youtubeId?: string | undefined; url: string } };
+
+const artworkId = (entry: HasArtwork) => entry.work.youtubeId ?? videoIdFrom(entry.work.url);
+
 /** The artwork for an entry, when there is any. */
-export function thumbnailForEntry(entry: {
-  work: { youtubeId?: string | undefined; url: string };
-}): string | null {
-  const id = entry.work.youtubeId ?? videoIdFrom(entry.work.url);
+export function thumbnailForEntry(entry: HasArtwork): string | null {
+  const id = artworkId(entry);
   return id ? thumbnailFor(id) : null;
 }
+
+/**
+ * The same picture at 1280 by 720, for hanging on a wall. Not every video has
+ * one: ask for the small one first, and only trust this when it arrives wider
+ * than `MISSING`, which is what comes back in its place.
+ */
+export function posterForEntry(entry: HasArtwork): string | null {
+  const id = artworkId(entry);
+  return id ? `https://i.ytimg.com/vi/${id}/maxresdefault.jpg` : null;
+}
+/** how wide the grey placeholder youtube sends for a picture it does not have is */
+export const MISSING = 120;
 
 export type Channel = {
   readonly number: number;

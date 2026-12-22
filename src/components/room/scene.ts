@@ -6,7 +6,7 @@ import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { FullScreenQuad, Pass } from "three/examples/jsm/postprocessing/Pass.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Entry } from "@/lib/schema";
-import { channelsFrom, thumbnailForEntry } from "@/lib/youtube";
+import { channelsFrom, MISSING, posterForEntry, thumbnailForEntry } from "@/lib/youtube";
 import { G, GAP, hash, SET, type Accepts, type Unit, type World } from "./world";
 import type { Palette, Venue } from "./venues";
 import {
@@ -24,9 +24,10 @@ import {
 } from "./textures";
 import { buildHome, type HomeParts } from "./home";
 import { lightSource, type FrameSource } from "./trace";
+import { FITOUTS } from "./fitout";
 import { AIR, buildAir, type Air } from "./atmosphere";
 import type { Quality } from "./pace";
-import { bareLamp, coneLamp, createRoomLight, EXPAND, flatBounce, type RoomLight } from "./light";
+import { coneLamp, createRoomLight, EXPAND, flatBounce, type RoomLight } from "./light";
 import { finished, newBatch, put, rod, sheet, slab, turned } from "./joinery";
 import { METRE, NO_SCANS, type Scans } from "./scans";
 
@@ -407,8 +408,12 @@ export function buildStage(
   scans: Scans = NO_SCANS,
   /** the light measured in this building, or null to make do with an even one */
   bounce: ArrayLike<number> | null = null,
+  /** a phone or a software rasteriser: smaller pictures on everything */
+  plain = false,
 ): Stage {
   const p = venue.palette;
+  // covers get picked up and read; pictures get walked up to
+  const fine = plain ? 1 : 1.6;
   newBatch();
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
@@ -498,7 +503,6 @@ export function buildStage(
   const pendants: { group: THREE.Group; phase: number }[] = [];
   // bright enough to bloom: a bulb is the brightest thing in the room
   const bulbMat = keep(lightSource(p.light, 10));
-  const tubeMat = keep(lightSource(p.light, 5));
   const ironMat = keep(new THREE.MeshStandardMaterial({ color: "#1b1816", roughness: 0.55, metalness: 0.9 }));
   const enamel = keep(
     new THREE.MeshPhysicalMaterial({ color: "#16302a", roughness: 0.4, clearcoat: 1, clearcoatRoughness: 0.12, side: THREE.DoubleSide }),
@@ -511,7 +515,7 @@ export function buildStage(
   const roof = up(G.ceilY);
   const floorAt = (x: number, z: number) => new THREE.Vector3(x, up(G.floorY), z);
 
-  for (const lamp of world.lamps) {
+  for (const lamp of venue.furnished ? world.lamps : []) {
     const drop = Math.abs(lamp.y - G.ceilY);
     const phase = (hash(lamp.key) % 628) / 100;
 
@@ -578,48 +582,14 @@ export function buildStage(
         for (const part of fitting.children) part.castShadow = false;
         scene.add(down, down.target);
       }
-    } else if (venue.fixture === "strip" || venue.fixture === "panel") {
-      // set into the ceiling: a lit face and the housing round it
-      const strip = venue.fixture === "strip";
-      const w = strip ? 40 : 290;
-      const d = strip ? 900 : 290;
-      const housing = put(slab(w + 26, 20, d + 26, { ease: 4 }), metal, lamp.x, roof - 10, lamp.z);
-      housing.castShadow = false;
-      const face = new THREE.Mesh(new THREE.PlaneGeometry(w, d), tubeMat);
-      face.rotation.x = Math.PI / 2;
-      face.position.set(lamp.x, roof - 20.5, lamp.z);
-      scene.add(housing, face);
-      const down = coneLamp({
-        colour: p.light,
-        candela: strip ? 900_000 : 860_000,
-        at: new THREE.Vector3(lamp.x, roof - 30, lamp.z),
-        to: floorAt(lamp.x, lamp.z),
-        size: strip ? 110 : 125,
-        angle: 1.36,
-        soft: 0.25,
-        map: 2048,
-      });
-      scene.add(down, down.target);
-    } else {
-      // a sconce on the nearer side wall, throwing its light up and down it
-      const s = lamp.x < 0 ? -1 : 1;
-      const wall = s * G.roomX;
-      const x = wall - s * 34;
-      scene.add(put(slab(9, 104, 44, { ease: 3 }), metal, wall - s * 4.5, 80, lamp.z));
-      const cup = put(new THREE.CylinderGeometry(27, 27, 82, 40, 1, true), enamel, x, 80, lamp.z);
-      const lining = put(new THREE.CylinderGeometry(25.6, 25.6, 81, 40, 1, true), inside, x, 80, lamp.z);
-      lining.castShadow = false;
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(13, 20, 14), bulbMat);
-      bulb.position.set(x, 80, lamp.z);
-      scene.add(cup, lining, bulb);
-      const lit = bareLamp({ colour: p.light, candela: 420_000, at: new THREE.Vector3(x, 80, lamp.z), size: 13 });
-      lit.shadow.camera.near = 16;
-      scene.add(lit);
     }
   }
 
   /* ---------- the home around the shelves, where there is one ---------- */
   const homeParts: HomeParts | null = world.home ? buildHome(scene, world, p, scans, timberMat, keep, still) : null;
+  /* The buildings nobody lives in are each fitted out by a file of their own,
+     lamps and all: see fitout.ts. */
+  const fitted = FITOUTS[venue.id]?.({ scene, world, palette: p, scans, keep, still, timber: timberMat, metal, bulb: bulbMat, enamel, inside }) ?? null;
 
   /* ---------- shelves and sleeves ---------- */
   const targets: THREE.Object3D[] = [];
@@ -681,7 +651,7 @@ export function buildStage(
       const entry = entries[sleeve.entry];
       if (!entry) continue;
       const paint = (image?: HTMLImageElement) =>
-        coverTexture({ title: entry.work.title, runtime: entry.work.runtime, provider: providerFor(entry), weight: entry.weight, image });
+        coverTexture({ title: entry.work.title, runtime: entry.work.runtime, provider: providerFor(entry), weight: entry.weight, image, fine });
       const cover = keep(
         new THREE.MeshStandardMaterial({ map: paint(), roughness: 0.62, normalMap: weaveAt(size.w, size.h), normalScale: new THREE.Vector2(0.7, 0.7) }),
       );
@@ -896,7 +866,7 @@ export function buildStage(
       }
       if (mat) group.add(put(new THREE.PlaneGeometry(w + mat * 2, h + mat * 2), mount, 0, 0, 3.2));
     }
-    const paint = (image?: HTMLImageElement) => pictureTexture({ title: entry.work.title, weight: entry.weight, aspect: w / h, image });
+    const paint = (image?: HTMLImageElement) => pictureTexture({ title: entry.work.title, weight: entry.weight, aspect: w / h, image, fine });
     // behind glass
     const picture = keep(new THREE.MeshPhysicalMaterial({ map: paint(), roughness: 0.7, clearcoat: 0.7, clearcoatRoughness: 0.04 }));
     const face = put(new THREE.PlaneGeometry(w, h), picture, 0, 0, hung ? 6 : 3.8);
@@ -946,24 +916,36 @@ export function buildStage(
   let disposed = false;
   const loading: HTMLImageElement[] = [];
   let awaited = 0;
+  /** ask for a picture, and say whether it turned up */
+  const fetched = (src: string) =>
+    new Promise<HTMLImageElement | null>((done) => {
+      const image = new Image();
+      loading.push(image);
+      image.crossOrigin = "anonymous";
+      image.onload = () => done(image.naturalWidth > MISSING ? image : null);
+      image.onerror = () => done(null);
+      image.src = src;
+    });
   for (const { material, entry, paint } of pending) {
-    const src = thumbnailForEntry(entry);
-    if (!src) continue;
-    const image = new Image();
-    loading.push(image);
-    image.crossOrigin = "anonymous";
-    image.onload = () => {
+    const show = (image: HTMLImageElement) => {
       if (disposed) return;
       material.map?.dispose();
       material.map = paint(image);
       version++;
+    };
+    const src = thumbnailForEntry(entry);
+    if (!src) continue;
+    awaited++;
+    // a thumbnail that never arrives simply leaves the drawn cover in place
+    void fetched(src).then(async (image) => {
+      if (image) show(image);
       // the last of them: what a varnished shelf reflects has changed colour
       if (--awaited === 0 && quality > 0) photographed = false;
-    };
-    // a thumbnail that never arrives simply leaves the drawn cover in place
-    image.onerror = () => void awaited--;
-    awaited++;
-    image.src = src;
+      // then the one worth standing in front of, where there is one
+      const poster = image && !plain && !disposed ? posterForEntry(entry) : null;
+      const large = poster && (await fetched(poster));
+      if (large) show(large);
+    });
   }
 
   let lifted: THREE.Object3D | null = null;
@@ -1117,6 +1099,7 @@ export function buildStage(
     },
     tick(t, dt) {
       homeParts?.tick(t, dt);
+      fitted?.tick?.(t, dt);
       air.tick(t, dt);
       if (moving.size) version++;
       for (const object of moving) if (settle(object, dt)) moving.delete(object);

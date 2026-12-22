@@ -5,6 +5,7 @@ import {
   embedUrl,
   surf,
   thumbnailFor,
+  posterForEntry,
   thumbnailForEntry,
   videoIdFrom,
 } from "./youtube";
@@ -137,5 +138,7 @@ describe("thumbnails", () => {
     const link = { work: { url: "https://en.wikipedia.org/wiki/Senna_(film)" } };
     expect(thumbnailForEntry(yt)).toContain("i.ytimg.com");
     expect(thumbnailForEntry(link)).toBeNull();
+    expect(posterForEntry(yt)).toMatch(/^https:\/\/i\.ytimg\.com\/vi\/[\w-]{11}\/maxresdefault\.jpg$/);
+    expect(posterForEntry(link)).toBeNull();
   });
 });

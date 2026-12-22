@@ -173,6 +173,9 @@ export type Furnishing = {
   readonly depth: number;
 };
 
+/** Something else you can walk into: where its middle is, how it is turned, and its footprint. */
+export type Standing = Omit<Furnishing, "key"> & { readonly key: string };
+
 /** The parts of a lived-in room that are architecture rather than furniture. */
 export type Home = {
   readonly furniture: readonly Furnishing[];
@@ -414,8 +417,10 @@ export function reach(width: number, depth: number, rot: number): { dx: number; 
 export function buildWorld(
   entries: readonly Entry[],
   shelfNames?: readonly string[],
-  /** a home with furniture in it, or a bare building: the vault and the bank are bare */
+  /** a home with furniture in it, or one of the buildings nobody lives in */
   furnished = true,
+  /** what else stands on the floor in those: rows of seats, a rack */
+  standing: readonly Standing[] = [],
 ): World {
   const sections = sectionsFor(entries, shelfNames);
   const units: Unit[] = [];
@@ -543,7 +548,7 @@ export function buildWorld(
   });
 
   const home = furnished ? LIVING_ROOM : null;
-  for (const piece of home?.furniture ?? []) {
+  for (const piece of home?.furniture ?? standing) {
     const { dx, dz } = reach(piece.width, piece.depth, piece.rot);
     boxes.push({ x0: piece.x - dx - 20, x1: piece.x + dx + 20, z0: piece.z - dz - 20, z1: piece.z + dz + 20 });
   }
