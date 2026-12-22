@@ -15,7 +15,8 @@
 export type VenueId = "den" | "library" | "vault" | "seedbank" | "cinema";
 
 /**
- * The colours the 3D room is built from. CSS tokens dress the HUD; these dress
+ * The colours the 3D room is built from: what each thing averages out at in
+ * white light, whatever it is made of. CSS tokens dress the HUD; these dress
  * the scene, and they are plain strings so the texture painter can hand them
  * straight to a 2D context.
  */
@@ -28,7 +29,7 @@ export type Palette = {
   readonly rugB: string;
   /** the colour of the light, and of the glow around a lamp */
   readonly light: string;
-  /** how hard the room is lit overall, 0..1 */
+  /** how much light has bounced, 0..1, until the room's own measurements arrive */
   readonly ambient: number;
 };
 
@@ -61,6 +62,8 @@ export type Venue = {
   readonly noun: string;
   readonly palette: Palette;
   readonly fixture: Fixture;
+  /** how long the shutter stays open: a dim room is looked at for longer */
+  readonly exposure: number;
   /** a rug on the floor, or bare floor: concrete and rock take no rug */
   readonly rug: boolean;
   /** what you walk on */
@@ -81,10 +84,11 @@ export const VENUES: readonly Venue[] = [
     shelves: ["the ones that changed me", "played to death", "the good shelf", "odds and ends"],
     noun: "room",
     palette: {
-      floor: "#5c3f27", wall: "#4a3627", ceiling: "#1b1512", timber: "#402d1c",
-      rugA: "#6d3326", rugB: "#7a3a2b", light: "#ffd9a0", ambient: 0.34,
+      floor: "#7f5533", wall: "#71907a", ceiling: "#e4dbc8", timber: "#5e3b26",
+      rugA: "#8a2a1c", rugB: "#7a3424", light: "#ffe6c4", ambient: 0.34,
     },
     fixture: "pendant",
+    exposure: 1.9,
     rug: true,
     floor: "boards",
     furnished: true,
@@ -96,10 +100,11 @@ export const VENUES: readonly Venue[] = [
     shelves: ["the canon", "annotated", "the collection", "marginalia"],
     noun: "library",
     palette: {
-      floor: "#3f2d1d", wall: "#5b5347", ceiling: "#181511", timber: "#2f2018",
-      rugA: "#26422f", rugB: "#2d4c39", light: "#ffd79a", ambient: 0.26,
+      floor: "#94887a", wall: "#ada08a", ceiling: "#c9bb9f", timber: "#5e4330",
+      rugA: "#2c5a41", rugB: "#2d4c39", light: "#ffd9a6", ambient: 0.26,
     },
     fixture: "chandelier",
+    exposure: 1,
     rug: true,
     floor: "boards",
     furnished: true,
@@ -111,10 +116,11 @@ export const VENUES: readonly Venue[] = [
     shelves: ["sealed", "held", "deposited", "loose"],
     noun: "vault",
     palette: {
-      floor: "#3a3e43", wall: "#4c5257", ceiling: "#181c1f", timber: "#41474d",
-      rugA: "#2c3136", rugB: "#33383d", light: "#cfe4ff", ambient: 0.42,
+      floor: "#8b8e90", wall: "#a2a7ab", ceiling: "#8f959a", timber: "#8d979f",
+      rugA: "#2c3136", rugB: "#33383d", light: "#dcebff", ambient: 0.42,
     },
     fixture: "strip",
+    exposure: 1,
     rug: false,
     floor: "stone",
     furnished: false,
@@ -126,10 +132,11 @@ export const VENUES: readonly Venue[] = [
     shelves: ["the seed stock", "duplicated", "catalogued", "samples"],
     noun: "bank",
     palette: {
-      floor: "#455360", wall: "#6d8492", ceiling: "#1a242b", timber: "#4d606c",
-      rugA: "#35454f", rugB: "#3c4e59", light: "#e2f4ff", ambient: 0.46,
+      floor: "#a4b4bd", wall: "#c0d0d8", ceiling: "#b3c4cd", timber: "#c4d0d7",
+      rugA: "#35454f", rugB: "#3c4e59", light: "#e6f4ff", ambient: 0.46,
     },
     fixture: "panel",
+    exposure: 1,
     rug: false,
     floor: "stone",
     furnished: false,
@@ -141,10 +148,11 @@ export const VENUES: readonly Venue[] = [
     shelves: ["the programme", "held over", "the back catalogue", "shorts"],
     noun: "cinema",
     palette: {
-      floor: "#2c1518", wall: "#34191b", ceiling: "#0f0809", timber: "#2a1315",
-      rugA: "#5a1720", rugB: "#661a25", light: "#ffb894", ambient: 0.18,
+      floor: "#7a2a27", wall: "#7e2c31", ceiling: "#4a3836", timber: "#573628",
+      rugA: "#7a1f28", rugB: "#a03040", light: "#ffd2a4", ambient: 0.18,
     },
     fixture: "sconce",
+    exposure: 1,
     rug: true,
     floor: "boards",
     furnished: false,

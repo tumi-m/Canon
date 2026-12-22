@@ -1,0 +1,239 @@
+/**
+ * The room's scans, from Poly Haven's originals to what the site ships.
+ *
+ * Everything in public/room is photogrammetry or a photographed surface from
+ * https://polyhaven.com, given away under CC0. This is what was done to each:
+ * which parts were kept, how far it was thinned, how small its pictures are.
+ * It is not part of the build — the results are committed — and its tools
+ * are not dependencies:
+ *
+ *   mkdir /tmp/scans && cd /tmp/scans && npm i @gltf-transform/core@4 \
+ *     @gltf-transform/functions@4 @gltf-transform/extensions@4 sharp meshoptimizer
+ *   NODE_PATH=/tmp/scans/node_modules node scripts/room-assets.mjs /tmp/scans [name…]
+ */
+import { createRequire } from "node:module";
+import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const [work, ...only] = process.argv.slice(2);
+if (!work) throw new Error("say where to work: node scripts/room-assets.mjs /tmp/scans");
+const require = createRequire(join(work, "package.json"));
+const sharp = require("sharp");
+const { NodeIO } = require("@gltf-transform/core");
+const { ALL_EXTENSIONS, EXTMeshoptCompression, EXTTextureWebP } = require("@gltf-transform/extensions");
+const { dedup, flatten, join: joinMeshes, prune, quantize, reorder, simplify, weld } = require("@gltf-transform/functions");
+const { MeshoptDecoder, MeshoptEncoder, MeshoptSimplifier } = require("meshoptimizer");
+
+const OUT = new URL("../public/room/", import.meta.url).pathname;
+
+/* ---------- what is kept ---------- */
+
+/**
+ * keep: the nodes to take, by name. drop: materials whose surfaces go — the
+ * pictures and glass in a frame, which the room fills with its own.
+ * parts: nodes that must stay separate because something moves them. stack: put
+ * the kept nodes on one spot — a cup on its saucer, not beside it.
+ */
+const MODELS = {
+  sofa: { from: "sofa_02", size: 1024, paint: "oxblood" },
+  "lounge-chair": { from: "mid_century_lounge_chair", size: 1024 },
+  "coffee-table": { from: "CoffeeTable_01", tris: 6000, size: 1024, paint: "stripped" },
+  cabinet: { from: "modern_wooden_cabinet", tris: 9000, size: 1024 },
+  "tall-clock": { from: "vintage_grandfather_clock_01", size: 1024, parts: /Hand$/, drop: /glass/ },
+  "gilt-frame": { from: "fancy_picture_frame_02", keep: /^fancy_picture_frame_02$/, tris: 9000, size: 1024 },
+  plant: { from: "potted_plant_02", tris: 22000, size: 1024 },
+  succulent: { from: "potted_plant_04", tris: 5000, size: 512 },
+  books: { from: "book_encyclopedia_set_01", keep: /book(0[1-9]|1[0-2])$/, tris: 5200, size: 1024 },
+  candelabra: { from: "brass_candleholders", keep: /candleholder_02$/, drop: /flame/, tris: 7000, size: 512 },
+  "cup-and-saucer": { from: "tea_set_01", keep: /cup_small_01|saucer_circular_03/, tris: 3600, size: 512, stack: true },
+  teapot: { from: "tea_set_01", keep: /teapot/, tris: 4200, size: 512 },
+  "side-table": { from: "side_table_tall_01", tris: 4500, size: 512 },
+  chest: { from: "treasure_chest", tris: 14000, size: 1024 },
+  ukulele: { from: "Ukulele_01", tris: 6000, size: 512 },
+  console: { from: "ClassicConsole_01", tris: 6000, size: 1024 },
+  boombox: { from: "boombox", tris: 9000, size: 1024 },
+  basket: { from: "wicker_basket_01", tris: 9000, size: 512 },
+};
+
+/** Surfaces that tile: colour, relief, and how rough, how shaded, how metal. */
+const FINE = new Set(["carpet", "linen", "jacquard", "plaster", "steel", "bark"]); // repeats often, so 512 is plenty
+/** How much of a surface's own colour to keep. A cloth is dyed whatever the room wants; brick is brick. */
+const CHROMA = { boards: 0.5, mahogany: 0.45, walnut: 0.7, "worn-timber": 0.45, steel: 0.5, slate: 0.6, bark: 0.6, linen: 0, jacquard: 0, plaster: 0.4, "poured-wall": 0.5, "poured-floor": 0.5, carpet: 0.3 };
+/** Plaster was photographed patchy and damp. Its trowel marks are in its relief; its colour can be nearly even. */
+const EVEN = { plaster: 0.3 };
+const SURFACES = {
+  boards: "old_wooden_floor_03",
+  flagstones: "monastery_stone_floor",
+  "poured-floor": "concrete_floor_02",
+  "poured-wall": "concrete_wall_008",
+  "frosted-floor": "concrete_floor_worn_001",
+  plaster: "white_plaster_02",
+  masonry: "castle_wall_slates",
+  steel: "metal_plate_02",
+  mahogany: "wood_table_001",
+  walnut: "fine_grained_wood",
+  "worn-timber": "wood_cabinet_worn_long",
+  brick: "red_brick_03",
+  slate: "slate_floor",
+  bark: "bark_brown_02",
+  carpet: "dirty_carpet",
+  linen: "rough_linen",
+  jacquard: "quatrefoil_jacquard_fabric",
+};
+
+/* ---------- fetching ---------- */
+
+const agent = { headers: { "user-agent": "canon-room/1.0 (one-off CC0 asset preparation)" } };
+async function fetched(url, path) {
+  if (existsSync(path)) return path;
+  const response = await fetch(url, agent);
+  if (!response.ok) throw new Error(`${response.status} ${url}`);
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, Buffer.from(await response.arrayBuffer()));
+  return path;
+}
+const filesOf = async (id) => (await fetch(`https://api.polyhaven.com/files/${id}`, agent)).json();
+
+/* ---------- surfaces ---------- */
+
+async function surface(name, id) {
+  const from = join(work, "tex", id);
+  const files = existsSync(join(from, "arm.jpg")) ? null : await filesOf(id);
+  const get = (map, key) => fetched(files?.[key]?.["1k"].jpg.url, join(from, `${map}.jpg`));
+  const [diff, nor, arm] = [await get("diff", "Diffuse"), await get("nor", "nor_gl"), await get("arm", "arm")];
+  const to = join(OUT, "surfaces");
+  mkdirSync(to, { recursive: true });
+  const size = FINE.has(name) ? 512 : 1024;
+  await sharp(await evened(await sharp(diff).resize(size).png().toBuffer(), CHROMA[name] ?? 1, name))
+    .webp({ quality: 80, effort: 6 })
+    .toFile(join(OUT, "surfaces", `${name}.webp`));
+  // relief is read as directions, not looked at: compress it less
+  await sharp(nor).resize(size).webp({ quality: 80, effort: 6, smartSubsample: true }).toFile(join(to, `${name}-relief.webp`));
+  await sharp(arm).resize(size / 2).webp({ quality: 78, effort: 6, smartSubsample: true }).toFile(join(to, `${name}-finish.webp`));
+  return ["", "-relief", "-finish"].reduce((sum, map) => sum + statSync(join(to, `${name}${map}.webp`)).size, 0);
+}
+
+/* ---------- models ---------- */
+
+/**
+ * Brought to one brightness. Photographed at every exposure there is, nothing
+ * could be said about how much light a wall gives back; evened, the room says
+ * what colour a thing is and that is the colour it averages out at. The
+ * averages this prints are the ones in src/components/room/joinery.ts.
+ */
+async function evened(image, chroma, name) {
+  const depth = EVEN[name] ?? 1;
+  const { data, info } = await sharp(image).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const linear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  const screen = (v) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
+  const out = new Float32Array(data.length);
+  const mean = [0, 0, 0];
+  for (let i = 0; i < data.length; i += 3) {
+    const rgb = [0, 1, 2].map((c) => linear(data[i + c] / 255));
+    const grey = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+    for (let c = 0; c < 3; c++) mean[c] += out[i + c] = grey + (rgb[c] - grey) * chroma;
+  }
+  const grey = (0.2126 * mean[0] + 0.7152 * mean[1] + 0.0722 * mean[2]) / (data.length / 3);
+  const gain = 0.22 / grey;
+  console.log(`  ${name}: average [${mean.map((m) => ((m / (data.length / 3)) * gain).toFixed(3)).join(", ")}]`);
+  const middle = mean.map((m) => m / (data.length / 3));
+  for (let i = 0; i < data.length; i++) {
+    const v = middle[i % 3] + (out[i] - middle[i % 3]) * depth;
+    data[i] = Math.round(255 * screen(Math.min(1, Math.max(0, v * gain))));
+  }
+  return sharp(data, { raw: info }).png().toBuffer();
+}
+
+/** Recolours the parts of a colour map that `is` picks out, keeping their light and dark. */
+const repaint = (is, [red, green, blue], contrast) => async (image) => {
+  const { data, info } = await sharp(image).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const smooth = (from, to, x) => { const t = Math.min(1, Math.max(0, (x - from) / (to - from))); return t * t * (3 - 2 * t); };
+  for (let i = 0; i < data.length; i += 3) {
+    const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
+    const much = is(r, g, b, smooth);
+    const shade = contrast(((0.3 * r + 0.59 * g + 0.11 * b) / 255));
+    data[i] = r + (Math.min(255, red * shade) - r) * much;
+    data[i + 1] = g + (Math.min(255, green * shade) - g) * much;
+    data[i + 2] = b + (Math.min(255, blue * shade) - b) * much;
+  }
+  return sharp(data, { raw: info }).png().toBuffer();
+};
+/** The sofa was scanned in black leather with a warm frame; the den's has always been red. */
+const oxblood = repaint((r, g, b, smooth) => 1 - smooth(14, 34, r - b), [100, 25, 19], (l) => 0.55 + l * 2.6);
+/** The coffee table was scanned under a coat of turquoise. This is the timber it hides. */
+const stripped = repaint((r, g, b, smooth) => smooth(-6, 22, b - r), [104, 62, 38], (l) => 0.25 + l * 0.95);
+
+async function model(name, { from: id, keep, drop, parts, tris, size, paint, stack }) {
+  const dir = join(work, "models", id);
+  if (!existsSync(join(dir, `${id}.gltf`))) {
+    const { url, include } = (await filesOf(id)).gltf["1k"].gltf;
+    await Promise.all(Object.entries(include).map(([path, file]) => fetched(file.url, join(dir, path))));
+    await fetched(url, join(dir, `${id}.gltf`));
+  }
+  await Promise.all([MeshoptDecoder.ready, MeshoptEncoder.ready, MeshoptSimplifier.ready]);
+  const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ "meshopt.decoder": MeshoptDecoder, "meshopt.encoder": MeshoptEncoder });
+  const doc = await io.read(join(dir, `${id}.gltf`));
+  const root = doc.getRoot();
+
+  for (const node of root.listNodes()) if (node.getMesh() && keep && !keep.test(node.getName())) node.setMesh(null);
+  if (stack)
+    for (const node of root.listNodes().filter((n) => n.getMesh())) {
+      const [, y] = node.getTranslation();
+      const at = node.getMesh().listPrimitives()[0].getAttribute("POSITION");
+      const [low, high] = [at.getMin([]), at.getMax([])];
+      // a cup's handle hangs over one side: its middle is its foot's, and x is where the handle is not
+      node.setTranslation([-(low[0] + high[0]) / 2, y + (/cup/.test(node.getName()) ? 0.008 : 0), -(low[2] + high[2]) / 2]);
+    }
+  for (const mesh of root.listMeshes())
+    for (const primitive of mesh.listPrimitives()) {
+      if (drop?.test(primitive.getMaterial()?.getName() ?? "")) primitive.dispose();
+      // painted-on extras nobody reads, and a second set of uvs
+      for (const semantic of primitive.listSemantics()) if (/^(COLOR_|TEXCOORD_[1-9])/.test(semantic)) primitive.setAttribute(semantic, null);
+    }
+
+  const count = () => root.listMeshes().flatMap((m) => m.listPrimitives()).reduce((n, p) => n + (p.getIndices()?.getCount() ?? p.getAttribute("POSITION").getCount()) / 3, 0);
+  await doc.transform(prune(), dedup(), weld());
+  if (!parts) await doc.transform(flatten(), joinMeshes({ keepNamed: false }));
+  const before = count();
+  if (tris && before > tris) await doc.transform(simplify({ simplifier: MeshoptSimplifier, ratio: tris / before, error: 0.012 }));
+
+  doc.createExtension(EXTTextureWebP).setRequired(true);
+  const relief = new Set(root.listMaterials().map((m) => m.getNormalTexture()));
+  const seen = new Set(root.listMaterials().map((m) => m.getBaseColorTexture()));
+  for (const texture of root.listTextures()) {
+    let image = Buffer.from(texture.getImage());
+    if (paint && seen.has(texture)) image = await { oxblood, stripped }[paint](image);
+    const width = relief.has(texture) || seen.has(texture) ? size : size / 2;
+    const quality = relief.has(texture) ? 84 : 78;
+    texture.setImage(await sharp(image).resize(width, width, { fit: "inside", withoutEnlargement: true }).webp({ quality, effort: 6, smartSubsample: !seen.has(texture) }).toBuffer());
+    texture.setMimeType("image/webp").setURI("");
+  }
+  await doc.transform(prune(), reorder({ encoder: MeshoptEncoder }), quantize({ quantizePosition: 14, quantizeNormal: 10, quantizeTexcoord: 12 }));
+  doc.createExtension(EXTMeshoptCompression).setRequired(true).setEncoderOptions({ method: EXTMeshoptCompression.EncoderMethod.QUANTIZE });
+  root.getAsset().extras = { source: `https://polyhaven.com/a/${id}`, licence: "CC0-1.0" };
+  mkdirSync(join(OUT, "models"), { recursive: true });
+  const file = join(OUT, "models", `${name}.glb`);
+  await io.write(file, doc);
+  return `${Math.round(before)} → ${Math.round(count())} tris, ${(statSync(file).size / 1024).toFixed(0)} KB`;
+}
+
+/* ---------- what is outside the window ---------- */
+
+/** A real moonlit field, the part of its panorama a window can see: 150° across, from 60° up to 25° down. */
+async function night() {
+  const id = "moonlit_golf";
+  const image = await fetched((await filesOf(id)).tonemapped.url, join(work, "hdri", `${id}.jpg`));
+  const { width: w, height: h } = await sharp(image, { limitInputPixels: false }).metadata();
+  const moon = 0.5535; // how far round the panorama the moon is
+  await sharp(image, { limitInputPixels: false })
+    .extract({ left: Math.round((moon - 75 / 360) * w), top: Math.round((30 / 180) * h), width: Math.round((150 / 360) * w), height: Math.round((85 / 180) * h) })
+    .resize(1536, 870, { fit: "fill" })
+    .webp({ quality: 76, effort: 6 })
+    .toFile(join(OUT, "night.webp"));
+}
+
+const wanted = (name) => !only.length || only.includes(name);
+let total = 0;
+for (const [name, id] of Object.entries(SURFACES)) if (wanted(name)) console.log("surface", name, ((total += await surface(name, id)) / 1024).toFixed(0), "KB so far");
+for (const [name, recipe] of Object.entries(MODELS)) if (wanted(name)) console.log("model", name, await model(name, recipe));
+if (wanted("night")) await night();

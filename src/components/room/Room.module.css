@@ -755,6 +755,15 @@
   opacity: 0.6;
   animation: breathe 1.6s ease-in-out infinite;
 }
+/* how much of the furniture has been carried in */
+.curtainLine {
+  width: min(220px, 40vw);
+  height: 1px;
+  background: currentColor;
+  opacity: 0.5;
+  transform: scaleX(var(--carried, 0));
+  transition: transform 0.4s var(--ease);
+}
 .curtainLift {
   animation: curtainLift 1.15s var(--ease) forwards;
 }

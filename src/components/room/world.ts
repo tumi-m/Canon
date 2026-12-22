@@ -162,6 +162,8 @@ export type Furnishing = {
     | "armchair"
     | "coffee-table"
     | "side-table"
+    | "clock"
+    | "console"
     | "plant-window"
     | "plant-sofa";
   readonly x: number;
@@ -378,9 +380,11 @@ const LIVING_ROOM: Home = {
   furniture: [
     { key: "fireplace", x: -950, z: 0, rot: 90, width: 460, depth: 200 },
     { key: "armchair", x: -660, z: 300, rot: -135, width: 200, depth: 200 },
-    { key: "sofa", x: 330, z: 70, rot: 90, width: 560, depth: 210 },
-    { key: "coffee-table", x: 630, z: 70, rot: 90, width: 300, depth: 150 },
+    { key: "sofa", x: 330, z: 70, rot: 90, width: 500, depth: 226 },
+    { key: "coffee-table", x: 640, z: 70, rot: 90, width: 330, depth: 180 },
     { key: "side-table", x: 330, z: -300, rot: 90, width: 100, depth: 100 },
+    { key: "clock", x: -1000, z: 340, rot: 90, width: 132, depth: 92 },
+    { key: "console", x: -1003, z: -780, rot: 90, width: 300, depth: 92 },
     { key: "plant-window", x: 960, z: -1440, rot: 0, width: 110, depth: 110 },
     { key: "plant-sofa", x: 330, z: 450, rot: 0, width: 90, depth: 90 },
   ],
@@ -389,8 +393,15 @@ const LIVING_ROOM: Home = {
   rugs: [
     { x: 560, z: 70, width: 760, depth: 720 },
     { x: -760, z: 0, width: 300, depth: 440 },
+    { x: -170, z: -760, width: 500, depth: 780 },
   ],
 };
+
+/** A chest with a lid, or in the bare buildings a strongbox the same size. */
+const CAPSULE = { width: 330, height: 212 } as const;
+
+/** The set: a picture about two metres across, its foot on the sideboard. */
+export const SET = { width: 600, height: 338, sideboard: 168, foot: 14 } as const;
 
 /** How far a footprint reaches along x and z once it is turned by rot. */
 export function reach(width: number, depth: number, rot: number): { dx: number; dz: number } {
@@ -453,9 +464,9 @@ export function buildWorld(
       const face = hearth.x - hearth.depth / 2 + 72; // the chimney breast's face
       const mantelTop = G.floorY - 225;
       const spotsOnHearth = [
-        { key: "over-mantel", x: face + 4, y: mantelTop - 160, z: hearth.z, width: 300, height: 200, mount: "wall" as const },
-        { key: "mantel-left", x: face + 55, y: mantelTop - 66, z: hearth.z - 150, width: 100, height: 130, mount: "stand" as const },
-        { key: "mantel-right", x: face + 55, y: mantelTop - 66, z: hearth.z + 150, width: 100, height: 130, mount: "stand" as const },
+        { key: "over-mantel", x: face + 4, y: mantelTop - 166, z: hearth.z, width: 258, height: 172, mount: "wall" as const },
+        { key: "mantel-left", x: face + 46, y: mantelTop - 62, z: hearth.z - 178, width: 78, height: 88, mount: "stand" as const },
+        { key: "mantel-right", x: face + 46, y: mantelTop - 62, z: hearth.z + 178, width: 78, height: 88, mount: "stand" as const },
       ];
       changed.entries.slice(0, spotsOnHearth.length).forEach((entry, i) => {
         const at = spotsOnHearth[i]!;
@@ -503,7 +514,7 @@ export function buildWorld(
     });
   }
 
-  const set: TvSet = { x: G.roomX - 90, z: 70, length: 820, depth: 170 };
+  const set: TvSet = { x: G.roomX - 90, z: 70, length: 640, depth: 170 };
 
   /* The noticeboard hangs on the wall by the door, where a house keeps the
      things it means to get round to. It used to stand on an easel in the
@@ -513,7 +524,7 @@ export function buildWorld(
     label: "the noticeboard",
     fx: -G.roomX + 12,
     fy: G.floorY - 330,
-    fz: 560,
+    fz: 590,
     rot: 90,
     width: 260,
     height: 190,
@@ -571,22 +582,21 @@ export function buildWorld(
       label: "the capsule",
       fx: -690,
       // standing on the floor: +y is down, so its middle is half its height up
-      fy: G.floorY - 200,
-      fz: G.backZ + 150,
+      fy: G.floorY - CAPSULE.height / 2,
+      fz: G.backZ + 160,
       rot: 18,
-      width: 320,
-      height: 400,
+      ...CAPSULE,
     },
     screen: {
       key: "set",
       label: "the set",
       // the screen faces into the room from the sideboard's back edge
       fx: set.x + set.depth / 2 - 85,
-      fy: G.floorY - 330,
+      fy: G.floorY - (SET.sideboard + SET.foot + SET.height / 2),
       fz: set.z,
       rot: -90,
-      width: 780,
-      height: 460,
+      width: SET.width + 40,
+      height: SET.height + 40,
     },
     bounds: {
       xMin: -G.roomX + G.radius,

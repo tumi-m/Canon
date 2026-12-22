@@ -120,9 +120,12 @@ function particleMaterial(shared: Shared, sprite: THREE.Texture): THREE.ShaderMa
         vec4 view = modelViewMatrix * vec4(position, 1.0);
         gl_Position = projectionMatrix * view;
         // the same attenuation as three's own points: size in world units at the view's scale
-        gl_PointSize = min(size * pointScale / -view.z, 40.0);
+        float across = size * pointScale / -view.z;
+        gl_PointSize = clamp(across, 3.5, 40.0);
+        // too small to be drawn round is not a hard white dot: it is a soft one, and fainter
+        float faint = min(1.0, across / 3.5);
         // a mote on the end of your nose is a blur across the room: it goes before it gets there
-        vTint = vec4(tint.rgb, tint.a * smoothstep(40.0, 160.0, -view.z));
+        vTint = vec4(tint.rgb, tint.a * faint * faint * smoothstep(40.0, 160.0, -view.z));
         vDistance = -view.z;
       }
     `,
@@ -230,7 +233,7 @@ export function buildAir(options: {
       drift[i * 4 + 2] = 18 + random() * 40;
       // how fast it catches the light and loses it again
       drift[i * 4 + 3] = 0.4 + random() * 1.2;
-      dust.sizes[i] = 4 + random() * 2.5;
+      dust.sizes[i] = 1.5 + random() ** 3 * 2.4;
     }
     dust.positions.set(rest);
     const place = (t: number) => {
@@ -246,7 +249,7 @@ export function buildAir(options: {
         dust.tints[i * 4] = light.r * 0.9;
         dust.tints[i * 4 + 1] = light.g * 0.9;
         dust.tints[i * 4 + 2] = light.b * 0.9;
-        dust.tints[i * 4 + 3] = 0.5 * glint;
+        dust.tints[i * 4 + 3] = 0.34 * glint;
       }
       dust.flush();
     };
@@ -306,85 +309,104 @@ export function buildAir(options: {
 
   if (anchors) {
     /* ---------- the moon's beam ----------
-       The volume the moonlight fills between the window and the floor:
-       the window's four corners, carried away from the moon until they
-       reach the boards. Brightest at the glass, gone by the floor. */
+       The volume the moonlight fills between the window and the floor: the
+       window's four corners, carried away from the moon until they reach the
+       boards. Each pixel that looks through it walks along its line of sight
+       and adds up the lit air on the way — asking, at every step, whether the
+       moon can see that point past the frame and the glazing bars — so the
+       bars hang in the air as blades of shadow, and there is no edge to see. */
     const floor = up(G.floorY) + 1;
     const far = anchors.window.map((corner) => {
       const run = corner.clone().sub(anchors.moon);
       const t = (floor - anchors.moon.y) / run.y;
       return anchors.moon.clone().add(run.multiplyScalar(t));
     });
-    const sides: number[] = [];
-    const along: number[] = [];
-    for (let i = 0; i < 4; i++) {
-      const j = (i + 1) % 4;
-      const quad = [anchors.window[i]!, anchors.window[j]!, far[j]!, anchors.window[i]!, far[j]!, far[i]!];
-      const at = [0, 0, 1, 0, 1, 1];
-      quad.forEach((v, k) => {
-        sides.push(v.x, v.y, v.z);
-        along.push(at[k]!);
-      });
-    }
-    const beamGeometry = new THREE.BufferGeometry();
-    beamGeometry.setAttribute("position", new THREE.Float32BufferAttribute(sides, 3));
-    beamGeometry.setAttribute("along", new THREE.Float32BufferAttribute(along, 1));
-    beamGeometry.computeVertexNormals();
+    const [tl, , br, bl] = anchors.window as [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3];
+    const hull = new THREE.BufferGeometry().setFromPoints([...anchors.window, ...far]);
+    // six sides, each wound to face outward from the middle: only the far ones are drawn, so the beam is added once
+    const corners8 = [...anchors.window, ...far];
+    const heart = corners8.reduce((sum, v) => sum.add(v), new THREE.Vector3()).divideScalar(8);
+    const facing = new THREE.Triangle();
+    hull.setIndex(
+      [[0, 1, 2], [0, 2, 3], [4, 6, 5], [4, 7, 6], [0, 4, 5], [0, 5, 1], [1, 5, 6], [1, 6, 2], [2, 6, 7], [2, 7, 3], [3, 7, 4], [3, 4, 0]].flatMap(
+        ([i, j, k]) => {
+          facing.set(corners8[i!]!, corners8[j!]!, corners8[k!]!);
+          const out = facing.getNormal(new THREE.Vector3()).dot(facing.getMidpoint(new THREE.Vector3()).sub(heart));
+          return out > 0 ? [i!, j!, k!] : [i!, k!, j!];
+        },
+      ),
+    );
     const beam = new THREE.Mesh(
-      beamGeometry,
+      hull,
       material(
         new THREE.ShaderMaterial({
           uniforms: {
             ...shared,
-            colour: { value: new THREE.Color("#a9c1ff") },
+            colour: { value: new THREE.Color("#a9bcd6") },
             moon: { value: anchors.moon },
-            axis: { value: anchors.moonAt.clone().sub(anchors.moon).normalize() },
-            outer: { value: Math.cos(anchors.moonCone[0]) },
-            inner: { value: Math.cos(anchors.moonCone[1]) },
-          },
+            corner: { value: bl },
+            across: { value: br.clone().sub(bl) },
+            upward: { value: tl.clone().sub(bl) },
+                      },
           ...glowBlending,
           transparent: true,
           depthWrite: false,
-          side: THREE.DoubleSide,
+          side: THREE.BackSide,
           vertexShader: /* glsl */ `
-            attribute float along;
-            varying float vAlong;
-            varying float vDistance;
-            varying vec3 vNormal;
-            varying vec3 vView;
             varying vec3 vWorld;
+            varying float vDistance;
             void main() {
-              vAlong = along;
-              vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
-              vec4 view = modelViewMatrix * vec4(position, 1.0);
+              vec4 world = modelMatrix * vec4(position, 1.0);
+              vWorld = world.xyz;
+              vec4 view = viewMatrix * world;
               vDistance = -view.z;
-              vNormal = normalize(normalMatrix * normal);
-              vView = normalize(-view.xyz);
               gl_Position = projectionMatrix * view;
             }
           `,
           fragmentShader: /* glsl */ `
             uniform vec3 colour;
-            uniform float time;
             uniform vec3 moon;
-            uniform vec3 axis;
-            uniform float outer;
-            uniform float inner;
+            uniform vec3 corner;
+            uniform vec3 across;
+            uniform vec3 upward;
+            uniform float time;
             varying vec3 vWorld;
-            varying float vAlong;
             varying float vDistance;
-            varying vec3 vNormal;
-            varying vec3 vView;
             ${depthTest}
+            /** how much of the moon this point can see: 0 behind a bar, soft at its edges */
+            float seen(vec3 at) {
+              vec3 ray = at - moon;
+              // where the line from the moon crosses the window
+              float t = (corner.z - moon.z) / ray.z;
+              if (t > 1.0) return 0.0;
+              vec3 hit = moon + ray * t - corner;
+              float u = hit.x / across.x;
+              float v = hit.y / upward.y;
+              // a shadow's edge spreads the further it has come
+              float soft = 0.012 + 0.05 * (1.0 - t);
+              float pane = smoothstep(0.03, 0.03 + soft * 2.0, u) * smoothstep(0.97, 0.97 - soft * 2.0, u);
+              pane *= smoothstep(0.05, 0.05 + soft * 2.0, v) * smoothstep(0.95, 0.95 - soft * 2.0, v);
+              pane *= 1.0 - (1.0 - smoothstep(0.016, 0.016 + soft, abs(u - 0.5))) * 0.012 / (0.012 + soft * 0.35);
+              pane *= 1.0 - (1.0 - smoothstep(0.01, 0.01 + soft, abs(abs(v - 0.5) - 0.1667))) * 0.008 / (0.008 + soft * 0.35);
+              return pane;
+            }
             void main() {
-              // seen edge-on a sheet of light is thicker; face-on, thinner
-              float edge = 1.0 - abs(dot(normalize(vNormal), normalize(vView)));
-              float fade = pow(1.0 - vAlong, 1.6);
-              // only where the moon actually reaches: its cone, not the whole window's
-              float lit = smoothstep(outer, inner, dot(normalize(vWorld - moon), axis));
-              // the air in it is never quite still
-              float breathe = 0.85 + 0.15 * sin(time * 0.5 + vAlong * 7.0);
-              float a = 0.06 * fade * lit * (0.45 + 0.55 * edge) * breathe * inFront(vDistance, 120.0);
+              vec3 ray = normalize(vWorld - cameraPosition);
+              float stop = distance(vWorld, cameraPosition);
+              #ifdef SOFT
+                float room = viewZ(texture2D(roomDepth, gl_FragCoord.xy / resolution).x);
+                stop = min(stop, stop * room / vDistance);
+              #endif
+              float start = max(0.0, stop - 1500.0);
+              float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+              float lit = 0.0;
+              const int STEPS = 36;
+              float pace = (stop - start) / float(STEPS);
+              for (int i = 0; i < STEPS; i++) {
+                vec3 at = cameraPosition + ray * (start + (float(i) + grain) * pace);
+                lit += seen(at);
+              }
+              float a = lit * pace * 0.000034 * (0.92 + 0.08 * sin(time * 0.4));
               gl_FragColor = vec4(colour * a, a);
             }
           `,
@@ -410,9 +432,9 @@ export function buildAir(options: {
       seat[i * 5 + 2] = random() ** 1.6 * 0.85;
       seat[i * 5 + 3] = random() * Math.PI * 2;
       seat[i * 5 + 4] = 0.05 + random() * 0.12;
-      motes.sizes[i] = 2.5 + random() * 2;
+      motes.sizes[i] = 1.4 + random() * 1.6;
     }
-    const moonlight = new THREE.Color("#c4d4ff");
+    const moonlight = new THREE.Color("#ccd6e8");
     const axis = anchors.moonAt.clone().sub(anchors.moon).normalize();
     const cosOuter = Math.cos(anchors.moonCone[0]);
     const cosInner = Math.cos(anchors.moonCone[1]);
@@ -433,7 +455,7 @@ export function buildAir(options: {
         const inCone = THREE.MathUtils.smoothstep(toward, cosOuter, cosInner);
         const inside = Math.min(u, 1 - u, v, 1 - v) * 6 * inCone;
         const glint = 0.5 + 0.5 * Math.sin(t * (0.6 + speed * 6) + phase * 5);
-        const a = Math.min(1, inside) * (1 - s) * (0.25 + 0.75 * glint) * 0.9;
+        const a = Math.min(1, inside) * (1 - s) * (0.25 + 0.75 * glint) * 0.5;
         motes.tints[i * 4] = moonlight.r;
         motes.tints[i * 4 + 1] = moonlight.g;
         motes.tints[i * 4 + 2] = moonlight.b;
@@ -446,29 +468,27 @@ export function buildAir(options: {
     ticks.push((t) => placeMotes(t));
 
     /* ---------- the fire ----------
-       Tongues of flame, each a sheet that turns to face you, drawn from
-       noise that climbs up it: wide and white-hot at the logs, narrowing,
-       tearing and going red at the top, never the same twice. They are the
-       picture of the fire; the fire's light is a real light in the room. */
-    const tongues: [number, number, number, number][] = [
-      // across the grate, height, width, seed
-      [-56, 72, 46, 0.13],
-      [-26, 100, 54, 0.71],
-      [2, 118, 62, 0.37],
-      [28, 92, 52, 0.92],
-      [54, 66, 42, 0.55],
-      [-8, 52, 96, 0.24],
+       Three sheets of flame, one behind another across the grate, each turned
+       to face you and drawn from noise that climbs it: a bed of heat along the
+       logs that is pulled up into tongues, which narrow, tear off and go out,
+       never the same twice. They are the picture of the fire; its light is a
+       real light in the room. */
+    const tongues: [number, number, number, number, number][] = [
+      // across the grate, out from it, height, width, seed
+      [4, -20, 172, 210, 0.13],
+      [-10, 2, 148, 190, 0.71],
+      [8, 24, 104, 168, 0.37],
     ];
     const centres: number[] = [];
     const corners: number[] = [];
     const extents: number[] = [];
     const seeds: number[] = [];
     const index: number[] = [];
-    tongues.forEach(([across, height, width, seed], i) => {
+    tongues.forEach(([across, out, height, width, seed], i) => {
       const centre = anchors.fire
         .clone()
         .addScaledVector(anchors.fireAcross, across)
-        .addScaledVector(anchors.fireOut, (i % 2) * 6 - 3);
+        .addScaledVector(anchors.fireOut, out);
       for (const [cx, cy] of [[-0.5, 0], [0.5, 0], [0.5, 1], [-0.5, 1]] as const) {
         centres.push(centre.x, centre.y - 6, centre.z);
         corners.push(cx, cy);
@@ -543,21 +563,25 @@ export function buildAir(options: {
               return v;
             }
             void main() {
-              vec2 uv = vUv;
-              float t = time * 1.6 + vSeed * 11.0;
-              float n = fbm(vec2(uv.x * 2.6 + vSeed * 5.0, uv.y * 2.2 - t));
-              // the tongue sways, more the higher it goes
-              float sway = (fbm(vec2(vSeed * 3.0, t * 0.6)) - 0.5) * 0.4 * uv.y;
-              float x = abs((uv.x - 0.5 + sway) * 2.0);
-              float width = (1.0 - uv.y) * 0.85 + 0.08;
-              float body = smoothstep(width, width * 0.35, x);
-              float heat = body * smoothstep(1.0, 0.15, uv.y + (n - 0.5) * 0.9) * (0.55 + 0.9 * n);
-              heat *= smoothstep(0.0, 0.08, uv.y);
-              vec3 c = mix(vec3(0.75, 0.12, 0.02), vec3(1.0, 0.42, 0.08), smoothstep(0.15, 0.55, heat));
-              c = mix(c, vec3(1.0, 0.74, 0.36), smoothstep(0.7, 1.1, heat));
-              float a = smoothstep(0.08, 0.5, heat) * inFront(vDistance, 20.0);
-              // brighter than white only at its heart: enough to bloom, not to bleach
-              gl_FragColor = vec4(c * a * (0.9 + 0.8 * smoothstep(0.7, 1.1, heat)), a);
+              float x = (vUv.x - 0.5) * 2.0;
+              float y = vUv.y;
+              float t = time * (0.85 + vSeed * 0.3) + vSeed * 37.0;
+              // rising air drags the flame sideways, more the higher it has got
+              float drift = fbm(vec2(vSeed * 9.0 + x * 0.9, y * 1.5 - t * 1.1)) - 0.47;
+              float at = x + drift * 1.1 * y;
+              // tongues: stretched upward, climbing, each finding its own height
+              float lick = fbm(vec2(at * 3.4 + vSeed * 11.0, y * 1.25 - t * 1.9));
+              float reach = fbm(vec2(at * 1.9 + vSeed * 5.0, t * 0.55));
+              // tallest over the middle of the logs, nothing at their ends
+              float top = (1.0 - at * at * 1.05) * (0.42 + 0.95 * reach);
+              float heat = top - y * 1.05 + (lick - 0.5) * (0.35 + 1.5 * y);
+              heat *= smoothstep(0.0, 0.07, y) * smoothstep(1.0, 0.72, abs(x));
+              float body = smoothstep(0.02, 0.42, heat);
+              // deep orange where it is thin, amber through the body, gold only at its heart
+              vec3 c = mix(vec3(0.85, 0.1, 0.008), vec3(1.0, 0.27, 0.03), smoothstep(0.0, 0.5, heat));
+              c = mix(c, vec3(1.0, 0.5, 0.12), smoothstep(0.35, 0.85, heat));
+              float bright = body * (0.55 + 1.5 * smoothstep(0.25, 0.9, heat));
+              gl_FragColor = vec4(c * bright * inFront(vDistance, 14.0), body);
             }
           `,
         }),
@@ -579,7 +603,7 @@ export function buildAir(options: {
       life[i * 4 + 1] = (random() - 0.5) * 120; // across the grate
       life[i * 4 + 2] = 1.4 + random() * 1.8; // seconds it lives
       life[i * 4 + 3] = random() < 0.2 ? 30 + random() * 60 : random() * 14; // how far out it strays
-      embers.sizes[i] = 3.5 + random() * 3;
+      embers.sizes[i] = 1.6 + random() * 1.6;
     };
     for (let i = 0; i < EMBERS; i++) spawn(i, random());
     const hot = new THREE.Color("#ffd27a");

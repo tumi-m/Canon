@@ -4,27 +4,31 @@ import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { FullScreenQuad, Pass } from "three/examples/jsm/postprocessing/Pass.js";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Entry } from "@/lib/schema";
 import { channelsFrom, thumbnailForEntry } from "@/lib/youtube";
-import { G, GAP, hash, type Accepts, type Unit, type World } from "./world";
-import type { Venue } from "./venues";
+import { G, GAP, hash, SET, type Accepts, type Unit, type World } from "./world";
+import type { Palette, Venue } from "./venues";
 import {
   boardTexture,
   signTexture,
   cardTexture,
+  clothFor,
   coverTexture,
   pictureTexture,
   disposeTextures,
   plaqueTexture,
-  plasterTexture,
+  rugTexture,
   screenTexture,
-  weaveTexture,
   wallpaperTexture,
-  woodTexture,
 } from "./textures";
 import { buildHome, type HomeParts } from "./home";
 import { lightSource, type FrameSource } from "./trace";
 import { AIR, buildAir, type Air } from "./atmosphere";
+import type { Quality } from "./pace";
+import { bareLamp, coneLamp, createRoomLight, EXPAND, flatBounce, type RoomLight } from "./light";
+import { finished, newBatch, put, rod, sheet, slab, turned } from "./joinery";
+import { METRE, NO_SCANS, type Scans } from "./scans";
 
 /**
  * The room, on the GPU.
@@ -73,15 +77,6 @@ export type Screen =
       readonly image: HTMLImageElement | null;
     };
 
-/**
- * How much of the picture this machine can afford, cheapest first.
- *  0 — the scene as it is drawn, straight to the screen
- *  1 — light that blooms: bulbs, flames and the set glow past their edges
- *  2 — and ambient occlusion: the shadow that gathers in every corner and
- *      under everything that stands on something
- */
-export type Quality = 0 | 1 | 2;
-
 export type Stage = {
   readonly scene: THREE.Scene;
   readonly camera: THREE.PerspectiveCamera;
@@ -98,6 +93,10 @@ export type Stage = {
   readonly version: number;
   readonly quality: Quality;
   setQuality(quality: Quality): void;
+  /** the light that has bounced: measured per building by scripts/room-light.mjs */
+  readonly light: RoomLight;
+  /** compile what the first frame needs, so the first frame does not wait for it */
+  warm(): Promise<void>;
   /** draw a frame — from the rasteriser, or from `source` (the darkroom) if given */
   render(dt: number, source?: FrameSource): void;
   /** what the set in the room is showing: nothing, or a channel */
@@ -129,73 +128,108 @@ export function hitOf(object: THREE.Object3D | null): Hit | null {
 }
 
 /**
- * A box with a front and five sides that are not the front — a case, a sign,
- * the capsule — as the five sides, and the front laid on them as a mesh of
- * its own. A box with a material per face is drawn once per face, and the
- * cases alone were most of nine hundred draw calls a frame; this is two.
+ * A case, a sign, a framed board: a slab, and a printed front laid on it as a
+ * mesh of its own.
  *
  * Two meshes rather than one with two materials, because the path tracer
  * files materials by mesh: everything after a mesh with more than one
  * material was traced in somebody else's, and a sign's lettering came out
  * across the ceiling.
  */
-function frontedBox(
+function fronted(
   width: number,
   height: number,
   depth: number,
   sides: THREE.Material,
   front: THREE.Material,
+  /** how much of the slab shows round the print */
+  border = 1.5,
 ): { box: THREE.Mesh; face: THREE.Mesh } {
-  const geometry = new THREE.BoxGeometry(width, height, depth);
-  const index = Array.from(geometry.getIndex()!.array);
-  // faces are +x, −x, +y, −y, +z, −z, six indices each: +z is the front
-  geometry.setIndex([...index.slice(0, 24), ...index.slice(30, 36)]);
-  geometry.clearGroups();
-  const box = new THREE.Mesh(geometry, sides);
-  const face = new THREE.Mesh(new THREE.PlaneGeometry(width, height), front);
-  face.position.z = depth / 2;
+  const box = put(slab(width, height, depth, { ease: 1.4 }), sides);
+  const face = put(new THREE.PlaneGeometry(width - border * 2, height - border * 2), front, 0, 0, depth / 2 + 0.25);
+  face.castShadow = false;
   box.add(face);
-  for (const part of [box, face]) {
-    part.castShadow = true;
-    part.receiveShadow = true;
-  }
   return { box, face };
 }
 
 /** How deep the carcass is. A crate is a shallow box you flip through. */
 const depthOf = (unit: Unit) => (unit.furniture === "crate" ? 74 : unit.furniture === "table" ? 24 : 150);
 
-/** A shelf: a carcass, a back panel, and a shelf board under every row. */
-function buildUnit(unit: Unit, timber: THREE.Material, board: THREE.Material): THREE.Group {
+/** How far the cupboard under a bookcase stands out from it. */
+const PLINTH = 16;
+
+type Joinery = { timber: THREE.Material; back: THREE.Material; crate: THREE.Material; metal: THREE.Material };
+
+/**
+ * A bookcase, built the way one is: cheeks, a back, a shelf under every row, a
+ * cornice, and a cupboard beneath it down to the floor. It used to stop where
+ * its shelves did, and hung on the wall with nothing holding it.
+ */
+function buildUnit(unit: Unit, { timber, back, crate, metal }: Joinery): THREE.Group {
   const group = new THREE.Group();
   // the pile on the coffee table lies on the table itself: there is no carcass
   if (unit.furniture === "table") return group;
   const depth = depthOf(unit);
-  const t = 16;
+  const { width: w, height: h } = unit;
+  const pieces: THREE.BufferGeometry[] = [];
+  const cut = (pw: number, ph: number, pd: number, x: number, y: number, z: number, ease = 2) =>
+    void pieces.push(slab(pw, ph, pd, { ease }).translate(x, y, z));
 
-  const shell = (w: number, h: number, d: number, x: number, y: number, z: number) => {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), timber);
-    mesh.position.set(x, y, z);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    return mesh;
-  };
-
-  const w = unit.width;
-  const h = unit.height;
-  group.add(shell(w, t, depth, 0, -h / 2, 0)); // top
-  group.add(shell(w, t, depth, 0, h / 2, 0)); // bottom
-  group.add(shell(t, h, depth, -w / 2, 0, 0)); // left cheek
-  group.add(shell(t, h, depth, w / 2, 0, 0)); // right cheek
-  group.add(shell(w, h, t, 0, 0, -depth / 2)); // back panel
-
-  for (let r = 1; r < unit.rows; r++) {
-    const y = -h / 2 + (h / unit.rows) * r;
-    const plank = new THREE.Mesh(new THREE.BoxGeometry(w - t * 2, t * 0.7, depth - 8), board);
-    plank.position.set(0, y, 4);
-    plank.receiveShadow = true;
-    group.add(plank);
+  if (unit.furniture === "crate") {
+    // slats, with a gap between each, nailed to a post in every corner
+    const slats = Math.max(3, Math.round(h / 62));
+    const tall = h / slats - 7;
+    for (let i = 0; i < slats; i++) {
+      const y = -h / 2 + (i + 0.5) * (h / slats);
+      for (const s of [-1, 1]) cut(9, tall, depth, s * (w / 2 + 3), y, 0, 1.5);
+      cut(w, tall, 8, 0, y, -depth / 2, 1.5);
+    }
+    for (const s of [-1, 1]) for (const d of [-1, 1]) cut(12, h, 12, s * (w / 2 - 5), 0, d * (depth / 2 - 8), 1.5);
+    cut(w, 9, depth, 0, -h / 2 + 4, 0, 1.5);
+    cut(w + 14, 28, 9, 0, -h / 2 + 14, depth / 2, 1.5); // the lip that keeps the front row in
+    group.add(put(mergeGeometries(pieces), crate));
+    for (const g of pieces) g.dispose();
+    return group;
   }
+
+  const t = 16;
+  for (const s of [-1, 1]) cut(t, h + t, depth, (s * w) / 2, 0, 0);
+  cut(w, t, depth, 0, h / 2, 0);
+  cut(w, t, depth, 0, -h / 2, 0);
+  for (let r = 1; r < unit.rows; r++) cut(w - t, 12, depth - 8, 0, -h / 2 + (h / unit.rows) * r, 2);
+  // the cornice: two steps out
+  cut(w + t + 14, 9, depth + 12, 0, h / 2 + 12, 5, 3);
+  cut(w + t + 30, 12, depth + 24, 0, h / 2 + 22, 10, 4);
+
+  // the cupboard: how far it is from the shelves' foot to the floor
+  const drop = G.floorY - unit.fy - h / 2;
+  if (drop > 40) {
+    const front = depth / 2 + PLINTH;
+    const top = -h / 2 - 8;
+    const foot = -h / 2 - drop;
+    const tall = top - foot;
+    cut(w + t + 26, 13, depth + PLINTH + 14, 0, top - 4, PLINTH / 2 + 4, 4);
+    cut(w + t + 6, tall - 10, depth + PLINTH - 8, 0, foot + (tall - 10) / 2, PLINTH / 2 - 4);
+    cut(w + t + 12, 22, 8, 0, foot + 11, front - 2);
+    const doors = Math.max(2, Math.round(w / 165));
+    const wide = (w + t) / doors;
+    const lid = tall - 118; // the name board has the strip above the doors
+    if (lid > 46) {
+      for (let i = 0; i < doors; i++) {
+        const x = -(w + t) / 2 + wide * (i + 0.5);
+        const y = foot + 26 + lid / 2;
+        for (const s of [-1, 1]) {
+          cut(17, lid, 8, x + s * (wide / 2 - 11), y, front - 2);
+          cut(wide - 6, 17, 8, x, y + s * (lid / 2 - 8.5), front - 2.2);
+        }
+        const knob = put(new THREE.SphereGeometry(5.5, 16, 12), metal, x + (i % 2 ? -1 : 1) * (wide / 2 - 11), y + lid * 0.12, front + 7);
+        group.add(knob);
+      }
+    }
+  }
+  group.add(put(mergeGeometries(pieces), timber));
+  for (const g of pieces) g.dispose();
+  group.add(put(sheet(w, h), back, 0, 0, -depth / 2 + 4));
   return group;
 }
 
@@ -230,8 +264,9 @@ class FramePass extends Pass {
         uniform sampler2D print;
         uniform float cover;
         varying vec2 vUv;
+        ${EXPAND}
         void main() {
-          vec3 room = texture2D(raster, vUv).rgb;
+          vec3 room = expand(texture2D(raster, vUv).rgb);
           vec3 traced = cover > 0.0 ? texture2D(print, vUv).rgb : room;
           gl_FragColor = vec4(mix(room, traced, cover), 1.0);
         }
@@ -241,6 +276,7 @@ class FramePass extends Pass {
   constructor(
     private readonly scene: THREE.Scene,
     private readonly camera: THREE.Camera,
+    private readonly light: RoomLight,
   ) {
     super();
     this.needsSwap = false;
@@ -258,10 +294,12 @@ class FramePass extends Pass {
     if (cover < 1) {
       renderer.setRenderTarget(this.room);
       renderer.clear();
+      this.light.film(true);
       renderer.render(this.scene, this.camera);
+      this.light.film(false);
     }
     uniforms["raster"]!.value = this.room.texture;
-    uniforms["print"]!.value = cover > 0 ? (this.source?.print(renderer) ?? null) : null;
+    uniforms["print"]!.value = cover > 0 ? (this.source?.print(renderer, this.room) ?? null) : null;
     uniforms["cover"]!.value = uniforms["print"]!.value ? cover : 0;
     renderer.setRenderTarget(read);
     this.mix.render(renderer);
@@ -297,6 +335,62 @@ class AirPass extends Pass {
   }
 }
 
+/** The set's own light, in candela at this room's scale. */
+const GLOW = 420_000;
+
+/** What each building is cut from: photographed, and stained to the palette. */
+function fabricOf(venue: Venue, scans: Scans, keep: <T extends { dispose(): void }>(thing: T) => T) {
+  const p: Palette = venue.palette;
+  type Make = Parameters<typeof finished>;
+  const cut = (name: Make[1], colour: string, rest: Omit<Make[2], "colour"> = {}) => keep(finished(scans, name, { colour, ...rest }));
+  /** the same stuff out of the light: the back of a bookcase */
+  const dim = (colour: string, by: number) => `#${new THREE.Color(colour).multiplyScalar(by).getHexString()}`;
+  switch (venue.id) {
+    case "library":
+      return {
+        floor: cut("flagstones", p.floor, { relief: 1.2, rough: 0.8 }),
+        wall: cut("masonry", p.wall, { relief: 1.2, rough: 1.5 }),
+        ceiling: cut("plaster", p.ceiling),
+        timber: cut("walnut", p.timber, { rough: 0.6 }),
+        back: cut("walnut", dim(p.timber, 0.5), { rough: 0.7 }),
+        crate: cut("worn-timber", "#8a6a48", { relief: 1.2 }),
+      };
+    case "vault":
+    case "seedbank": {
+      const metal = venue.id === "vault" ? 0.9 : 0.5;
+      return {
+        floor: cut(venue.id === "vault" ? "poured-floor" : "frosted-floor", p.floor, { rough: venue.id === "vault" ? 0.9 : 0.5 }),
+        wall: cut("poured-wall", p.wall, { relief: 1.7 }),
+        ceiling: cut("poured-wall", p.ceiling, { relief: 1.7 }),
+        timber: cut("steel", p.timber, { metal, rough: 0.75 }),
+        back: cut("steel", dim(p.timber, 0.6), { metal }),
+        crate: cut("steel", dim(p.timber, 0.8), { metal }),
+      };
+    }
+    case "cinema":
+      return {
+        floor: cut("carpet", p.floor, { relief: 1.2 }),
+        wall: cut("jacquard", p.wall, { relief: 2.4, extra: { sheen: 0.4, sheenRoughness: 0.4, sheenColor: new THREE.Color(p.rugB) } }),
+        ceiling: cut("plaster", p.ceiling),
+        timber: cut("walnut", p.timber, { rough: 0.6 }),
+        back: cut("walnut", dim(p.timber, 0.5), { rough: 0.7 }),
+        crate: cut("walnut", p.timber, { rough: 0.7 }),
+      };
+    default: {
+      const paper = wallpaperTexture(p.wall);
+      paper.repeat.setScalar(1 / 1.7);
+      return {
+        floor: cut("boards", p.floor, { rough: 0.72 }),
+        wall: cut("plaster", p.wall, { pattern: paper, relief: 0.8 }),
+        ceiling: cut("plaster", p.ceiling),
+        timber: cut("mahogany", p.timber, { rough: 1.25 }),
+        back: cut("mahogany", dim(p.timber, 0.5), { rough: 1.6 }),
+        crate: cut("worn-timber", "#8a6a48", { relief: 1.2 }),
+      };
+    }
+  }
+}
+
 /** Ease a value toward a target at a rate that does not depend on frame rate. */
 const approach = (from: number, to: number, rate: number, dt: number) =>
   to + (from - to) * Math.exp(-rate * dt);
@@ -309,27 +403,30 @@ export function buildStage(
   providerFor: (entry: Entry) => string,
   /** prefers-reduced-motion: nothing moves unless you move it */
   still = false,
+  /** the scanned furniture and photographed surfaces, if they have arrived */
+  scans: Scans = NO_SCANS,
+  /** the light measured in this building, or null to make do with an even one */
+  bounce: ArrayLike<number> | null = null,
 ): Stage {
   const p = venue.palette;
+  newBatch();
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   /* Nothing that casts a shadow here ever moves — the shelves are furniture,
-     the lamps hang still. A point light's shadow is a cube map, six extra
-     renders of the whole scene, and with two lamps that was twelve extra
-     passes every frame to redraw shadows identical to the last ones. They
-     are drawn once, on the first frame, and kept. */
+     the lamps hang still. A bare lamp's shadow is a cube map, six extra
+     renders of the whole scene every frame to redraw shadows identical to the
+     last ones. They are drawn once, on the first frame, and kept. */
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.25;
+  // AgX, printed: see light.ts
+  renderer.toneMapping = THREE.CustomToneMapping;
+  renderer.toneMappingExposure = venue.exposure;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(p.ceiling);
-  // distance haze, which a fog node does properly instead of stacked planes
-  scene.fog = new THREE.Fog(new THREE.Color(p.ceiling).getHex(), 900, 4200);
+  scene.background = new THREE.Color(0x000000);
 
   const camera = new THREE.PerspectiveCamera(72, 1, NEAR, FAR);
 
@@ -338,70 +435,44 @@ export function buildStage(
     disposables.push(thing);
     return thing;
   };
+  const light = keep(createRoomLight(renderer, bounce ?? flatBounce(new THREE.Color(p.light), new THREE.Color(p.floor), p.ambient * 5)));
 
-  /* ---------- materials ---------- */
-  // boards in the den, library and cinema; poured stone in the vault and the bank
-  const floorMat = keep(
-    new THREE.MeshStandardMaterial(
-      venue.floor === "stone"
-        ? { map: plasterTexture(p.floor, [9, 10]), roughness: 0.82, metalness: 0.02 }
-        : { map: woodTexture(p.floor, [7, 8]), roughness: 0.72, metalness: 0.04 },
-    ),
-  );
-  const wallMat = keep(
-    new THREE.MeshStandardMaterial({ map: plasterTexture(p.wall, [5, 2]), roughness: 0.94 }),
-  );
-  const ceilMat = keep(new THREE.MeshStandardMaterial({ color: p.ceiling, roughness: 1 }));
-  const timberMat = keep(
-    new THREE.MeshStandardMaterial({ map: woodTexture(p.timber, [2, 2]), roughness: 0.6 }),
-  );
-  const boardMat = keep(
-    new THREE.MeshStandardMaterial({ map: woodTexture(p.timber, [3, 1]), roughness: 0.55 }),
-  );
-  const rugMat = keep(
-    new THREE.MeshStandardMaterial({ map: weaveTexture(p.rugA, p.rugB, [5, 4]), roughness: 1 }),
-  );
-  const caseSide = keep(new THREE.MeshStandardMaterial({ color: "#100c0a", roughness: 0.42 }));
+  /* ---------- what the building is made of ---------- */
+  const { floor: floorMat, wall: wallMat, ceiling: ceilMat, timber: timberMat, back: backMat, crate: crateMat } = fabricOf(venue, scans, keep);
+  const metal = keep(new THREE.MeshStandardMaterial({ color: world.home ? "#c1924c" : "#8d9298", roughness: 0.3, metalness: 1 }));
+  const black = keep(new THREE.MeshStandardMaterial({ color: "#101112", roughness: 0.42 }));
 
   /* ---------- the shell ---------- */
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(G.roomX * 2, G.frontZ - G.backZ), floorMat);
+  const deep = G.frontZ - G.backZ;
+  const midZ = (G.frontZ + G.backZ) / 2;
+  const floor = put(sheet(G.roomX * 2, deep), floorMat, 0, up(G.floorY), midZ);
   floor.rotation.x = -Math.PI / 2;
-  floor.position.set(0, up(G.floorY), (G.frontZ + G.backZ) / 2);
-  floor.receiveShadow = true;
   scene.add(floor);
 
-  const rug = new THREE.Mesh(new THREE.PlaneGeometry(1340, 1000), rugMat);
-  rug.rotation.x = -Math.PI / 2;
-  rug.position.set(0, up(G.floorY) + 1, -260);
-  rug.receiveShadow = true;
   // a furnished room lays its own rugs where its furniture is
-  if (venue.rug && !world.home) scene.add(rug);
+  if (venue.rug && !world.home) {
+    const pattern = keep(rugTexture(p.rugA, "#1f1a1c", 1.34, 9));
+    pattern.repeat.set(METRE / 1340, METRE / 1000);
+    pattern.offset.set(0.5, 0.5);
+    const rugMat = keep(finished(scans, "carpet", { colour: p.rugA, pattern, relief: 1.4 }));
+    scene.add(put(slab(1340, 5, 1000, { ease: 2, grain: "z", at: [0, 0, 0] }), rugMat, 0, up(G.floorY) + 2.5, -260));
+  }
 
-  const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(G.roomX * 2, G.frontZ - G.backZ), ceilMat);
+  const ceiling = put(sheet(G.roomX * 2, deep), ceilMat, 0, up(G.ceilY), midZ);
   ceiling.rotation.x = Math.PI / 2;
-  ceiling.position.set(0, up(G.ceilY), (G.frontZ + G.backZ) / 2);
   scene.add(ceiling);
 
   const wallH = G.floorY - G.ceilY;
   const wallY = up((G.floorY + G.ceilY) / 2);
-  /* In a home the walls are papered, and each piece of wall gets its own
-     tiling so the pattern stays the same size whatever the wall's length. */
-  const wallFor = (w: number, h: number) =>
-    world.home
-      ? keep(new THREE.MeshStandardMaterial({ map: wallpaperTexture(p.wall, [w / 260, h / 260]), roughness: 0.9 }))
-      : wallMat;
-  const addWall = (w: number, x: number, z: number, ry: number, h = wallH, y = wallY) => {
-    const wall = new THREE.Mesh(new THREE.PlaneGeometry(w, h), wallFor(w, h));
-    wall.position.set(x, y, z);
+  // `from` is where along the wall a piece of it starts, so the paper meets its neighbour's
+  const addWall = (w: number, x: number, z: number, ry: number, h = wallH, y = wallY, from = 0) => {
+    const wall = put(sheet(w, h, [from, y - h / 2]), wallMat, x, y, z);
     wall.rotation.y = ry;
-    wall.receiveShadow = true;
     // walls cast shadows, so light from outside comes in only where the window is
-    wall.castShadow = true;
     scene.add(wall);
   };
-  const depth = G.frontZ - G.backZ;
-  addWall(depth, -G.roomX, (G.frontZ + G.backZ) / 2, Math.PI / 2);
-  addWall(depth, G.roomX, (G.frontZ + G.backZ) / 2, -Math.PI / 2);
+  addWall(deep, -G.roomX, midZ, Math.PI / 2);
+  addWall(deep, G.roomX, midZ, -Math.PI / 2);
   if (world.home) {
     // the back wall, built round the window: left of it, right of it, above, below
     const w = world.home.window;
@@ -409,52 +480,40 @@ export function buildStage(
     const x1 = w.x + w.width / 2;
     const top = w.y - w.height / 2; // +y down: the window's top edge
     const bottom = w.y + w.height / 2;
-    addWall(x0 + G.roomX, (-G.roomX + x0) / 2, G.backZ, 0);
-    addWall(G.roomX - x1, (x1 + G.roomX) / 2, G.backZ, 0);
-    addWall(w.width, w.x, G.backZ, 0, top - G.ceilY, up((G.ceilY + top) / 2));
-    addWall(w.width, w.x, G.backZ, 0, G.floorY - bottom, up((bottom + G.floorY) / 2));
+    addWall(x0 + G.roomX, (-G.roomX + x0) / 2, G.backZ, 0, wallH, wallY, -G.roomX);
+    addWall(G.roomX - x1, (x1 + G.roomX) / 2, G.backZ, 0, wallH, wallY, x1);
+    addWall(w.width, w.x, G.backZ, 0, top - G.ceilY, up((G.ceilY + top) / 2), x0);
+    addWall(w.width, w.x, G.backZ, 0, G.floorY - bottom, up((bottom + G.floorY) / 2), x0);
   } else {
     addWall(G.roomX * 2, 0, G.backZ, 0);
   }
   addWall(G.roomX * 2, 0, G.frontZ, Math.PI);
 
-  /* ---------- light ---------- */
-  // the pendants alone leave the floor black: a decay-2 light 500 units up
-  // reaches it at 1/250,000. ambient and bounce carry the room, the pendants
-  // shape it.
-  /* A home is lit low and in pools — the fire, a table lamp, the window — so
-     the room-wide fill comes down to let them show. */
-  const fill = world.home ? 0.62 : 1;
-  scene.add(new THREE.AmbientLight(new THREE.Color(p.light), p.ambient * 1.7 * fill));
-  // sky/ground bounce: keeps the ceiling from going flat black and puts a
-  // little of the floor's colour back up onto the undersides
-  const bounce = new THREE.HemisphereLight(new THREE.Color(p.light), new THREE.Color(p.floor), 0.95 * fill);
-  scene.add(bounce);
-  // a soft key from over the shoulder so nothing is lit from one point only
-  const key = new THREE.DirectionalLight(new THREE.Color(p.light), 0.5);
-  key.position.set(600, 900, 900);
-  scene.add(key);
-
   /* ---------- the light fittings ----------
      One light per lamp position whatever the building, with the fitting the
-     building would actually have: a shade on a cord, an iron ring of candle
-     bulbs, a fluorescent tube, a panel in the ceiling, a lamp on the wall. */
+     building would actually have: an enamel shade on a cord, an iron ring of
+     candle bulbs, a fluorescent tube, a panel in the ceiling, a lamp on the
+     wall. There is no light in the room that does not come from one of them,
+     the fire, the window or the set: what fills the shadows is what bounced. */
   const pendants: { group: THREE.Group; phase: number }[] = [];
   // bright enough to bloom: a bulb is the brightest thing in the room
-  const glowMat = keep(lightSource(p.light, 3.2));
-  const ironMat = keep(new THREE.MeshStandardMaterial({ color: "#16110e", roughness: 0.7, metalness: 0.45 }));
-  const shadeMat = keep(
-    new THREE.MeshStandardMaterial({ color: p.timber, side: THREE.DoubleSide, roughness: 0.5 }),
+  const bulbMat = keep(lightSource(p.light, 10));
+  const tubeMat = keep(lightSource(p.light, 5));
+  const ironMat = keep(new THREE.MeshStandardMaterial({ color: "#1b1816", roughness: 0.55, metalness: 0.9 }));
+  const enamel = keep(
+    new THREE.MeshPhysicalMaterial({ color: "#16302a", roughness: 0.4, clearcoat: 1, clearcoatRoughness: 0.12, side: THREE.DoubleSide }),
   );
+  // the inside of a shade is white, and lit from a hand's breadth away
+  const inside = keep(
+    new THREE.MeshStandardMaterial({ color: "#efe6d4", emissive: new THREE.Color(p.light), emissiveIntensity: 0.9, roughness: 0.5, side: THREE.DoubleSide }),
+  );
+  inside.userData["source"] = true;
   const roof = up(G.ceilY);
-  const rod = (length: number) => new THREE.Mesh(new THREE.CylinderGeometry(2, 2, length, 6), ironMat);
+  const floorAt = (x: number, z: number) => new THREE.Vector3(x, up(G.floorY), z);
 
   for (const lamp of world.lamps) {
     const drop = Math.abs(lamp.y - G.ceilY);
     const phase = (hash(lamp.key) % 628) / 100;
-    /** where the light itself sits, and how bright it is at this building's scale */
-    let at = new THREE.Vector3(lamp.x, up(lamp.y) - 50, lamp.z);
-    let candela = 1_400_000;
 
     if (venue.fixture === "pendant" || venue.fixture === "chandelier") {
       /* It hangs from a pivot at the ceiling rose, so it can sway the way a
@@ -465,117 +524,141 @@ export function buildStage(
       fitting.position.set(lamp.x, roof, lamp.z);
       scene.add(fitting);
       pendants.push({ group: fitting, phase });
+      fitting.add(put(turned([[0, 0], [20, 0], [19, -5], [7, -11], [0, -12]], 28), ironMat));
 
       if (venue.fixture === "pendant") {
-        const shade = new THREE.Mesh(new THREE.ConeGeometry(84, 66, 24, 1, true), shadeMat);
-        shade.position.set(0, -drop, 0);
-        const bulb = new THREE.Mesh(new THREE.SphereGeometry(22, 16, 12), glowMat);
-        bulb.position.set(0, -drop - 40, 0);
-        const cord = rod(drop);
-        cord.position.set(0, -drop / 2, 0);
-        fitting.add(shade, bulb, cord);
+        const hang = -drop - 34;
+        const profile = [[92, 0], [88, 7], [62, 34], [30, 52], [17, 62], [15, 78], [0, 80]] as const;
+        const shade = put(turned(profile, 48), enamel, 0, hang, 0);
+        const lining = put(turned(profile.slice(0, 5).map(([r, y]) => [r - 1.4, y - 0.8] as const), 48), inside, 0, hang, 0);
+        lining.castShadow = false;
+        const bulb = new THREE.Mesh(new THREE.SphereGeometry(17, 24, 16), bulbMat);
+        bulb.position.set(0, hang + 17, 0);
+        const cord = put(rod(1.8, drop - 46, 8), ironMat, 0, -(drop - 46) / 2, 0);
+        fitting.add(shade, lining, bulb, cord);
+        const at = new THREE.Vector3(lamp.x, roof + hang + 14, lamp.z);
+        const down = coneLamp({ colour: p.light, candela: 1_150_000, at, to: floorAt(lamp.x, lamp.z), size: 20, angle: 1.4, soft: 0.2, map: 2048 });
+        scene.add(down, down.target);
       } else {
         // an iron hoop on four chains, a candle bulb at each of eight points
-        const hang = drop + 50;
-        const radius = 110;
-        const hoop = new THREE.Mesh(new THREE.TorusGeometry(radius, 4, 8, 40), ironMat);
-        hoop.rotation.x = Math.PI / 2;
-        hoop.position.set(0, -hang, 0);
-        fitting.add(hoop);
+        const hang = drop + 62;
+        const radius = 124;
+        for (const [r, y, thick] of [[radius, 0, 5], [radius, 13, 2.4], [30, 0, 3]] as const) {
+          const hoop = put(new THREE.TorusGeometry(r, thick, 10, 56), ironMat, 0, -hang + y, 0);
+          hoop.rotation.x = Math.PI / 2;
+          fitting.add(hoop);
+        }
+        const candle = turned([[0, 0], [5.5, 0], [5.5, 30], [0, 31]], 14);
+        const wax = keep(new THREE.MeshPhysicalMaterial({ color: "#efe3c6", roughness: 0.5, clearcoat: 0.3 }));
+        const flame = turned([[0, 0], [3.6, 5], [4.6, 11], [2.4, 20], [0, 28]], 14);
+        const dish = turned([[0, 0], [10, 1], [14, 5], [13, 6], [0, 3]], 20);
         for (let i = 0; i < 8; i++) {
           const a = (i / 8) * Math.PI * 2;
           const x = Math.cos(a) * radius;
           const z = Math.sin(a) * radius;
-          const candle = new THREE.Mesh(new THREE.CylinderGeometry(5, 5, 26, 8), ironMat);
-          candle.position.set(x, -hang + 13, z);
-          const flame = new THREE.Mesh(new THREE.SphereGeometry(7, 8, 6), glowMat);
-          flame.scale.y = 1.6;
-          flame.position.set(x, -hang + 32, z);
-          fitting.add(candle, flame);
+          const lit = new THREE.Mesh(flame, bulbMat);
+          lit.position.set(x, -hang + 38, z);
+          fitting.add(put(dish, ironMat, x, -hang + 4, z), put(candle, wax, x, -hang + 7, z), lit);
           if (i % 2 === 0) {
-            // a chain from the rose to every other candle
+            // spokes to the middle, and a chain from the rose to every other candle.
             // oriented in the fitting's own space: lookAt would read a world
             // matrix nobody has worked out yet
-            const run = new THREE.Vector3(x, -hang, z);
-            const chain = rod(run.length());
+            const spoke = put(rod(2.2, radius - 30, 8), ironMat, Math.cos(a) * (radius + 30) * 0.5, -hang, Math.sin(a) * (radius + 30) * 0.5);
+            spoke.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(Math.cos(a), 0, Math.sin(a)));
+            const run = new THREE.Vector3(x, -hang + 13, z);
+            const chain = put(rod(1.8, run.length(), 8), ironMat);
             chain.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), run.clone().normalize());
             chain.position.copy(run.multiplyScalar(0.5));
-            fitting.add(chain);
+            fitting.add(spoke, chain);
           }
         }
-        at = new THREE.Vector3(lamp.x, roof - hang + 20, lamp.z);
+        const at = new THREE.Vector3(lamp.x, roof - hang + 50, lamp.z);
+        const down = coneLamp({ colour: p.light, candela: 720_000, at, to: floorAt(lamp.x, lamp.z), size: 62, angle: 1.32, soft: 0.35, map: 2048 });
+        // the ring itself is under the light, and its shadow would be the size of the room
+        for (const part of fitting.children) part.castShadow = false;
+        scene.add(down, down.target);
       }
     } else if (venue.fixture === "strip" || venue.fixture === "panel") {
       // set into the ceiling: a lit face and the housing round it
       const strip = venue.fixture === "strip";
-      const w = strip ? 46 : 280;
-      const d = strip ? 900 : 280;
-      const housing = new THREE.Mesh(new THREE.BoxGeometry(w + 20, 14, d + 20), ironMat);
-      housing.position.set(lamp.x, roof - 7, lamp.z);
-      const face = new THREE.Mesh(new THREE.PlaneGeometry(w, d), glowMat);
+      const w = strip ? 40 : 290;
+      const d = strip ? 900 : 290;
+      const housing = put(slab(w + 26, 20, d + 26, { ease: 4 }), metal, lamp.x, roof - 10, lamp.z);
+      housing.castShadow = false;
+      const face = new THREE.Mesh(new THREE.PlaneGeometry(w, d), tubeMat);
       face.rotation.x = Math.PI / 2;
-      face.position.set(lamp.x, roof - 15, lamp.z);
+      face.position.set(lamp.x, roof - 20.5, lamp.z);
       scene.add(housing, face);
-      at = new THREE.Vector3(lamp.x, roof - 60, lamp.z);
-      candela = 1_200_000;
+      const down = coneLamp({
+        colour: p.light,
+        candela: strip ? 900_000 : 860_000,
+        at: new THREE.Vector3(lamp.x, roof - 30, lamp.z),
+        to: floorAt(lamp.x, lamp.z),
+        size: strip ? 110 : 125,
+        angle: 1.36,
+        soft: 0.25,
+        map: 2048,
+      });
+      scene.add(down, down.target);
     } else {
       // a sconce on the nearer side wall, throwing its light up and down it
-      const side = lamp.x < 0 ? -1 : 1;
-      const wall = side * G.roomX;
-      const plate = new THREE.Mesh(new THREE.BoxGeometry(10, 90, 50), ironMat);
-      plate.position.set(wall - side * 5, 70, lamp.z);
-      const shade = new THREE.Mesh(new THREE.CylinderGeometry(34, 22, 60, 20, 1, true), shadeMat);
-      shade.position.set(wall - side * 40, 80, lamp.z);
-      const lit = new THREE.Mesh(new THREE.CircleGeometry(33, 20), glowMat);
-      lit.rotation.x = -Math.PI / 2;
-      lit.position.set(wall - side * 40, 110, lamp.z);
-      scene.add(plate, shade, lit);
-      at = new THREE.Vector3(wall - side * 90, 110, lamp.z);
-      candela = 700_000;
+      const s = lamp.x < 0 ? -1 : 1;
+      const wall = s * G.roomX;
+      const x = wall - s * 34;
+      scene.add(put(slab(9, 104, 44, { ease: 3 }), metal, wall - s * 4.5, 80, lamp.z));
+      const cup = put(new THREE.CylinderGeometry(27, 27, 82, 40, 1, true), enamel, x, 80, lamp.z);
+      const lining = put(new THREE.CylinderGeometry(25.6, 25.6, 81, 40, 1, true), inside, x, 80, lamp.z);
+      lining.castShadow = false;
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(13, 20, 14), bulbMat);
+      bulb.position.set(x, 80, lamp.z);
+      scene.add(cup, lining, bulb);
+      const lit = bareLamp({ colour: p.light, candela: 420_000, at: new THREE.Vector3(x, 80, lamp.z), size: 13 });
+      lit.shadow.camera.near = 16;
+      scene.add(lit);
     }
-
-    /* Intensity is in candela and falls off with the square of the distance,
-       so it has to be expressed in the scale the world is actually built at.
-       This room is ~2000 units across, not 2000 millimetres: at 700 units a
-       decay-2 light is attenuated by 490,000, which is why an intensity of 1
-       rendered as pitch black. */
-    const light = new THREE.PointLight(new THREE.Color(p.light), candela * (world.home ? 0.6 : 1), 5200, 2);
-    light.position.copy(at);
-    /* In a home the fire and the moon make the shadows; the pendants only
-       fill. Every shadowed light is a cube map sampled by every pixel of
-       every frame, and four of them made the den four times the cost of
-       a bare building to draw. */
-    light.castShadow = !world.home;
-    light.shadow.mapSize.set(1024, 1024);
-    light.shadow.bias = -0.002;
-    scene.add(light);
   }
 
   /* ---------- the home around the shelves, where there is one ---------- */
-  const homeParts: HomeParts | null = world.home ? buildHome(scene, world, p, timberMat, keep, still) : null;
+  const homeParts: HomeParts | null = world.home ? buildHome(scene, world, p, scans, timberMat, keep, still) : null;
 
   /* ---------- shelves and sleeves ---------- */
   const targets: THREE.Object3D[] = [];
-  const coverMaterials: THREE.Material[] = [];
-  /** sleeve → the image we would like on its cover, once it arrives */
-  const pending: { material: THREE.MeshStandardMaterial; entry: Entry; hue: number }[] = [];
+  /** cases and framed pictures → the artwork we would like on each, once it arrives */
+  const pending: { material: THREE.MeshStandardMaterial; entry: Entry; paint(image?: HTMLImageElement): THREE.Texture }[] = [];
+  // a case's five sides are the cloth it is bound in
+  const binding = ([1, 2, 3] as const).map((weight) =>
+    keep(finished(scans, "linen", { colour: clothFor(weight).field, rough: 1.1 })),
+  );
+
+  /* A cover is printed cloth: the picture is the page's, the weave under it is
+     the binding's, at the size a weave is. */
+  const linen = scans.surface("linen")?.relief ?? null;
+  const weaves = new Map<string, THREE.Texture>();
+  const weaveAt = (w: number, h: number) => {
+    if (!linen) return null;
+    const key = `${Math.round(w)}x${Math.round(h)}`;
+    const cut = weaves.get(key) ?? keep(linen.clone());
+    cut.repeat.set(w / (0.3 * METRE), h / (0.3 * METRE));
+    weaves.set(key, cut);
+    return cut;
+  };
 
   for (const unit of world.units) {
-    const group = buildUnit(unit, timberMat, boardMat);
+    const group = buildUnit(unit, { timber: timberMat, back: backMat, crate: crateMat, metal });
     group.position.set(unit.fx, up(unit.fy), unit.fz);
     group.rotation.y = (unit.rot * Math.PI) / 180;
     group.rotation.x = up(unit.tilt * Math.PI) / 180;
     scene.add(group);
 
-    /* The shelf's name board, and the place to add to it. A bookcase's
-       hangs under it — there is no headroom above one — and a crate's stands
-       up out of it, like a card pushed in among the records. */
+    /* The shelf's name board, and the place to add to it. A bookcase's is on
+       the cupboard under it — there is no headroom above one — and a crate's
+       stands up out of it, like a card pushed in among the records. */
     const crate = unit.furniture === "crate";
     const signW = Math.min(unit.width - 30, crate ? 300 : 480);
-    const signFace = keep(new THREE.MeshStandardMaterial({ map: keep(signTexture(unit.label, p.timber)), roughness: 0.6 }));
-    const { box: sign } = frontedBox(signW, signW * (150 / 1024), 8, timberMat, signFace);
-    const signDepth = depthOf(unit);
-    sign.position.set(0, crate ? unit.height / 2 + 34 : -unit.height / 2 - 44, signDepth / 2 - 6);
+    const signFace = keep(new THREE.MeshPhysicalMaterial({ map: keep(signTexture(unit.label)), roughness: 0.5, clearcoat: 1, clearcoatRoughness: 0.15 }));
+    const { box: sign } = fronted(signW, signW * (150 / 1024), 7, metal, signFace, 0.8);
+    const signDepth = depthOf(unit) / 2;
+    sign.position.set(0, crate ? unit.height / 2 + 24 : -unit.height / 2 - 56, crate ? signDepth - 6 : signDepth + PLINTH - 4);
     sign.userData["hit"] = {
       kind: "sign",
       key: `sign-${unit.key}`,
@@ -593,33 +676,24 @@ export function buildStage(
        — the reticle is a real ray, and a real ray goes between two objects
        that do not meet. Height keeps a few units back for the shelf board. */
     // a case on the coffee table is its own size, not the size of a grid slot
-    const size = unit.furniture === "table" ? { w: 80, h: 108 } : { w: slot.w + GAP, h: slot.h - 10 };
+    const size = unit.furniture === "table" ? { w: 80, h: 104 } : { w: slot.w + GAP, h: slot.h - 10 };
     for (const sleeve of unit.sleeves) {
       const entry = entries[sleeve.entry];
       if (!entry) continue;
-      const hue = hash(entry.work.title) % 360;
+      const paint = (image?: HTMLImageElement) =>
+        coverTexture({ title: entry.work.title, runtime: entry.work.runtime, provider: providerFor(entry), weight: entry.weight, image });
       const cover = keep(
-        new THREE.MeshStandardMaterial({
-          map: coverTexture({
-            title: entry.work.title,
-            runtime: entry.work.runtime,
-            provider: providerFor(entry),
-            hue,
-            changed: entry.weight === 3,
-          }),
-          roughness: 0.34,
-        }),
+        new THREE.MeshStandardMaterial({ map: paint(), roughness: 0.62, normalMap: weaveAt(size.w, size.h), normalScale: new THREE.Vector2(0.7, 0.7) }),
       );
-      coverMaterials.push(cover);
 
       // a case has a front, and five sides that are not the front
-      const { box: mesh } = frontedBox(size.w, size.h, 22, caseSide, cover);
+      const { box: mesh } = fronted(size.w, size.h, 22, binding[entry.weight - 1]!, cover);
       // local offsets inside the unit, from the same numbers world.ts reports
       /* Stood in its carcass, not in front of it: a case is 22 deep, so its
          front proudmost face sits just inside the mouth of whatever holds it.
          A fixed 74 was a shelf's number, and left the crate's records hanging
          in the air half a case clear of the box. */
-      const stand = depthOf(unit) / 2 - 12;
+      const stand = depthOf(unit) / 2 - 22;
       if (unit.furniture === "table") {
         /* The played-to-death pile is a pile, not a grid: each case dropped on
            the last, a little askew, the top one the one you went back to. */
@@ -629,7 +703,7 @@ export function buildStage(
         mesh.rotation.z = turn;
         mesh.userData["lift"] = 16;
       } else {
-        mesh.position.set(sleeve.left + slot.w / 2 - unit.width / 2, up(sleeve.y - unit.fy), stand);
+        mesh.position.set(sleeve.left + slot.w / 2 - unit.width / 2, up(sleeve.y - unit.fy) - 1, stand);
       }
       mesh.userData["hit"] = {
         kind: "sleeve",
@@ -641,49 +715,47 @@ export function buildStage(
       mesh.userData["rest"] = mesh.position.z;
       group.add(mesh);
       targets.push(mesh);
-      pending.push({ material: cover, entry, hue });
+      pending.push({ material: cover, entry, paint });
     }
   }
 
   /* ---------- the set ----------
-     It was 720 units tall in a room 590 high: it went through the floor and
-     the ceiling, and all anyone saw was a slab of black. It is a set on a
-     sideboard now, at the height you would sit and watch it. */
+     A flat panel on two feet, on a long low cabinet, at the height you would
+     sit and watch it. */
   const channelCount = channelsFrom(entries).length;
   const standby = keep(
     screenTexture(
       channelCount
         ? [
-            { text: "the set", size: 40, colour: "#7fa892", font: "serif" },
-            { text: `${channelCount} channels of ${entries.length ? "this canon" : "nothing"}`, size: 22, colour: "#56705f", gap: 14 },
-            { text: "press T to watch", size: 22, colour: "#9fd4b8", gap: 26 },
+            { text: "the set", size: 64, colour: "#7fa892", font: "spine" },
+            { text: `${channelCount} channels of ${entries.length ? "this canon" : "nothing"}`, size: 24, colour: "#56705f", gap: 14 },
+            { text: "press T to watch", size: 24, colour: "#9fd4b8", gap: 26 },
           ]
         : [
-            { text: "no signal", size: 40, colour: "#56705f", font: "serif" },
-            { text: "nothing on this canon plays on a screen", size: 22, colour: "#3e5246", gap: 14 },
+            { text: "no signal", size: 64, colour: "#56705f", font: "spine" },
+            { text: "nothing on this canon plays on a screen", size: 24, colour: "#3e5246", gap: 14 },
           ],
       false,
     ),
   );
-  // the picture is light, not paint: it shows in the dark and lights the room
-  const screenMat = keep(lightSource("#ffffff", 1.15, { emissiveMap: standby }));
-  const tv = new THREE.Group();
-  const cabinetMat = keep(new THREE.MeshStandardMaterial({ color: "#1c1714", roughness: 0.42, metalness: 0.1 }));
-  const bezel = new THREE.Mesh(new THREE.BoxGeometry(780, 460, 70), cabinetMat);
-  bezel.castShadow = true;
-  tv.add(bezel);
-  const screen = new THREE.Mesh(new THREE.PlaneGeometry(720, 405), screenMat);
-  screen.position.z = 36;
-  tv.add(screen);
-  // the standby light: the one sign a switched-off set is plugged in
-  const led = new THREE.Mesh(new THREE.SphereGeometry(5, 10, 8), keep(lightSource("#ff3b2a", 2.4)));
-  led.position.set(350, -214, 36);
-  tv.add(led);
-  // the sideboard is low; the screen's centre sits just above eye level
-  const sideboardH = 80;
-  const TV_Y = up(G.floorY) + sideboardH + 20 + 230;
+  // the picture is light, not paint — behind glass that gives a little of the room back
+  const screenMat = keep(lightSource("#ffffff", 1.15, { emissiveMap: standby, roughness: 0.12 }));
   const { set } = world;
-  tv.position.set(set.x + set.depth / 2 - 50, TV_Y, set.z);
+  const tv = new THREE.Group();
+  tv.add(put(slab(SET.width + 14, SET.height + 14, 13, { ease: 3 }), black));
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(SET.width, SET.height), screenMat);
+  screen.position.z = 6.8;
+  tv.add(screen);
+  for (const s of [-1, 1]) {
+    tv.add(put(slab(9, SET.foot + 4, 9, { ease: 2 }), black, s * SET.width * 0.36, -SET.height / 2 - SET.foot / 2 - 5, 0));
+    tv.add(put(slab(9, 4, 78, { ease: 1.6 }), black, s * SET.width * 0.36, -SET.height / 2 - SET.foot + 1, 0));
+  }
+  // the standby light: the one sign a switched-off set is plugged in
+  const led = new THREE.Mesh(new THREE.SphereGeometry(1.8, 10, 8), keep(lightSource("#ff3b2a", 6)));
+  led.position.set(SET.width / 2 - 16, -SET.height / 2 - 3, 7);
+  tv.add(led);
+  const TV_Y = up(G.floorY) + SET.sideboard + SET.foot + SET.height / 2;
+  tv.position.set(set.x - 8, TV_Y, set.z);
   tv.rotation.y = -Math.PI / 2;
   tv.userData["hit"] = {
     kind: "tv", key: "__tv", entry: null, label: "the television", shelf: world.screen.label,
@@ -692,21 +764,16 @@ export function buildStage(
   targets.push(tv);
 
   // and what it stands on
-  const sideboard = new THREE.Mesh(new THREE.BoxGeometry(set.depth, sideboardH, set.length), timberMat);
-  sideboard.position.set(set.x, up(G.floorY) + sideboardH / 2, set.z);
-  sideboard.castShadow = true;
-  sideboard.receiveShadow = true;
-  scene.add(sideboard);
-  // a short neck from the sideboard's top to the bottom of the set
-  const neck = new THREE.Mesh(new THREE.BoxGeometry(40, 20, 120), cabinetMat);
-  neck.position.set(set.x + set.depth / 2 - 60, up(G.floorY) + sideboardH + 10, set.z);
-  scene.add(neck);
+  const cabinet =
+    scans.model("cabinet", [1.45, SET.sideboard / (0.68 * METRE), 1.6]) ??
+    new THREE.Group().add(put(slab(set.length, SET.sideboard - 24, set.depth - 14, { ease: 3 }), timberMat, 0, SET.sideboard / 2 + 12, 0));
+  cabinet.position.set(set.x + 6, up(G.floorY), set.z);
+  cabinet.rotation.y = -Math.PI / 2;
+  scene.add(cabinet);
 
   // the screen is its own light source, the way a television actually is
   const glow = new THREE.PointLight(new THREE.Color("#9fd4ff"), 0, 3000, 2);
-  // a light at zero still costs every pixel its sums; switched off, it is not drawn at all
-  glow.visible = false;
-  glow.position.set(set.x - 160, TV_Y, set.z);
+  glow.position.set(set.x - 150, TV_Y, set.z);
   scene.add(glow);
 
   /* ---------- the air ---------- */
@@ -720,11 +787,12 @@ export function buildStage(
       // a hair in front of the glass
       position: screen.localToWorld(new THREE.Vector3(0, 0, 0.6)),
       quaternion: screen.getWorldQuaternion(new THREE.Quaternion()),
-      width: 720,
-      height: 405,
+      width: SET.width,
+      height: SET.height,
     },
     still,
   });
+  if (homeParts) air.group.add(homeParts.glass);
   scene.add(air.group);
   disposables.push(air);
 
@@ -733,8 +801,12 @@ export function buildStage(
   const boardGroup = new THREE.Group();
   boardGroup.position.set(board.fx, up(board.fy), board.fz);
   boardGroup.rotation.y = (board.rot * Math.PI) / 180;
-  const boardFace = keep(new THREE.MeshStandardMaterial({ map: keep(boardTexture()), roughness: 0.85 }));
-  const { box: panel } = frontedBox(board.width, board.height, 14, timberMat, boardFace);
+  const boardFace = keep(new THREE.MeshStandardMaterial({ map: keep(boardTexture()), roughness: 0.92 }));
+  const { box: panel } = fronted(board.width, board.height, 10, timberMat, boardFace, 9);
+  for (const s of [-1, 1]) {
+    panel.add(put(slab(13, board.height + 6, 9, { ease: 2.4 }), timberMat, s * (board.width / 2 - 3.5), 0, 5));
+    panel.add(put(slab(board.width - 6, 13, 9, { ease: 2.4 }), timberMat, 0, s * (board.height / 2 - 3.5), 4.8));
+  }
   panel.userData["hit"] = {
     kind: "sign",
     key: "__board",
@@ -747,38 +819,48 @@ export function buildStage(
   scene.add(boardGroup);
   targets.push(panel);
 
-  /* ---------- the capsule ---------- */
-  /* A strongbox standing on the floor, its face a brass plate and a seal.
-     It used to be a pale slab hanging in the air and through the ceiling,
-     and nobody would have guessed it was anything at all. */
-  const capsuleSide = keep(
-    new THREE.MeshStandardMaterial({
-      map: woodTexture(p.timber, [1, 2]),
-      roughness: 0.45,
-      metalness: 0.2,
-      // it breathes, faintly: the one thing in the room that is waiting
-      emissive: new THREE.Color(p.light),
-      emissiveIntensity: 0.04,
-    }),
+  /* ---------- the capsule ----------
+     A chest with iron bands standing on the floor, or in the bare buildings a
+     steel strongbox, and a label on it with a seal. It used to be a pale slab
+     hanging in the air, and nobody would have guessed it was anything. */
+  const { capsule: place } = world;
+  const capsule = new THREE.Group();
+  const chest = scans.model("chest", 1.9);
+  /** it breathes, faintly: the one thing in the room that is waiting */
+  const breathing: THREE.MeshStandardMaterial[] = [];
+  chest?.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const own = keep((mesh.material as THREE.MeshStandardMaterial).clone());
+    own.emissive.set(p.light);
+    own.emissiveMap = own.map;
+    mesh.material = own;
+    breathing.push(own);
+  });
+  if (chest) capsule.add(chest);
+  else {
+    capsule.add(put(slab(place.width, place.height - 8, 176, { ease: 6 }), timberMat, 0, place.height / 2 + 4, 0));
+    for (const x of [-0.3, 0.3]) capsule.add(put(slab(22, place.height, 182, { ease: 4 }), metal, x * place.width, place.height / 2 + 4, 0));
+  }
+  // a card propped against its front, and the wax that says nobody has opened it
+  const label = put(new THREE.PlaneGeometry(118, 74), keep(new THREE.MeshStandardMaterial({ map: keep(plaqueTexture()), roughness: 0.8, side: THREE.DoubleSide })), 78, 38, 106);
+  label.rotation.x = -0.2;
+  const wax = put(
+    turned([[0, 0], [15, 0], [16.5, 2.4], [14, 4.6], [11, 3.6], [0, 3.2]], 26),
+    keep(new THREE.MeshPhysicalMaterial({ color: clothFor(3).field, roughness: 0.35, clearcoat: 0.8, clearcoatRoughness: 0.25 })),
+    114, 16, 111,
   );
-  const capsuleFace = keep(
-    new THREE.MeshStandardMaterial({
-      map: keep(plaqueTexture(p.timber)),
-      roughness: 0.35,
-      metalness: 0.3,
-      emissive: new THREE.Color(p.light),
-      emissiveIntensity: 0.04,
-    }),
-  );
-  const { box: capsule } = frontedBox(world.capsule.width, world.capsule.height, 140, capsuleSide, capsuleFace);
-  capsule.position.set(world.capsule.fx, up(world.capsule.fy), world.capsule.fz);
-  capsule.rotation.y = (world.capsule.rot * Math.PI) / 180;
+  wax.rotation.x = Math.PI / 2 - 0.2;
+  wax.scale.set(1, 1, 0.94);
+  capsule.add(label, wax);
+  capsule.position.set(place.fx, up(G.floorY), place.fz);
+  capsule.rotation.y = (place.rot * Math.PI) / 180;
   capsule.userData["hit"] = {
     kind: "capsule",
     key: "__capsule",
     entry: null,
     label: "the capsule",
-    shelf: world.capsule.label,
+    shelf: place.label,
   } satisfies Hit;
   scene.add(capsule);
   targets.push(capsule);
@@ -786,24 +868,39 @@ export function buildStage(
   /* ---------- the memory palace: pieces in places of their own ----------
      The pieces that changed you most, framed: one over the mantel, two
      standing on it, each with its why written on a card beside it. */
-  const pictures: { material: THREE.MeshStandardMaterial; entry: Entry; hue: number }[] = [];
-  const gilt = keep(new THREE.MeshStandardMaterial({ color: "#b38a4a", roughness: 0.35, metalness: 0.7 }));
+  const moulding = keep(finished(scans, "walnut", { colour: "#3c281c", rough: 0.6 }));
+  const mount = keep(new THREE.MeshStandardMaterial({ color: "#ece4d2", roughness: 0.95 }));
   for (const locus of world.loci) {
     const entry = entries[locus.entry];
     if (!entry) continue;
-    const hue = hash(entry.work.title) % 360;
+    const { width: w, height: h } = locus;
     const group = new THREE.Group();
     group.position.set(locus.x, up(locus.y), locus.z);
     group.rotation.y = (locus.rot * Math.PI) / 180;
     // standing frames lean back a little against the breast, the way they do
-    if (locus.mount === "stand") group.rotation.x = -0.1;
-    const border = locus.mount === "wall" ? 22 : 12;
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(locus.width + border * 2, locus.height + border * 2, 10), gilt);
-    frame.castShadow = true;
-    group.add(frame);
-    const picture = keep(new THREE.MeshStandardMaterial({ map: pictureTexture({ title: entry.work.title, hue }), roughness: 0.4 }));
-    const face = new THREE.Mesh(new THREE.PlaneGeometry(locus.width, locus.height), picture);
-    face.position.z = 5.5;
+    const hung = locus.mount === "wall";
+    if (!hung) group.rotation.x = -0.1;
+    // the opening of the gilt frame is 0.387 by 0.493 of a metre, a little off its middle, and it hangs on its side
+    const gilt = hung ? scans.model("gilt-frame", [h / (0.387 * METRE), w / (0.493 * METRE), 2]) : null;
+    if (gilt) {
+      gilt.rotation.z = Math.PI / 2;
+      gilt.position.set(-0.0095 * METRE * gilt.scale.y / METRE, 0.0055 * gilt.scale.x, -4);
+      group.add(gilt);
+    } else {
+      const thick = hung ? 20 : 9;
+      const mat = hung ? 0 : 9;
+      group.add(put(slab(w + thick, h + thick, 5, { ease: 1 }), mount, 0, 0, 0));
+      for (const s of [-1, 1]) {
+        group.add(put(slab(thick, h + thick * 2 + mat * 2, 12, { ease: 2.4 }), moulding, s * (w / 2 + thick / 2 + mat - 1), 0, 2));
+        group.add(put(slab(w + thick * 2 + mat * 2, thick, 12, { ease: 2.4 }), moulding, 0, s * (h / 2 + thick / 2 + mat - 1), 1.9));
+      }
+      if (mat) group.add(put(new THREE.PlaneGeometry(w + mat * 2, h + mat * 2), mount, 0, 0, 3.2));
+    }
+    const paint = (image?: HTMLImageElement) => pictureTexture({ title: entry.work.title, weight: entry.weight, aspect: w / h, image });
+    // behind glass
+    const picture = keep(new THREE.MeshPhysicalMaterial({ map: paint(), roughness: 0.7, clearcoat: 0.7, clearcoatRoughness: 0.04 }));
+    const face = put(new THREE.PlaneGeometry(w, h), picture, 0, 0, hung ? 6 : 3.8);
+    face.castShadow = false;
     face.userData["hit"] = {
       kind: "sleeve",
       key: `locus-${locus.key}`,
@@ -814,28 +911,33 @@ export function buildStage(
     face.userData["rest"] = face.position.z;
     group.add(face);
     targets.push(face);
-    pictures.push({ material: picture, entry, hue });
+    pending.push({ material: picture, entry, paint });
 
     // the why, in ink, on a card: tucked in the corner of a hung frame,
     // propped in front of a standing one
-    const cardW = locus.mount === "wall" ? 130 : 96;
-    const card = new THREE.Mesh(
+    const cardW = hung ? 112 : 58;
+    const card = put(
       new THREE.PlaneGeometry(cardW, cardW * 0.625),
       keep(new THREE.MeshStandardMaterial({ map: keep(cardTexture(entry.why)), roughness: 0.85, side: THREE.DoubleSide })),
     );
-    if (locus.mount === "wall") {
-      card.position.set(locus.width / 2 - cardW * 0.25, -locus.height / 2 - 6, 9);
-      card.rotation.z = -0.1;
+    if (hung) {
+      card.position.set(w / 2 - cardW * 0.2, -h / 2 + 4, 30);
+      card.rotation.set(-0.06, 0, -0.08);
     } else {
-      card.position.set(0, -locus.height / 2 - 4, 44);
-      card.rotation.x = -1.15;
+      card.position.set(w * 0.36, -h / 2 - 1, 15);
+      card.rotation.set(-0.12, 0.1, -0.05);
     }
-    card.castShadow = true;
     group.add(card);
     scene.add(group);
   }
 
+  /* Everything is built: put it all in the room's light, and photograph the
+     room for its own reflections. */
+  light.light(scene);
+  let photographed = false;
+
   let version = 0;
+  let quality: Quality = 0;
 
   /* ---------- artwork, once it loads ---------- */
   /* Artwork arrives whenever the network gets round to it — sometimes after
@@ -843,7 +945,8 @@ export function buildStage(
      then painted a texture onto a disposed material and leaked it. */
   let disposed = false;
   const loading: HTMLImageElement[] = [];
-  for (const { material, entry, hue } of pending) {
+  let awaited = 0;
+  for (const { material, entry, paint } of pending) {
     const src = thumbnailForEntry(entry);
     if (!src) continue;
     const image = new Image();
@@ -852,33 +955,14 @@ export function buildStage(
     image.onload = () => {
       if (disposed) return;
       material.map?.dispose();
-      material.map = coverTexture({
-        title: entry.work.title,
-        runtime: entry.work.runtime,
-        provider: providerFor(entry),
-        hue,
-        changed: entry.weight === 3,
-        image,
-      });
-      material.needsUpdate = true;
+      material.map = paint(image);
       version++;
+      // the last of them: what a varnished shelf reflects has changed colour
+      if (--awaited === 0 && quality > 0) photographed = false;
     };
     // a thumbnail that never arrives simply leaves the drawn cover in place
-    image.src = src;
-  }
-  for (const { material, entry, hue } of pictures) {
-    const src = thumbnailForEntry(entry);
-    if (!src) continue;
-    const image = new Image();
-    loading.push(image);
-    image.crossOrigin = "anonymous";
-    image.onload = () => {
-      if (disposed) return;
-      material.map?.dispose();
-      material.map = pictureTexture({ title: entry.work.title, hue, image });
-      material.needsUpdate = true;
-      version++;
-    };
+    image.onerror = () => void awaited--;
+    awaited++;
     image.src = src;
   }
 
@@ -886,7 +970,6 @@ export function buildStage(
   /** cases still easing off or back onto their shelf */
   const moving = new Set<THREE.Object3D>();
   let screenOn = false;
-  const capsuleMats = [capsuleSide, capsuleFace];
 
   /** where a case wants to be: out and a touch larger if held, home if not */
   const settle = (object: THREE.Object3D, dt: number) => {
@@ -910,7 +993,6 @@ export function buildStage(
      the last pass is linear and unclamped, so a bulb can be many times
      brighter than white and spill over its edges the way it does in a lens,
      and tone mapping happens once, at the very end. */
-  let quality: Quality = 0;
   let size = { width: 1, height: 1, ratio: 1 };
   type Chain = {
     composer: EffectComposer;
@@ -928,15 +1010,14 @@ export function buildStage(
     // the frame pass multisamples the room; everything after it works on plain, unclamped buffers
     const target = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType });
     const composer = new EffectComposer(renderer, target);
-    const frame = new FramePass(scene, camera);
+    const frame = new FramePass(scene, camera, light);
     const ao = new GTAOPass(scene, camera, w, h);
     /* In this world's units — a room two thousand across, a case a hundred
        and fifty tall. The defaults are for a scene a few units wide and
        would occlude nothing but the pores of the wood. */
-    ao.updateGtaoMaterial({ radius: 60, distanceExponent: 1.6, thickness: 40, scale: 1.15, samples: 12 });
-    ao.blendIntensity = 0.9;
+    ao.updateGtaoMaterial({ radius: 46, distanceExponent: 1.5, thickness: 30, scale: 1, samples: 12 });
     // only what is brighter than anything a lamp can light blooms: the lamps themselves
-    const bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.55, 0.6, 1.4);
+    const bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.32, 0.7, 2.2);
     const output = new OutputPass();
     // the air goes after the occlusion, which would shade the beam, and before the bloom, which lights the embers
     for (const pass of [frame, ao, new AirPass(scene, camera), bloom, output]) composer.addPass(pass);
@@ -958,11 +1039,24 @@ export function buildStage(
     get quality() {
       return quality;
     },
+    light,
     setQuality(next) {
       quality = next;
+      light.setTaps([12, 20, 32][next]!);
       if (next > 0) chainFor();
     },
+    async warm() {
+      // compiled for the buffer they will be drawn into: a program for one is not a program for the other
+      renderer.setRenderTarget(quality > 0 ? chainFor().frame.room : null);
+      const compiled = renderer.compileAsync(scene, camera);
+      renderer.setRenderTarget(null);
+      await Promise.race([compiled, new Promise((late) => setTimeout(late, 12_000))]).catch(() => {});
+    },
     render(dt, source) {
+      if (!photographed) {
+        photographed = true;
+        light.photograph(scene);
+      }
       if (!source && quality === 0) {
         // one pass, room and air together, and the depth buffer does the air's testing
         air.setDepth(null, size.width * size.ratio, size.height * size.ratio);
@@ -980,7 +1074,7 @@ export function buildStage(
          corner twice. */
       const cover = source?.cover ?? 0;
       c.ao.enabled = quality >= 2 && cover < 1;
-      c.ao.blendIntensity = 0.9 * (1 - cover);
+      c.ao.blendIntensity = 0.75 * (1 - cover);
       c.bloom.enabled = quality >= 1 || !!source;
       c.composer.render(dt);
     },
@@ -991,7 +1085,6 @@ export function buildStage(
         screenOn = false;
         screenMat.emissiveMap = standby;
         glow.intensity = 0;
-        glow.visible = false;
         air.setScreen(false);
       } else {
         screenOn = true;
@@ -1001,14 +1094,13 @@ export function buildStage(
           ? new THREE.CanvasTexture(state.image)
           : screenTexture(
               [
-                { text: state.channel, size: 30, colour: "#39ffa0" },
-                { text: state.title, size: 44, colour: "#d8f3e4", gap: 18, font: "serif" },
+                { text: state.channel, size: 30, colour: "#6fe8a9" },
+                { text: state.title, size: 56, colour: "#d8f3e4", gap: 18, font: "spine" },
               ],
               true,
             );
         screenMat.emissiveMap.colorSpace = THREE.SRGBColorSpace;
-        glow.intensity = 700_000;
-        glow.visible = true;
+        glow.intensity = GLOW;
         air.setScreen(true);
       }
       screenMat.needsUpdate = true;
@@ -1035,13 +1127,13 @@ export function buildStage(
         group.rotation.x = Math.cos(t * 0.41 + phase * 1.3) * 0.028;
       }
 
-      const breath = 0.03 + 0.05 * (0.5 + 0.5 * Math.sin(t * 1.1));
-      for (const m of capsuleMats) m.emissiveIntensity = breath;
+      const breath = 0.02 + 0.06 * (0.5 + 0.5 * Math.sin(t * 1.1));
+      for (const m of breathing) m.emissiveIntensity = breath;
 
       // a picture changing on a screen changes the light it throws
       if (screenOn) {
         const shimmer = Math.sin(t * 7.3) * 0.5 + Math.sin(t * 13.1 + 1.7) * 0.3 + Math.sin(t * 2.1) * 0.2;
-        glow.intensity = 700_000 * (0.86 + 0.14 * shimmer);
+        glow.intensity = GLOW * (0.86 + 0.14 * shimmer);
       }
     },
     resize(width, height, dpr) {
@@ -1060,9 +1152,7 @@ export function buildStage(
       if (screenMat.emissiveMap !== standby) screenMat.emissiveMap?.dispose();
       for (const image of loading) image.onload = null;
       for (const thing of disposables) thing.dispose();
-      for (const material of coverMaterials) {
-        (material as THREE.MeshStandardMaterial).map?.dispose();
-      }
+      for (const { material } of pending) material.map?.dispose();
       scene.traverse((object) => {
         const mesh = object as THREE.Mesh;
         if (mesh.geometry) mesh.geometry.dispose();

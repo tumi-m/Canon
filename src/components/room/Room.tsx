@@ -9,9 +9,12 @@ import { offersFor, regionName } from "@/lib/availability";
 import { channelLabel, channelsFrom, surf, thumbnailFor, thumbnailForEntry } from "@/lib/youtube";
 import { createRoomSound, STRIDE, type RoomSound } from "@/lib/roomSound";
 import { artFor, buildWorld, collide, G, nearestUnit, viewpointFor, type Face, type Pose } from "./world";
-import { buildStage, hitOf, type Hit, type Quality, type Screen, type Stage } from "./scene";
+import { buildStage, hitOf, type Hit, type Screen, type Stage } from "./scene";
 import { createDarkroom, FULL_EXPOSURE, type Darkroom, type DarkroomState } from "./trace";
 import { VENUES, venueById, type VenueId } from "./venues";
+import { loadScans, wantedFor, type Scans } from "./scans";
+import { loadBounce } from "./light";
+import { createPace } from "./pace";
 import { AddLinkForm } from "../AddLink";
 import Monitor from "./Monitor";
 import { isDraft, type newLinkSchema } from "@/lib/drafts";
@@ -100,19 +103,24 @@ const sameMatrix = (a: THREE.Matrix4, b: THREE.Matrix4) => {
 };
 
 /**
- * Is this a software rasteriser — no graphics card, or one the browser will
- * not use? Those draw the plain room: the passes after it, and the path
- * tracer most of all, are seconds a frame there.
+ * What draws here: a graphics card, a software rasteriser — no graphics card,
+ * or one the browser will not use — or nothing at all. Asked of a scrap canvas
+ * before the furniture is sent for. Software draws the plain room from smaller
+ * pictures: the passes after it, and the path tracer most of all, are seconds
+ * a frame there.
  */
-const softwareGl = (renderer: THREE.WebGLRenderer) => {
-  const context = renderer.getContext();
+const graphicsHere = (): "card" | "software" | null => {
+  const context = document.createElement("canvas").getContext("webgl2");
+  if (!context) return null;
   let name = String(context.getParameter(context.RENDERER));
   // chrome only names the hardware through the debug extension
   if (/webkit|mozilla/i.test(name)) {
     const info = context.getExtension("WEBGL_debug_renderer_info");
     if (info) name = String(context.getParameter(info.UNMASKED_RENDERER_WEBGL));
   }
-  return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name);
+  // browsers allow a page only so many of these at once
+  context.getExtension("WEBGL_lose_context")?.loseContext();
+  return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name) ? "software" : "card";
 };
 
 /**
@@ -171,6 +179,7 @@ function RoomScene({
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const exitRef = useRef<HTMLButtonElement>(null);
+  const curtainRef = useRef<HTMLDivElement>(null);
   const nubRef = useRef<HTMLElement>(null);
   const stageRef = useRef<Stage | null>(null);
   /** what is under a point on the screen, while there is a room to ask */
@@ -194,15 +203,14 @@ function RoomScene({
   const [adding, setAdding] = useState<Accepts | null>(null);
   /** the room is drawn on the gpu; say which of the three states it is in */
   const [gl, setGl] = useState<"loading" | "ready" | "failed">("loading");
-  /** stand still and the room is path traced — on by default where the machine can carry it */
+  /**
+   * Stand still and the room is path traced. Asked for, never assumed: the
+   * room's own light is measured beforehand and comes to nearly the same
+   * picture, and handing the tracer the room stops everything for a moment.
+   */
   const [stills, setStills] = useState(false);
   const stillsRef = useRef(false);
-  /** once somebody has switched it themselves, a new building does not switch it back */
-  const stillsChosen = useRef(false);
-  const toggleStills = useCallback(() => {
-    stillsChosen.current = true;
-    setStills((on) => !on);
-  }, []);
+  const toggleStills = useCallback(() => setStills((on) => !on), []);
   /** how far the print has come, while there is one */
   const [print, setPrint] = useState<{ state: DarkroomState; samples: number } | null>(null);
   /** the curtain stays down while the room builds, then lifts rather than vanishing */
@@ -345,12 +353,14 @@ function RoomScene({
 
     const L = live.current;
 
-    const mount = (): (() => void) => {
+    const gone = new AbortController();
+
+    const mount = (scans: Scans, bounce: Float32Array | null, software: boolean): (() => void) => {
       let stage: Stage;
       try {
-        stage = buildStage(canvas, world, place, entries, providerFor, reduced.current);
+        stage = buildStage(canvas, world, place, entries, providerFor, reduced.current, scans, bounce);
       } catch {
-        // no webgl, or the context was refused. the list is always there.
+        // the context was refused. the list is always there.
         setGl("failed");
         return () => {};
       }
@@ -377,50 +387,12 @@ function RoomScene({
       const sharpest = Math.min(window.devicePixelRatio || 1, 2);
       /* The picture starts as good as the machine is likely to manage: every
          pass on a desktop with a graphics card, bloom without occlusion on a
-         phone, the plain room on a software rasteriser. */
-      const software = softwareGl(stage.renderer);
-      let quality: Quality = software ? 0 : touch.current ? 1 : 2;
-      stage.setQuality(quality);
-      if (!stillsChosen.current) {
-        const traceable = !software && !touch.current;
-        stillsRef.current = traceable;
-        setStills(traceable);
-      }
-      /* Then it follows the frame rate. A machine that cannot hold ~30fps
-         gives up ambient occlusion first, then resolution, then bloom, and
-         earns resolution back once it is comfortably quick again. A pass it
-         has shown it cannot afford stays off for the visit, so the room does
-         not flicker between two looks. A slightly plainer room is a far
-         better trade than one that stutters every time you turn. */
-      let dpr = sharpest;
-      let pace = 1 / 60;
-      let settle = 1.5;
+         phone, the plain room on a software rasteriser. Then it follows the
+         frame rate: see pace.ts. */
+      const pace = createPace({ sharpest, software, quality: software ? 0 : touch.current ? 1 : 2 });
+      stage.setQuality(pace.picture.quality);
       const fit = () => {
-        stage.resize(window.innerWidth, window.innerHeight, dpr);
-      };
-      /** `elapsed` is the real time since the last frame, however long that was */
-      const adapt = (elapsed: number) => {
-        // a single hitch — a shader compiling, a cover decoding — is not a slow machine
-        pace += (Math.min(elapsed, 0.1) - pace) * 0.08;
-        /* Settling is counted in real seconds, not in the clamped step the
-           walk uses: at three seconds a frame the room used to take a minute
-           of wall-clock time to notice it was slow. */
-        settle -= elapsed;
-        if (settle > 0) return;
-        if (pace > 1 / 28) {
-          if (quality === 2) quality = 1;
-          else if (dpr > 0.6) {
-            dpr = Math.max(0.6, dpr * 0.75);
-            fit();
-          } else if (quality === 1) quality = 0;
-          else return;
-          stage.setQuality(quality);
-          settle = 1;
-        } else if (pace < 1 / 55 && dpr < sharpest) {
-          dpr = Math.min(sharpest, dpr * 1.2);
-          fit();
-          settle = 3;
-        }
+        stage.resize(window.innerWidth, window.innerHeight, pace.picture.dpr);
       };
       fit();
 
@@ -444,6 +416,8 @@ function RoomScene({
       const lens = new THREE.Matrix4();
       let seen = -1;
       let stillFor = 0;
+      // was the last frame the tracer's? the time since it says nothing about the raster
+      let tracing = false;
       window.addEventListener("resize", fit);
 
       const raycaster = new THREE.Raycaster();
@@ -639,14 +613,26 @@ function RoomScene({
           darkroom?.stop();
         }
         // the tracer's frames are paced by the tracer: they say nothing about the raster
-        if (!developing) adapt(elapsed);
+        const worked = tracing || developing;
+        tracing = developing;
+        const next = worked ? null : pace.frame(elapsed);
+        if (next) {
+          stage.setQuality(next.quality);
+          fit();
+        }
         stage.render(dt, developing && darkroom ? darkroom : undefined);
         L.raf = requestAnimationFrame(loop);
       };
 
-      L.last = performance.now();
-      L.raf = requestAnimationFrame(loop);
-      setGl("ready");
+      /* Compiling the shaders takes a graphics card a moment, and drawing with
+         one that is not ready takes the whole page with it: the curtain stays
+         down until they are, rather than sticking half way up. */
+      void stage.warm().then(() => {
+        if (gone.signal.aborted) return;
+        L.last = performance.now();
+        L.raf = requestAnimationFrame(loop);
+        setGl("ready");
+      });
 
       return () => {
         cancelAnimationFrame(L.raf);
@@ -660,20 +646,45 @@ function RoomScene({
       };
     };
 
-    /* Painting the materials and compiling the shaders blocks the main thread
-       for a second or two. Two frames' grace lets "letting you in" actually
-       reach the screen first, instead of a click that appears to do nothing. */
+    /* The furniture is fetched and the room built behind the curtain. Two
+       frames' grace lets "letting you in" actually reach the screen first,
+       instead of a click that appears to do nothing. */
     setGl("loading");
     let unmount: (() => void) | null = null;
-    let inner = 0;
-    const outer = requestAnimationFrame(() => {
-      inner = requestAnimationFrame(() => {
-        unmount = mount();
-      });
+    const open = async () => {
+      await new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted)));
+      if (gone.signal.aborted) return;
+      const graphics = graphicsHere();
+      if (!graphics) {
+        setGl("failed");
+        return;
+      }
+      const carried = (done: number, of: number) =>
+        curtainRef.current?.style.setProperty("--carried", String(done / of));
+      const [scans, bounce] = await Promise.all([
+        loadScans(wantedFor(place.id), {
+          small: graphics === "software" || touch.current,
+          onProgress: carried,
+          signal: gone.signal,
+        }),
+        loadBounce(place.id, gone.signal),
+      ]);
+      if (gone.signal.aborted) {
+        scans.dispose();
+        return;
+      }
+      const leave = mount(scans, bounce, graphics === "software");
+      unmount = () => {
+        leave();
+        scans.dispose();
+      };
+    };
+    open().catch(() => {
+      // nothing in there should throw; if something does, the list is always there
+      if (!gone.signal.aborted) setGl("failed");
     });
     return () => {
-      cancelAnimationFrame(outer);
-      cancelAnimationFrame(inner);
+      gone.abort();
       unmount?.();
     };
   }, [world, place, entries, providerFor]);
@@ -1021,6 +1032,7 @@ function RoomScene({
         ) : null}
         {curtainUp || gl === "failed" ? null : (
           <div
+            ref={curtainRef}
             className={`${styles.curtain} ${gl === "ready" ? styles.curtainLift : ""}`}
             role={gl === "loading" ? "status" : undefined}
             aria-hidden={gl === "ready" ? true : undefined}
@@ -1032,6 +1044,7 @@ function RoomScene({
               {displayName}&apos;s {place.noun}
             </span>
             <span className={styles.curtainNote}>letting you in…</span>
+            <span className={styles.curtainLine} aria-hidden />
           </div>
         )}
       </div>
@@ -1277,13 +1290,15 @@ function RoomScene({
           aria-modal="true"
           aria-label={openedEntry.work.title}
         >
-          <button
+          {/* turned by the button under it; a click anywhere on it turns it too, except on a link */}
+          <div
             className={`${styles.flip} ${flipped ? styles.flipped : ""}`}
-            onClick={() => setFlipped((f) => !f)}
-            aria-label="turn it over"
+            onClick={(e) => {
+              if (!(e.target as Element).closest("a")) setFlipped((f) => !f);
+            }}
           >
             <div className={styles.flipIn}>
-              <div className={`${styles.face} ${styles.faceFront}`}>
+              <div className={`${styles.face} ${styles.faceFront}`} inert={flipped}>
                 <div
                   className={styles.big}
                   style={{
@@ -1305,7 +1320,7 @@ function RoomScene({
                     : (offers[0]?.provider.name.toUpperCase() ?? "NOT STREAMING HERE")}
                 </div>
               </div>
-              <div className={`${styles.face} ${styles.faceBack}`}>
+              <div className={`${styles.face} ${styles.faceBack}`} inert={!flipped}>
                 <h3>{openedEntry.work.title}</h3>
                 <div className={styles.rt}>
                   {openedEntry.work.runtime} · {WEIGHT_LABEL[openedEntry.weight]} ·{" "}
@@ -1336,7 +1351,7 @@ function RoomScene({
                 <div className={styles.rt}>{offers[0]?.attribution ?? "via JustWatch / TMDB"}</div>
               </div>
             </div>
-          </button>
+          </div>
           <div className={styles.tools}>
             <button onClick={() => setFlipped((f) => !f)}>↻ turn it over</button>
             <button onClick={() => setOpened(null)} autoFocus>

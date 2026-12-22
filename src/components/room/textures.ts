@@ -1,15 +1,17 @@
 import * as THREE from "three";
 
 /**
- * Materials, drawn at runtime.
+ * Things with writing or a picture on them, drawn at runtime.
  *
- * No image assets and no downloads: every texture here is painted once into an
- * OffscreenCanvas-shaped 2D context and uploaded to the GPU. That keeps the
- * room's whole cost in the JS bundle it already ships, and it means a venue
- * can retint its timber without shipping a second atlas.
+ * What the room is made of is photographed (scans.ts). What is printed,
+ * painted or woven *for this canon* cannot be: the cases with their titles,
+ * the framed pictures, the signs, the set's screen, a rug in the building's
+ * own colours. Each is painted once into a 2d canvas and handed to the GPU.
  *
- * Each maker is memoised by its arguments — a room asks for the same plank
- * texture forty times, and uploading it forty times is forty times the VRAM.
+ * They are printed the way the rest of the site is: the site's own faces, and
+ * its three cloths — red for what changed you, cream for what is great, ink
+ * for the rest — so a case in the room is the same object as a spine on the
+ * page.
  */
 
 const cache = new Map<string, THREE.Texture>();
@@ -40,20 +42,6 @@ function finish(ctx: CanvasRenderingContext2D): THREE.Texture {
   return texture;
 }
 
-/**
- * The same painting at a different tiling. A clone shares its source image,
- * so three.js uploads the pixels once however many repeats ask for it — the
- * floor and a shelf in the same timber used to paint and upload the grain
- * twice, and painting grain is most of what the room does before first frame.
- */
-function tiled(painted: THREE.Texture, repeat: [number, number]): THREE.Texture {
-  return memo(`${painted.uuid}:${repeat.join()}`, () => {
-    const texture = painted.clone();
-    texture.repeat.set(repeat[0], repeat[1]);
-    return texture;
-  });
-}
-
 /** Deterministic noise, so a texture looks the same every time it is drawn. */
 function rand(seed: number): () => number {
   let s = seed >>> 0;
@@ -63,194 +51,25 @@ function rand(seed: number): () => number {
   };
 }
 
-/** Long-grain timber: streaks along one axis, knots, a darker seam per plank. */
-export function woodTexture(base: string, repeat: [number, number] = [6, 6]): THREE.Texture {
-  return tiled(woodGrain(base), repeat);
-}
-
-function woodGrain(base: string): THREE.Texture {
-  return memo(`wood:${base}`, () => {
-    const ctx = surface(512, 512);
-    const r = rand(7);
-    ctx.fillStyle = base;
-    ctx.fillRect(0, 0, 512, 512);
-
-    // grain: many thin, low-contrast strokes running the length of the board
-    for (let i = 0; i < 900; i++) {
-      const y = r() * 512;
-      const len = 120 + r() * 380;
-      const x = r() * 512;
-      ctx.strokeStyle = `rgba(0,0,0,${0.02 + r() * 0.05})`;
-      ctx.lineWidth = 0.6 + r() * 1.6;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.bezierCurveTo(x + len * 0.3, y + (r() - 0.5) * 5, x + len * 0.7, y + (r() - 0.5) * 5, x + len, y);
-      ctx.stroke();
-    }
-    // the odd knot
-    for (let i = 0; i < 3; i++) {
-      const x = r() * 512;
-      const y = r() * 512;
-      for (let k = 0; k < 7; k++) {
-        ctx.strokeStyle = `rgba(0,0,0,${0.1 - k * 0.012})`;
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.ellipse(x, y, 3 + k * 3.5, 2 + k * 2, r() * Math.PI, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    }
-    // plank seams
-    ctx.fillStyle = "rgba(0,0,0,0.45)";
-    for (let i = 0; i < 4; i++) ctx.fillRect(0, i * 128, 512, 2);
-    ctx.fillStyle = "rgba(255,240,220,0.06)";
-    for (let i = 0; i < 4; i++) ctx.fillRect(0, i * 128 + 2, 512, 1);
-
-    return finish(ctx);
-  });
-}
-
-/** Plaster: fine isotropic tooth, no direction. */
-export function plasterTexture(base: string, repeat: [number, number] = [4, 2]): THREE.Texture {
-  return tiled(plaster(base), repeat);
-}
-
-function plaster(base: string): THREE.Texture {
-  return memo(`plaster:${base}`, () => {
-    const ctx = surface(512, 512);
-    const r = rand(19);
-    ctx.fillStyle = base;
-    ctx.fillRect(0, 0, 512, 512);
-    const img = ctx.getImageData(0, 0, 512, 512);
-    for (let i = 0; i < img.data.length; i += 4) {
-      const n = (r() - 0.5) * 26;
-      img.data[i] = Math.max(0, Math.min(255, img.data[i]! + n));
-      img.data[i + 1] = Math.max(0, Math.min(255, img.data[i + 1]! + n));
-      img.data[i + 2] = Math.max(0, Math.min(255, img.data[i + 2]! + n));
-    }
-    ctx.putImageData(img, 0, 0);
-    return finish(ctx);
-  });
-}
-
-/** Woven pile, for rugs and upholstery. */
-export function weaveTexture(a: string, b: string, repeat: [number, number] = [8, 8]): THREE.Texture {
-  return tiled(weave(a, b), repeat);
-}
-
-function weave(a: string, b: string): THREE.Texture {
-  return memo(`weave:${a}:${b}`, () => {
-    const ctx = surface(256, 256);
-    const r = rand(31);
-    ctx.fillStyle = a;
-    ctx.fillRect(0, 0, 256, 256);
-    ctx.strokeStyle = b;
-    ctx.lineWidth = 2;
-    for (let i = -256; i < 256; i += 6) {
-      ctx.globalAlpha = 0.25 + r() * 0.3;
-      ctx.beginPath();
-      ctx.moveTo(i, 0);
-      ctx.lineTo(i + 256, 256);
-      ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
-    const img = ctx.getImageData(0, 0, 256, 256);
-    for (let i = 0; i < img.data.length; i += 4) {
-      const n = (r() - 0.5) * 22;
-      img.data[i] = Math.max(0, Math.min(255, img.data[i]! + n));
-      img.data[i + 1] = Math.max(0, Math.min(255, img.data[i + 1]! + n));
-      img.data[i + 2] = Math.max(0, Math.min(255, img.data[i + 2]! + n));
-    }
-    ctx.putImageData(img, 0, 0);
-    return finish(ctx);
-  });
-}
-
-/**
- * A sleeve's front face: the artwork if we have any, otherwise the title set
- * on a coloured field. Drawn rather than composited so the text is legible at
- * the distance you actually stand from a shelf.
- */
-export function coverTexture(opts: {
-  title: string;
-  runtime: string;
-  provider: string;
-  hue: number;
-  changed: boolean;
-  image?: HTMLImageElement | undefined;
-}): THREE.Texture {
-  const { title, runtime, provider, hue, changed, image } = opts;
-  const ctx = surface(384, 512);
-
-  if (image) {
-    // cover-fit the thumbnail: youtube's 4:3 has letterbox bars to crop off
-    const scale = Math.max(384 / image.width, 512 / image.height) * 1.34;
-    const w = image.width * scale;
-    const h = image.height * scale;
-    ctx.drawImage(image, (384 - w) / 2, (512 - h) / 2, w, h);
-  } else {
-    const g = ctx.createLinearGradient(0, 0, 384, 512);
-    g.addColorStop(0, `hsl(${hue} 46% 38%)`);
-    g.addColorStop(1, `hsl(${(hue + 40) % 360} 38% 18%)`);
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 384, 512);
-  }
-
-  // a wash at the foot so the type always has something to sit on
-  const shade = ctx.createLinearGradient(0, 250, 0, 512);
-  shade.addColorStop(0, "rgba(0,0,0,0)");
-  shade.addColorStop(1, "rgba(0,0,0,0.88)");
-  ctx.fillStyle = shade;
-  ctx.fillRect(0, 250, 384, 262);
-
-  // the red tier gets a border, the same signal the list and the wall use
-  if (changed) {
-    ctx.strokeStyle = "#c8402a";
-    ctx.lineWidth = 10;
-    ctx.strokeRect(5, 5, 374, 502);
-  }
-
-  ctx.fillStyle = "#fff";
-  ctx.font = "600 30px ui-monospace, monospace";
-  ctx.textBaseline = "top";
-  const words = title.split(" ");
-  const lines: string[] = [];
-  let line = "";
-  for (const word of words) {
-    const next = line ? `${line} ${word}` : word;
-    if (ctx.measureText(next).width > 336 && line) {
-      lines.push(line);
-      line = word;
-    } else line = next;
-  }
-  if (line) lines.push(line);
-  // the block sits on the printed strip and grows upward, so a long title
-  // takes room from the artwork rather than running off the bottom edge — and
-  // its lines have to be laid out first to last, not last to first
-  const shown = lines.slice(0, 4);
-  const foot = 418;
-  shown.forEach((l, i) => ctx.fillText(l, 24, foot - (shown.length - 1 - i) * 36));
-
-  // the printed strip along the bottom edge
-  ctx.fillStyle = "#efe4ca";
-  ctx.fillRect(16, 462, 352, 34);
-  ctx.fillStyle = "#2a2118";
-  ctx.font = "500 17px ui-monospace, monospace";
-  ctx.fillText(`${provider.toUpperCase()} · ${runtime}`.slice(0, 34), 26, 470);
-
-  const texture = new THREE.CanvasTexture(ctx.canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
-  return texture;
-}
-
 /** Drop every texture this module is holding. Called when the room unmounts. */
 export function disposeTextures(): void {
   for (const texture of cache.values()) texture.dispose();
   cache.clear();
 }
 
+/** One of the site's own tokens: a typeface, or an ink. */
+const token = (name: string, otherwise: string) =>
+  getComputedStyle(document.documentElement).getPropertyValue(name).trim() || otherwise;
+const FACES = {
+  spine: () => token("--spine", "system-ui, sans-serif"),
+  serif: () => token("--serif", "Georgia, serif"),
+  mono: () => token("--mono", "ui-monospace, monospace"),
+} as const;
+type Face = keyof typeof FACES;
+const type = (face: Face, weight: number | string, size: number) => `${weight} ${size}px ${FACES[face]()}`;
+
 /** Lines of type set on a screen or a plaque, centred, top to bottom. */
-type Line = { text: string; size: number; colour: string; gap?: number; font?: "mono" | "serif" };
+type Line = { text: string; size: number; colour: string; gap?: number; font?: Face };
 
 function setLines(ctx: CanvasRenderingContext2D, lines: readonly Line[], width: number, height: number) {
   const total = lines.reduce((h, l) => h + l.size * 1.25 + (l.gap ?? 0), 0);
@@ -260,13 +79,288 @@ function setLines(ctx: CanvasRenderingContext2D, lines: readonly Line[], width: 
   for (const line of lines) {
     y += line.gap ?? 0;
     ctx.fillStyle = line.colour;
-    ctx.font =
-      line.font === "serif"
-        ? `400 ${line.size}px Georgia, serif`
-        : `500 ${line.size}px ui-monospace, monospace`;
+    ctx.font = type(line.font ?? "mono", line.font === "spine" ? 700 : line.font === "serif" ? 400 : 500, line.size);
     ctx.fillText(line.text, width / 2, y, width - 60);
     y += line.size * 1.25;
   }
+}
+
+/** A title broken over as many lines as it takes at this size. */
+function wrapped(ctx: CanvasRenderingContext2D, text: string, width: number): string[] {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.split(/\s+/)) {
+    const next = line ? `${line} ${word}` : word;
+    if (ctx.measureText(next).width > width && line) {
+      lines.push(line);
+      line = word;
+    } else line = next;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+/** The weave of book cloth, or the tooth of card: barely there, and the reason it is not plastic. */
+function tooth(ctx: CanvasRenderingContext2D, much: number, seed: number) {
+  const { width, height } = ctx.canvas;
+  const r = rand(seed);
+  const img = ctx.getImageData(0, 0, width, height);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const n = (r() - 0.5) * much;
+    for (let c = 0; c < 3; c++) img.data[i + c] = img.data[i + c]! + n;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+/** Printed in sRGB, seen from across the room. */
+function printed(ctx: CanvasRenderingContext2D): THREE.Texture {
+  const texture = new THREE.CanvasTexture(ctx.canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  return texture;
+}
+
+/** The cloth a piece is bound in, by what it did to you: the same three as the page. */
+export type Cloth = { readonly field: string; readonly ink: string; readonly quiet: string };
+export const clothFor = (weight: 1 | 2 | 3): Cloth =>
+  weight === 3
+    ? { field: token("--red", "#c2261b"), ink: token("--card", "#f1ead8"), quiet: token("--gilt", "#f6cf86") }
+    : weight === 2
+      ? { field: token("--card", "#f1ead8"), ink: token("--press", "#14201b"), quiet: token("--press-soft", "#3d4f45") }
+      : { field: token("--night", "#14201b"), ink: token("--card", "#f1ead8"), quiet: token("--gilt", "#f6cf86") };
+
+/** Cover-fit, cropping the bars youtube letterboxes a wide picture with. */
+function plate(ctx: CanvasRenderingContext2D, image: HTMLImageElement, x: number, y: number, w: number, h: number) {
+  const barred = Math.abs(image.width / image.height - 4 / 3) < 0.02;
+  const tall = barred ? image.height * 0.75 : image.height;
+  const scale = Math.max(w / image.width, h / tall);
+  const [sw, sh] = [w / scale, h / scale];
+  ctx.drawImage(image, (image.width - sw) / 2, (image.height - sh) / 2, sw, sh, x, y, w, h);
+}
+
+/**
+ * The front of a case: the artwork tipped on to cloth, the title under it, and
+ * where it plays and how long it takes along the foot. Until the artwork
+ * arrives, or if there is none, the title has the whole cover.
+ */
+export function coverTexture(opts: {
+  title: string;
+  runtime: string;
+  provider: string;
+  weight: 1 | 2 | 3;
+  image?: HTMLImageElement | undefined;
+}): THREE.Texture {
+  const { title, runtime, provider, weight, image } = opts;
+  const [w, h] = [400, 512];
+  const ctx = surface(w, h);
+  const cloth = clothFor(weight);
+  ctx.fillStyle = cloth.field;
+  ctx.fillRect(0, 0, w, h);
+  const top = image ? 292 : 0;
+  if (image) plate(ctx, image, 0, 0, w, top);
+  else {
+    // blocked in the cloth: a double rule, the way a plain binding is
+    ctx.strokeStyle = cloth.quiet;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(20, 20, w - 40, h - 92);
+    ctx.lineWidth = 1;
+    ctx.strokeRect(27, 27, w - 54, h - 106);
+  }
+  const room = { x: image ? 22 : 44, w: image ? w - 44 : w - 88, y: top + 18, h: (image ? 454 : 408) - top - 26 };
+  ctx.textBaseline = "alphabetic";
+  let size = image ? 52 : 64;
+  let lines: string[] = [];
+  for (; size > 20; size -= 2) {
+    ctx.font = type("spine", 750, size);
+    lines = wrapped(ctx, title, room.w);
+    if (lines.length * size * 0.98 <= room.h && lines.every((l) => ctx.measureText(l).width <= room.w)) break;
+  }
+  ctx.fillStyle = cloth.ink;
+  const y0 = image ? room.y : 40;
+  lines.forEach((l, i) => ctx.fillText(l, room.x, y0 + size * (0.8 + i * 0.98)));
+  // the foot
+  ctx.fillStyle = cloth.quiet;
+  ctx.fillRect(22, h - 50, w - 44, 1.5);
+  ctx.font = type("mono", 500, 17);
+  ctx.fillText(provider.toLowerCase().slice(0, 22), 22, h - 22);
+  ctx.textAlign = "right";
+  ctx.fillText(runtime, w - 22, h - 22);
+  tooth(ctx, 9, 7);
+  return printed(ctx);
+}
+
+/** The name on a shelf, and that you can add to it: enamel on steel, the kind screwed to a drawer. */
+export function signTexture(name: string): THREE.Texture {
+  const [w, h] = [1024, 150];
+  const ctx = surface(w, h);
+  const cloth = clothFor(2);
+  ctx.fillStyle = cloth.field;
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = cloth.ink;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(13, 13, w - 26, h - 26);
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = cloth.ink;
+  const add = "+ add something";
+  ctx.font = type("mono", 500, 25);
+  const right = ctx.measureText(add).width;
+  let size = 64;
+  for (; size > 26; size -= 2) {
+    ctx.font = type("spine", 700, size);
+    if (ctx.measureText(name).width < w - 130 - right) break;
+  }
+  ctx.fillText(name, 40, h / 2 + 3);
+  ctx.font = type("mono", 500, 25);
+  ctx.fillStyle = token("--red-deep", "#a31b14");
+  ctx.textAlign = "right";
+  ctx.fillText(add, w - 40, h / 2 + 3);
+  return printed(ctx);
+}
+
+/** The label tied to the capsule: what it is, and when. The seal is wax, and separate. */
+export function plaqueTexture(): THREE.Texture {
+  const [w, h] = [640, 400];
+  const ctx = surface(w, h);
+  const cloth = clothFor(2);
+  ctx.fillStyle = cloth.field;
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = cloth.quiet;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(20, 20, w - 40, h - 40);
+  setLines(
+    ctx,
+    [
+      { text: "the capsule", size: 84, colour: cloth.ink, font: "spine" },
+      { text: "sealed until its date", size: 34, colour: cloth.quiet, gap: 14 },
+    ],
+    w,
+    h,
+  );
+  tooth(ctx, 12, 31);
+  return printed(ctx);
+}
+
+/**
+ * A framed picture: the piece's artwork, landscape, the way a video is — or
+ * its title, blocked on the cloth it is bound in, until the artwork arrives.
+ */
+export function pictureTexture(opts: { title: string; weight: 1 | 2 | 3; aspect: number; image?: HTMLImageElement | undefined }): THREE.Texture {
+  const { title, weight, aspect, image } = opts;
+  const [w, h] = [Math.round(480 * Math.sqrt(aspect * 1.2)), Math.round(480 / Math.sqrt(aspect / 1.2))];
+  const ctx = surface(w, h);
+  if (image) plate(ctx, image, 0, 0, w, h);
+  else {
+    const cloth = clothFor(weight);
+    ctx.fillStyle = cloth.field;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = cloth.ink;
+    let size = 76;
+    let lines: string[] = [];
+    for (; size > 24; size -= 2) {
+      ctx.font = type("spine", 750, size);
+      lines = wrapped(ctx, title, w - 72);
+      if (lines.length * size < h - 80 && lines.every((l) => ctx.measureText(l).width <= w - 72)) break;
+    }
+    lines.forEach((l, i) => ctx.fillText(l, 36, 40 + size * (0.8 + i)));
+  }
+  tooth(ctx, 7, 17);
+  return printed(ctx);
+}
+
+/**
+ * A rug, knotted: drawn small, a pixel to a knot, and blown up without
+ * smoothing, so up close it is made of knots. The dye lots drift a little
+ * from row to row, the way they do.
+ */
+export function rugTexture(ground: string, second: string, aspect: number, seed: number): THREE.Texture {
+  const kw = 300;
+  const kh = Math.round(kw / aspect);
+  const ctx = surface(kw, kh);
+  const cream = "#cdb88e";
+  const gold = "#a87632";
+  const dark = "#1c1512";
+  const fill = (colour: string, inset: number) => {
+    ctx.fillStyle = colour;
+    ctx.fillRect(inset, inset, kw - inset * 2, kh - inset * 2);
+  };
+  const flower = (x: number, y: number, r: number, petals: number, colour: string, heart: string) => {
+    ctx.fillStyle = colour;
+    for (let i = 0; i < petals; i++) {
+      const a = (i / petals) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.ellipse(x + Math.cos(a) * r * 0.6, y + Math.sin(a) * r * 0.6, r * 0.46, r * 0.25, a, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = heart;
+    ctx.beginPath();
+    ctx.arc(x, y, r * 0.3, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  /** walk round the rug at an inset, stopping every so often */
+  const round = (inset: number, step: number, at: (x: number, y: number, i: number) => void) => {
+    const across = Math.round((kw - inset * 2) / step);
+    const down = Math.round((kh - inset * 2) / step);
+    let i = 0;
+    for (let k = 0; k < across; k++) for (const y of [inset, kh - inset]) at(inset + ((k + 0.5) * (kw - inset * 2)) / across, y, i++);
+    for (let k = 0; k < down; k++) for (const x of [inset, kw - inset]) at(x, inset + ((k + 0.5) * (kh - inset * 2)) / down, i++);
+  };
+  fill(cream, 0);
+  fill(dark, 3);
+  fill(gold, 5);
+  round(9, 7, (x, y) => ((ctx.fillStyle = dark), ctx.fillRect(x - 1.5, y - 1.5, 3, 3)));
+  fill(second, 13);
+  round(27, 25, (x, y, i) => flower(x, y, 10, 8, Math.floor(i / 2) % 2 ? cream : ground, gold));
+  round(27, 25, (x, y) => flower(x, y, 3.5, 4, dark, cream));
+  fill(gold, 41);
+  round(44, 6, (x, y) => ((ctx.fillStyle = cream), ctx.fillRect(x - 1, y - 1, 2, 2)));
+  fill(dark, 47);
+  fill(ground, 49);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(49, 49, kw - 98, kh - 98);
+  ctx.clip();
+  // the field: a lattice of small flowers, dropped by half each row
+  for (let row = 0, y = 58; y < kh - 50; y += 15, row++)
+    for (let x = 56 + (row % 2) * 11; x < kw - 50; x += 22) flower(x, y, 4.4, 5, row % 3 ? second : gold, cream);
+  // the medallion, and a quarter of it in each corner
+  const medallion = (cx: number, cy: number, r: number) => {
+    for (const [k, colour] of [[1, dark], [0.95, second], [0.74, gold], [0.7, ground], [0.42, cream], [0.38, second]] as const) {
+      ctx.fillStyle = colour;
+      ctx.beginPath();
+      for (let i = 0; i <= 96; i++) {
+        const a = (i / 96) * Math.PI * 2;
+        const rad = r * k * (0.86 + 0.14 * Math.abs(Math.cos(a * 8)));
+        ctx.lineTo(cx + Math.cos(a) * rad * Math.min(1.3, Math.sqrt(aspect)), cy + Math.sin(a) * rad);
+      }
+      ctx.fill();
+    }
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      flower(cx + Math.cos(a) * r * 0.76 * Math.min(1.3, Math.sqrt(aspect)), cy + Math.sin(a) * r * 0.76, r * 0.075, 5, cream, gold);
+    }
+    flower(cx, cy, r * 0.3, 10, cream, ground);
+    flower(cx, cy, r * 0.15, 6, gold, dark);
+  };
+  const big = Math.min(kw, kh) * 0.27;
+  medallion(kw / 2, kh / 2, big);
+  for (const x of [49, kw - 49]) for (const y of [49, kh - 49]) medallion(x, y, big * 0.72);
+  ctx.restore();
+  // dye lots, and wear
+  const r = rand(seed);
+  const img = ctx.getImageData(0, 0, kw, kh);
+  let lot = 0;
+  for (let y = 0; y < kh; y++) {
+    if (r() < 0.12) lot = (r() - 0.5) * 0.16;
+    for (let x = 0; x < kw; x++) {
+      const k = 1 + lot + (r() - 0.5) * 0.24;
+      for (let c = 0; c < 3; c++) img.data[(y * kw + x) * 4 + c] = img.data[(y * kw + x) * 4 + c]! * k;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const out = surface(kw * 4, kh * 4);
+  out.imageSmoothingEnabled = false;
+  out.drawImage(ctx.canvas, 0, 0, kw * 4, kh * 4);
+  return finish(out);
 }
 
 /**
@@ -299,107 +393,6 @@ export function screenTexture(lines: readonly Line[], lit: boolean): THREE.Textu
   setLines(ctx, lines, w, h);
   const texture = new THREE.CanvasTexture(ctx.canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
-}
-
-/**
- * The capsule's face: a brass plate engraved with what it is, and a wax seal.
- * Without it the capsule was a pale panel nobody would guess was anything.
- */
-export function plaqueTexture(timber: string): THREE.Texture {
-  const w = 512;
-  const h = 640;
-  const ctx = surface(w, h);
-  ctx.fillStyle = timber;
-  ctx.fillRect(0, 0, w, h);
-  // grain, lightly, so the face is the same wood as the rest of the box
-  const r = rand(53);
-  for (let i = 0; i < 260; i++) {
-    ctx.strokeStyle = `rgba(0,0,0,${0.03 + r() * 0.05})`;
-    ctx.lineWidth = 0.8 + r();
-    const x = r() * w;
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x + (r() - 0.5) * 20, h);
-    ctx.stroke();
-  }
-  // the brass plate
-  const plate = ctx.createLinearGradient(0, 150, 0, 330);
-  plate.addColorStop(0, "#e2bd72");
-  plate.addColorStop(0.5, "#b88a3e");
-  plate.addColorStop(1, "#8a6326");
-  ctx.fillStyle = plate;
-  ctx.fillRect(70, 150, w - 140, 180);
-  ctx.strokeStyle = "rgba(60,36,8,0.7)";
-  ctx.lineWidth = 3;
-  ctx.strokeRect(80, 160, w - 160, 160);
-  ctx.save();
-  ctx.translate(0, 150);
-  setLines(
-    ctx,
-    [
-      { text: "THE CAPSULE", size: 40, colour: "#3d2708" },
-      { text: "SEALED UNTIL ITS DATE", size: 18, colour: "#4a3010", gap: 10 },
-    ],
-    w,
-    180,
-  );
-  ctx.restore();
-  // the seal
-  const cx = w / 2;
-  const cy = 450;
-  const wax = ctx.createRadialGradient(cx - 14, cy - 16, 6, cx, cy, 62);
-  wax.addColorStop(0, "#e2553d");
-  wax.addColorStop(0.6, "#b3301c");
-  wax.addColorStop(1, "#6e170b");
-  ctx.fillStyle = wax;
-  ctx.beginPath();
-  for (let i = 0; i < 28; i++) {
-    const a = (i / 28) * Math.PI * 2;
-    const rad = 58 + (i % 2 ? 4 : -2) + r() * 3;
-    ctx.lineTo(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad);
-  }
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = "rgba(255,210,190,0.55)";
-  ctx.font = "600 44px Georgia, serif";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText("✦", cx, cy + 2);
-  const texture = new THREE.CanvasTexture(ctx.canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
-  return texture;
-}
-
-/**
- * The name board under a shelf: which shelf it is, and that you can add to
- * it. The shelves had no names in the room at all — only in the hud.
- */
-export function signTexture(name: string, timber: string): THREE.Texture {
-  const w = 1024;
-  const h = 150;
-  const ctx = surface(w, h);
-  ctx.fillStyle = timber;
-  ctx.fillRect(0, 0, w, h);
-  // a painted board: a lighter field inside a darker edge
-  ctx.fillStyle = "rgba(255,240,215,0.1)";
-  ctx.fillRect(8, 8, w - 16, h - 16);
-  ctx.strokeStyle = "rgba(0,0,0,0.45)";
-  ctx.lineWidth = 4;
-  ctx.strokeRect(8, 8, w - 16, h - 16);
-  setLines(
-    ctx,
-    [
-      { text: name, size: 50, colour: "#f3e3c3", font: "serif" },
-      { text: "+ add something here", size: 26, colour: "#ff9a7a", gap: 4 },
-    ],
-    w,
-    h,
-  );
-  const texture = new THREE.CanvasTexture(ctx.canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
   return texture;
 }
 
@@ -461,237 +454,67 @@ export function boardTexture(): THREE.Texture {
   return texture;
 }
 
-/** Old brick, for the fireplace: soft-edged courses, mortar, a little soot. */
-export function brickTexture(): THREE.Texture {
-  return memo("brick", () => {
-    const ctx = surface(512, 512);
-    const r = rand(83);
-    ctx.fillStyle = "#3a2a22";
-    ctx.fillRect(0, 0, 512, 512);
-    const rows = 12;
-    const h = 512 / rows;
-    for (let row = 0; row < rows; row++) {
-      const offset = row % 2 ? 0 : 32;
-      for (let x = -64 + offset; x < 512; x += 64) {
-        const tone = 0.75 + r() * 0.35;
-        ctx.fillStyle = `rgb(${Math.round(128 * tone)},${Math.round(62 * tone)},${Math.round(46 * tone)})`;
-        ctx.fillRect(x + 2, row * h + 2, 60, h - 4);
-      }
-    }
-    // soot, heavier towards the middle where the fire is
-    const soot = ctx.createRadialGradient(256, 380, 20, 256, 380, 300);
-    soot.addColorStop(0, "rgba(10,6,4,0.55)");
-    soot.addColorStop(1, "rgba(10,6,4,0)");
-    ctx.fillStyle = soot;
-    ctx.fillRect(0, 0, 512, 512);
-    return finish(ctx);
-  });
-}
-
 /**
- * Wallpaper: a quiet stripe with a small printed motif, in the wall's colour.
- * Plaster on its own read as a showroom; this reads as somebody's house.
+ * Wallpaper: a climbing sprig, printed in two tones either side of the paper's
+ * own colour, each column dropped by half. A metre and a bit to a repeat.
  */
-export function wallpaperTexture(base: string, repeat: [number, number]): THREE.Texture {
-  return tiled(
-    memo(`paper:${base}`, () => {
-      const ctx = surface(256, 256);
-      ctx.fillStyle = base;
-      ctx.fillRect(0, 0, 256, 256);
-      ctx.fillStyle = "rgba(255,235,205,0.06)";
-      for (let x = 0; x < 256; x += 64) ctx.fillRect(x, 0, 30, 256);
-      ctx.fillStyle = "rgba(255,230,190,0.13)";
-      for (let y = 32; y < 256; y += 64) {
-        for (let x = 15; x < 256; x += 64) {
-          ctx.beginPath();
-          ctx.moveTo(x, y - 7);
-          ctx.lineTo(x + 5, y);
-          ctx.lineTo(x, y + 7);
-          ctx.lineTo(x - 5, y);
-          ctx.closePath();
-          ctx.fill();
+export function wallpaperTexture(base: string): THREE.Texture {
+  return memo(`paper:${base}`, () => {
+    const n = 1024;
+    const ctx = surface(n, n);
+    const paper = new THREE.Color(base);
+    const shade = (l: number) => `#${paper.clone().offsetHSL(0, 0.02, l).getHexString()}`;
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, n, n);
+    const leaf = (x: number, y: number, length: number, a: number, colour: string) => {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(a);
+      ctx.fillStyle = colour;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(length * 0.25, -length * 0.34, length * 0.75, -length * 0.26, length, 0);
+      ctx.bezierCurveTo(length * 0.7, length * 0.2, length * 0.25, length * 0.24, 0, 0);
+      ctx.fill();
+      ctx.strokeStyle = base;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(length * 0.08, 0);
+      ctx.quadraticCurveTo(length * 0.5, -length * 0.05, length * 0.88, 0);
+      ctx.stroke();
+      ctx.restore();
+    };
+    const [light, pale, deep] = [shade(0.07), shade(0.12), shade(-0.055)];
+    const columns = 4;
+    const wide = n / columns;
+    for (let c = 0; c < columns; c++) {
+      for (const lap of [-n, 0, n]) {
+        const y0 = lap + (c % 2) * (n / 4);
+        const x0 = (c + 0.5) * wide;
+        const stem = (y: number) => x0 + Math.sin((y / (n / 2)) * Math.PI * 2) * 44;
+        ctx.strokeStyle = deep;
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        for (let y = 0; y <= n; y += 12) ctx.lineTo(stem(y), y0 + y);
+        ctx.stroke();
+        for (let i = 0; i < 16; i++) {
+          const y = (i + 0.5) * (n / 16);
+          const s = i % 2 ? 1 : -1;
+          leaf(stem(y), y0 + y, 78 + (i % 3) * 12, s > 0 ? -0.62 : Math.PI + 0.62, i % 4 < 2 ? light : deep);
+          if (i % 8 === 3) {
+            const [x, b] = [stem(y) - s * 52, y0 + y + 6];
+            for (let k = 0; k < 6; k++) leaf(x, b, 30, (k / 6) * Math.PI * 2, pale);
+            ctx.fillStyle = deep;
+            ctx.beginPath();
+            ctx.arc(x, b, 7, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
       }
-      const r = rand(101);
-      const img = ctx.getImageData(0, 0, 256, 256);
-      for (let i = 0; i < img.data.length; i += 4) {
-        const n = (r() - 0.5) * 12;
-        img.data[i] = Math.max(0, Math.min(255, img.data[i]! + n));
-        img.data[i + 1] = Math.max(0, Math.min(255, img.data[i + 1]! + n));
-        img.data[i + 2] = Math.max(0, Math.min(255, img.data[i + 2]! + n));
-      }
-      ctx.putImageData(img, 0, 0);
-      return finish(ctx);
-    }),
-    repeat,
-  );
-}
-
-/** The night through the window: deep blue, a few stars, the moon, a roofline. */
-/** A clock face: cream, a ring of minutes, the hours in numerals. No maker's name on it. */
-export function clockFaceTexture(): THREE.Texture {
-  return memo("clock", () => {
-    const ctx = surface(512, 512);
-    const c = 256;
-    ctx.fillStyle = "#efe4cc";
-    ctx.beginPath();
-    ctx.arc(c, c, 254, 0, Math.PI * 2);
-    ctx.fill();
-    // a little age at the edge, where the light never quite reaches
-    const age = ctx.createRadialGradient(c, c, 160, c, c, 256);
-    age.addColorStop(0, "rgba(120,90,50,0)");
-    age.addColorStop(1, "rgba(120,90,50,0.28)");
-    ctx.fillStyle = age;
-    ctx.fill();
-    ctx.strokeStyle = "#2a1d14";
-    ctx.lineCap = "round";
-    for (let i = 0; i < 60; i++) {
-      const a = (i / 60) * Math.PI * 2;
-      const hour = i % 5 === 0;
-      ctx.lineWidth = hour ? 9 : 3;
-      const r0 = hour ? 206 : 222;
-      ctx.beginPath();
-      ctx.moveTo(c + Math.sin(a) * r0, c - Math.cos(a) * r0);
-      ctx.lineTo(c + Math.sin(a) * 236, c - Math.cos(a) * 236);
-      ctx.stroke();
     }
-    ctx.fillStyle = "#2a1d14";
-    ctx.font = "italic 56px Georgia, serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    for (let h = 1; h <= 12; h++) {
-      const a = (h / 12) * Math.PI * 2;
-      ctx.fillText(String(h), c + Math.sin(a) * 160, c - Math.cos(a) * 160 + 2);
-    }
-    const texture = new THREE.CanvasTexture(ctx.canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 8;
-    return texture;
+    tooth(ctx, 7, 101);
+    return finish(ctx);
   });
-}
-
-export function nightTexture(): THREE.Texture {
-  return memo("night", () => {
-    const ctx = surface(512, 512);
-    const sky = ctx.createLinearGradient(0, 0, 0, 512);
-    sky.addColorStop(0, "#0b1430");
-    sky.addColorStop(0.6, "#1d2f5c");
-    sky.addColorStop(1, "#3a4c78");
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, 512, 512);
-    const r = rand(17);
-    for (let i = 0; i < 70; i++) {
-      ctx.fillStyle = `rgba(255,255,255,${0.3 + r() * 0.6})`;
-      const s = r() < 0.15 ? 2 : 1;
-      ctx.fillRect(r() * 512, r() * 320, s, s);
-    }
-    const moon = ctx.createRadialGradient(360, 130, 0, 360, 130, 120);
-    moon.addColorStop(0, "rgba(255,250,230,1)");
-    moon.addColorStop(0.25, "rgba(255,250,230,0.95)");
-    moon.addColorStop(0.27, "rgba(200,215,255,0.35)");
-    moon.addColorStop(1, "rgba(200,215,255,0)");
-    ctx.fillStyle = moon;
-    ctx.fillRect(0, 0, 512, 512);
-    // the houses across the road, with a lit window or two
-    ctx.fillStyle = "#070a14";
-    ctx.beginPath();
-    ctx.moveTo(0, 430);
-    for (const [x, y] of [[60, 400], [130, 420], [180, 380], [260, 395], [330, 360], [400, 410], [470, 390], [512, 405]] as const) {
-      ctx.lineTo(x, y);
-    }
-    ctx.lineTo(512, 512);
-    ctx.lineTo(0, 512);
-    ctx.fill();
-    ctx.fillStyle = "rgba(255,200,120,0.85)";
-    ctx.fillRect(200, 430, 10, 12);
-    ctx.fillRect(350, 420, 9, 11);
-    const texture = new THREE.CanvasTexture(ctx.canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    return texture;
-  });
-}
-
-/** A leaf, with alpha: midrib, veins, a darker edge. Shared by every plant. */
-export function leafTexture(): THREE.Texture {
-  return memo("leaf", () => {
-    const ctx = surface(128, 256);
-    ctx.clearRect(0, 0, 128, 256);
-    const g = ctx.createLinearGradient(0, 0, 128, 0);
-    g.addColorStop(0, "#2f5d2a");
-    g.addColorStop(0.5, "#4f8a3a");
-    g.addColorStop(1, "#2f5d2a");
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.moveTo(64, 4);
-    ctx.bezierCurveTo(124, 60, 120, 190, 64, 252);
-    ctx.bezierCurveTo(8, 190, 4, 60, 64, 4);
-    ctx.fill();
-    ctx.strokeStyle = "rgba(200,235,170,0.5)";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(64, 8);
-    ctx.lineTo(64, 248);
-    ctx.stroke();
-    ctx.lineWidth = 1.5;
-    for (let y = 40; y < 230; y += 24) {
-      ctx.beginPath();
-      ctx.moveTo(64, y);
-      ctx.lineTo(24, y - 18);
-      ctx.moveTo(64, y);
-      ctx.lineTo(104, y - 18);
-      ctx.stroke();
-    }
-    const texture = new THREE.CanvasTexture(ctx.canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    return texture;
-  });
-}
-
-/**
- * A framed picture: the piece's artwork, landscape, the way a video is — or
- * its title set large on a field of its colour until the artwork arrives.
- */
-export function pictureTexture(opts: { title: string; hue: number; image?: HTMLImageElement | undefined }): THREE.Texture {
-  const { title, hue, image } = opts;
-  const w = 640;
-  const h = 400;
-  const ctx = surface(w, h);
-  if (image) {
-    const scale = Math.max(w / image.width, h / image.height) * 1.34;
-    ctx.drawImage(image, (w - image.width * scale) / 2, (h - image.height * scale) / 2, image.width * scale, image.height * scale);
-  } else {
-    const g = ctx.createLinearGradient(0, 0, w, h);
-    g.addColorStop(0, `hsl(${hue} 42% 40%)`);
-    g.addColorStop(1, `hsl(${(hue + 50) % 360} 36% 16%)`);
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = "rgba(255,248,235,0.92)";
-    ctx.font = "400 46px Georgia, serif";
-    ctx.textAlign = "left";
-    ctx.textBaseline = "top";
-    const words = title.split(" ");
-    const lines: string[] = [];
-    let line = "";
-    for (const word of words) {
-      const next = line ? `${line} ${word}` : word;
-      if (ctx.measureText(next).width > w - 80 && line) {
-        lines.push(line);
-        line = word;
-      } else line = next;
-    }
-    if (line) lines.push(line);
-    lines.slice(0, 4).forEach((l, i, all) => ctx.fillText(l, 40, h - 50 - (all.length - i) * 54));
-  }
-  // the varnish: a little warmth and a vignette, like a print behind glass
-  const v = ctx.createRadialGradient(w / 2, h / 2, h * 0.3, w / 2, h / 2, w * 0.7);
-  v.addColorStop(0, "rgba(0,0,0,0)");
-  v.addColorStop(1, "rgba(30,15,5,0.35)");
-  ctx.fillStyle = v;
-  ctx.fillRect(0, 0, w, h);
-  const texture = new THREE.CanvasTexture(ctx.canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
-  return texture;
 }
 
 /**
@@ -721,7 +544,7 @@ export function cardTexture(text: string): THREE.Texture {
   ctx.translate(70, 34);
   ctx.transform(1, 0, -0.12, 1, 0, 0); // the slant of somebody's hand
   ctx.fillStyle = "#1f2a4a";
-  ctx.font = "italic 400 31px Georgia, serif";
+  ctx.font = `italic ${type("serif", 400, 32)}`;
   ctx.textBaseline = "alphabetic";
   const words = text.split(" ");
   let line = "";

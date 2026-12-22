@@ -1,0 +1,87 @@
+/**
+ * How good the picture is, following how fast the machine turns out to be.
+ *
+ * It starts as good as the machine is likely to manage and gives things up in
+ * the order they are missed least: ambient occlusion, then the pixels a dense
+ * display has and an ordinary one does not, then bloom. It never goes below
+ * one pixel to a pixel on a graphics card. It used to go to three fifths of
+ * that, stretched back over the screen, and a room built of blocks is not a
+ * faster room, it is a broken one.
+ */
+/**
+ * How much of the picture this machine can afford, cheapest first.
+ *  0 — the scene as it is drawn, straight to the screen
+ *  1 — light that blooms: bulbs, flames and the set glow past their edges
+ *  2 — and ambient occlusion: the shadow that gathers in every corner and
+ *      under everything that stands on something
+ */
+export type Quality = 0 | 1 | 2;
+
+export type Picture = { readonly quality: Quality; readonly dpr: number };
+
+/** slower than this and something has to go */
+const SLOW = 1 / 28;
+/** at least this quick and there is room to be sharper */
+const QUICK = 1 / 55;
+
+export function createPace({ sharpest, software, quality }: { sharpest: number; software: boolean; quality: Quality }) {
+  // a software rasteriser is seconds a frame at full size: there, blocks are the better trade
+  const floor = Math.min(sharpest, software ? 0.6 : 1);
+  let picture: Picture = { quality, dpr: sharpest };
+  let frames: number[] = [];
+  let spent = 0;
+  // the first moments are shaders and covers arriving, not the machine's pace
+  let settle = 1.5;
+  /** the sharpness it last turned out not to manage, and how long until that is worth another try */
+  let tooSharp = Infinity;
+  let retry = 0;
+  let patience = 20;
+
+  const change = (next: Picture, rest: number) => {
+    picture = next;
+    settle = rest;
+    return picture;
+  };
+
+  return {
+    get picture() {
+      return picture;
+    },
+    /** what the time since the last frame, in seconds, changes about the picture: null for nothing */
+    frame(elapsed: number): Picture | null {
+      // a tab left and come back to is not a slow frame
+      if (elapsed > 10) return null;
+      /* counted in real seconds, not the clamped step the walk uses: at three
+         seconds a frame the room would take a minute to notice it was slow */
+      settle -= elapsed;
+      retry -= elapsed;
+      if (settle > 0) return null;
+      frames.push(elapsed);
+      spent += elapsed;
+      if (frames.length < 24 && !(spent > 1.5 && frames.length >= 3)) return null;
+      // the middle one: a hitch while a cover decodes is not a slow machine
+      const typical = frames.sort((a, b) => a - b)[frames.length >> 1]!;
+      frames = [];
+      spent = 0;
+
+      const { quality, dpr } = picture;
+      if (typical > SLOW) {
+        if (quality === 2) return change({ quality: 1, dpr }, 1);
+        if (dpr > floor) {
+          tooSharp = dpr;
+          retry = patience;
+          patience *= 2;
+          return change({ quality, dpr: Math.max(floor, dpr * 0.8) }, 1);
+        }
+        return quality === 1 ? change({ quality: 0, dpr }, 1) : null;
+      }
+      if (typical < QUICK && dpr < sharpest) {
+        const next = Math.min(sharpest, dpr * 1.2);
+        // it could not hold this a moment ago: going back and forth is worse than either
+        if (next >= tooSharp && retry > 0) return null;
+        return change({ quality, dpr: next }, 3);
+      }
+      return null;
+    },
+  };
+}

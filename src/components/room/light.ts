@@ -1,0 +1,506 @@
+import * as THREE from "three";
+import { G } from "./world";
+import type { VenueId } from "./venues";
+
+/**
+ * How light behaves in the room.
+ *
+ * A lamp lights what it shines on, and what it shines on lights everything
+ * else: the underside of a table is lit by the floor, a ceiling by the rug
+ * below it, the dark side of a sofa by the wall it faces. A game's usual
+ * stand-in is one flat "ambient" colour everywhere, and it is most of why a
+ * room drawn by one looks drawn. Three things here take its place:
+ *
+ * - bounced light, worked out beforehand at a few hundred points through each
+ *   building (scripts/room-light.mjs) and read back by every pixel, so it
+ *   changes from place to place and from one side of a thing to the other;
+ * - reflections of this room: the scene photographed from its own middle and
+ *   projected back onto its own walls, so the lamp in a varnished board is
+ *   where the lamp is;
+ * - shadows from lamps that have a size: sharp where a chair leg meets the
+ *   floor, soft by the time they reach the wall.
+ *
+ * They go in by way of three's own shader chunks, behind a define only the
+ * materials handed to `RoomLight.light` carry.
+ */
+
+/** Where the bounced light was measured: a grid through the room, an arm's length in from its walls. */
+export const PROBES = { x: 9, y: 4, z: 10 } as const;
+const INSET = 55;
+/** three's axes: +y up */
+export const SHELL = {
+  min: new THREE.Vector3(-G.roomX, -G.floorY, G.backZ),
+  max: new THREE.Vector3(G.roomX, -G.ceilY, G.frontZ),
+};
+const GRID = {
+  min: SHELL.min.clone().addScalar(INSET),
+  max: SHELL.max.clone().addScalar(-INSET),
+};
+/** Where the room is photographed from for its reflections. */
+const EYE = new THREE.Vector3(60, 0, -330);
+
+/** three.js coordinates of a probe. */
+export const probeAt = (x: number, y: number, z: number, out = new THREE.Vector3()) =>
+  out.set(x / (PROBES.x - 1), y / (PROBES.y - 1), z / (PROBES.z - 1)).multiply(GRID.max.clone().sub(GRID.min)).add(GRID.min);
+
+/** Every spotlight's shadow is drawn between these, so a depth can be turned back into a distance. */
+const SPOT_NEAR = 20;
+const SPOT_FAR = 6000;
+
+/* ---------- three's shaders, taught about the room ---------- */
+
+const ROOM_FUNCTIONS = /* glsl */ `
+#ifdef ROOM_LIGHT
+  uniform highp sampler3D roomBounce;
+  uniform vec3 roomGridMin;
+  uniform vec3 roomGridSize;
+  uniform vec3 roomMin;
+  uniform vec3 roomMax;
+  uniform vec3 roomEye;
+  uniform vec3 roomEyeLight[ 4 ];
+  uniform float roomFilm;
+
+  bool roomRead = false;
+  vec3 roomFlat;
+  vec3 roomX;
+  vec3 roomY;
+  vec3 roomZ;
+
+  vec3 roomPosition() {
+    return cameraPosition + ( vec4( - vViewPosition, 0.0 ) * viewMatrix ).xyz;
+  }
+
+  // the bounced light around this point: an average, and how it leans along each axis
+  void readRoom( const in vec3 worldNormal ) {
+    if ( roomRead ) return;
+    roomRead = true;
+    // read a little off the surface, so a wall is lit by the room and not by the brick behind it
+    vec3 at = ( roomPosition() + worldNormal * 45.0 - roomGridMin ) / roomGridSize;
+    vec3 cells = vec3( textureSize( roomBounce, 0 ) );
+    float layers = cells.z / 3.0;
+    vec3 cell = clamp( at, 0.0, 1.0 ) * ( vec3( cells.xy, layers ) - 1.0 ) + 0.5;
+    vec3 uvw = cell / vec3( cells.xy, cells.z );
+    vec4 a = texture( roomBounce, uvw );
+    vec4 b = texture( roomBounce, uvw + vec3( 0.0, 0.0, 1.0 / 3.0 ) );
+    vec4 c = texture( roomBounce, uvw + vec3( 0.0, 0.0, 2.0 / 3.0 ) );
+    roomFlat = a.rgb;
+    roomX = vec3( a.a, b.rg );
+    roomY = vec3( b.ba, c.r );
+    roomZ = c.gba;
+  }
+
+  vec3 roomToward( const in vec3 direction ) {
+    return max( roomFlat + roomX * direction.x + roomY * direction.y + roomZ * direction.z, roomFlat * 0.06 );
+  }
+#endif
+`;
+
+const patchEnvironment = (chunk: string) =>
+  chunk
+    .replace("vec3 getIBLIrradiance(", `${ROOM_FUNCTIONS}\n\tvec3 getIBLIrradiance(`)
+    .replace(
+      "vec4 envMapColor = textureCubeUV( envMap, envMapRotation * worldNormal, 1.0 );",
+      /* glsl */ `
+			#ifdef ROOM_LIGHT
+				readRoom( worldNormal );
+				return roomToward( worldNormal );
+			#endif
+			vec4 envMapColor = textureCubeUV( envMap, envMapRotation * worldNormal, 1.0 );`,
+    )
+    .replace(
+      "vec4 envMapColor = textureCubeUV( envMap, envMapRotation * reflectVec, roughness );",
+      /* glsl */ `
+			#ifdef ROOM_LIGHT
+				vec3 from = roomPosition();
+				readRoom( inverseTransformDirection( normal, viewMatrix ) );
+				/* The photograph was taken from the middle of the room. From here a
+				   dark corner is darker than it looked from there, and the floor by
+				   the fire brighter: scaled by the light that is actually around. */
+				const vec3 grey = vec3( 0.2126, 0.7152, 0.0722 );
+				float here = dot( roomToward( reflectVec ), grey );
+				float there = dot( max( roomEyeLight[ 0 ] + roomEyeLight[ 1 ] * reflectVec.x + roomEyeLight[ 2 ] * reflectVec.y + roomEyeLight[ 3 ] * reflectVec.z, vec3( 1e-4 ) ), grey );
+				float scale = mix( 1.0, clamp( here / there, 0.1, 2.5 ), smoothstep( 0.08, 0.5, roughness ) );
+				// follow the reflection to the wall it lands on, and look that up
+				vec3 far = max( ( roomMax - from ) / reflectVec, ( roomMin - from ) / reflectVec );
+				reflectVec = from + reflectVec * min( min( far.x, far.y ), far.z ) - roomEye;
+				return textureCubeUV( envMap, reflectVec, roughness ).rgb * scale * envMapIntensity;
+			#endif
+			vec4 envMapColor = textureCubeUV( envMap, envMapRotation * reflectVec, roughness );`,
+    );
+
+/**
+ * Percentage-closer soft shadows: look for what is in the way, work out from
+ * how far away it is how blurred its edge has got by here, and blur by that.
+ * `shadowRadius` is the size of the lamp. Each reading is compared with where
+ * this surface would be along that ray, not with where this pixel is, or a
+ * wide blur would find a floor shading itself.
+ *
+ * The looking is done in the same pattern at every pixel, so neighbours agree
+ * on whether they are at the edge of a shadow at all; only the blurring is
+ * turned a little from pixel to pixel, and only by the gap between readings.
+ * Turned freely, every soft edge in the room was a band of dots. Pixels with
+ * nothing in the way, or nothing but, stop after looking: most of them.
+ */
+const SOFT_SHADOWS = /* glsl */ `
+	uniform int roomTaps;
+	const int ROOM_LOOKS = 16;
+	// the nearest thing to a lamp that still casts a shadow worth the name: its own shade
+	const float ROOM_SHADE = 55.0;
+	float roomGrain() {
+		return fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
+	}
+	vec2 roomDisc( const in int i, const in int of, const in float turn ) {
+		float a = ( float( i ) + turn ) * 2.3999632;
+		return sqrt( ( float( i ) + 0.2 + 0.6 * turn ) / float( of ) ) * vec2( cos( a ), sin( a ) );
+	}
+	/* Where to look for what is in the way: closer together towards the middle,
+	   where a chair leg would slip between two readings, and out to the edge of
+	   what the rim of a shade could blur. */
+	vec2 roomLook( const in int i ) {
+		float a = float( i ) * 2.3999632;
+		return pow( ( float( i ) + 0.5 ) / float( ROOM_LOOKS ), 1.1 ) * vec2( cos( a ), sin( a ) );
+	}
+	float roomSpotDistance( const in float depth ) {
+		return ${SPOT_NEAR}.0 * ${SPOT_FAR}.0 / ( ${SPOT_FAR}.0 - depth * ${SPOT_FAR - SPOT_NEAR}.0 );
+	}
+	float softSpotShadow( sampler2D shadowMap, vec2 mapSize, float bias, float lamp, vec3 at ) {
+		vec3 dx = dFdx( at );
+		vec3 dy = dFdy( at );
+		float area = dx.x * dy.y - dx.y * dy.x;
+		vec2 slope = abs( area ) > 1e-12 ? vec2( dy.y * dx.z - dx.y * dy.z, dx.x * dy.z - dy.x * dx.z ) / area : vec2( 0.0 );
+		slope = clamp( slope, - 1.5, 1.5 );
+		float here = roomSpotDistance( at.z );
+		// depth is not even: this is a unit of distance, in it, from here
+		float unit = ${SPOT_NEAR}.0 * ${SPOT_FAR}.0 / ( ${SPOT_FAR - SPOT_NEAR}.0 * here * here );
+		float slack = bias - 0.8 * unit;
+		float search = max( lamp * ( 1.0 / ROOM_SHADE - 1.0 / max( here, ROOM_SHADE * 1.1 ) ), 1.4 / mapSize.x );
+		float found = 0.0;
+		float sum = 0.0;
+		for ( int i = 0; i < ROOM_LOOKS; i ++ ) {
+			vec2 offset = roomLook( i ) * search;
+			float depth = unpackRGBAToDepth( texture2D( shadowMap, at.xy + offset ) );
+			if ( depth < at.z + dot( slope, offset ) + slack ) { sum += roomSpotDistance( depth ); found += 1.0; }
+		}
+		if ( found < 0.5 ) return 1.0;
+		float blocker = sum / found;
+		float blur = clamp( lamp * max( here - blocker, 0.0 ) / ( blocker * here ), 1.4 / mapSize.x, search );
+		if ( found > float( ROOM_LOOKS ) - 0.5 ) return 0.0;
+		// a curved surface leaves its own tangent the further out it is read
+		slack -= blur * here * 0.1 * unit;
+		float lit = 0.0;
+		float turn = roomGrain();
+		for ( int i = 0; i < 40; i ++ ) {
+			if ( i >= roomTaps ) break;
+			vec2 offset = roomDisc( i, roomTaps, turn ) * blur;
+			lit += step( at.z + dot( slope, offset ) + slack, unpackRGBAToDepth( texture2D( shadowMap, at.xy + offset ) ) );
+		}
+		return lit / float( roomTaps );
+	}
+	float softPointShadow( sampler2D shadowMap, vec2 mapSize, float bias, float lamp, vec3 out_, float near, float far ) {
+		float here = length( out_ );
+		if ( here > far ) return 1.0;
+		vec3 along = out_ / here;
+		vec3 face = normalize( cross( dFdx( out_ ), dFdy( out_ ) ) );
+		float lean = dot( out_, face );
+		vec3 side = normalize( abs( along.y ) < 0.9 ? cross( along, vec3( 0.0, 1.0, 0.0 ) ) : cross( along, vec3( 1.0, 0.0, 0.0 ) ) );
+		vec3 over = cross( along, side );
+		float texel = 1.0 / ( mapSize.y * 2.0 );
+		float search = clamp( lamp * ( 1.0 / ROOM_SHADE - 1.0 / max( here, ROOM_SHADE * 1.1 ) ), 2.8 / mapSize.x, 0.3 );
+		// a texel of the map is this wide by here, and that much steeper the more it is seen edge-on
+		float slack = - bias * ( far - near ) + 1.5 + here * 3.0 / mapSize.x;
+		float found = 0.0;
+		float sum = 0.0;
+		for ( int i = 0; i < ROOM_LOOKS; i ++ ) {
+			vec2 disc = roomLook( i ) * search;
+			vec3 ray = normalize( along + side * disc.x + over * disc.y );
+			float depth = near + unpackRGBAToDepth( texture2D( shadowMap, cubeToUV( ray, texel ) ) ) * ( far - near );
+			float grazing = dot( ray, face );
+			float surface = abs( grazing ) > 0.02 ? clamp( lean / grazing, here * 0.75, here * 1.3 ) : here;
+			if ( depth < surface - slack ) { sum += depth; found += 1.0; }
+		}
+		if ( found < 0.5 ) return 1.0;
+		float blocker = sum / found;
+		float blur = clamp( lamp * max( here - blocker, 0.0 ) / ( blocker * here ), 2.8 / mapSize.x, search );
+		if ( found > float( ROOM_LOOKS ) - 0.5 ) return 0.0;
+		slack += blur * here * 0.12;
+		float lit = 0.0;
+		float turn = roomGrain();
+		for ( int i = 0; i < 40; i ++ ) {
+			if ( i >= roomTaps ) break;
+			vec2 disc = roomDisc( i, roomTaps, turn ) * blur;
+			vec3 ray = normalize( along + side * disc.x + over * disc.y );
+			float depth = near + unpackRGBAToDepth( texture2D( shadowMap, cubeToUV( ray, texel ) ) ) * ( far - near );
+			float grazing = dot( ray, face );
+			float surface = abs( grazing ) > 0.02 ? clamp( lean / grazing, here * 0.75, here * 1.3 ) : here;
+			lit += step( surface - slack, depth );
+		}
+		return lit / float( roomTaps );
+	}
+`;
+
+const patchShadows = (chunk: string) =>
+  chunk
+    .replace("float getShadow( sampler2D", `#ifdef ROOM_LIGHT\n${SOFT_SHADOWS.split("float softPointShadow")[0]}\n#endif\n\tfloat getShadow( sampler2D`)
+    .replace(
+      "if ( frustumTest ) {",
+      /* glsl */ `if ( frustumTest ) {
+			#ifdef ROOM_LIGHT
+				return mix( 1.0, softSpotShadow( shadowMap, shadowMapSize, shadowBias, shadowRadius, shadowCoord.xyz ), shadowIntensity );
+			#endif`,
+    )
+    .replace(
+      "float getPointShadow( sampler2D",
+      `#ifdef ROOM_LIGHT\n\tfloat softPointShadow${SOFT_SHADOWS.split("float softPointShadow")[1]}\n#endif\n\tfloat getPointShadow( sampler2D`,
+    )
+    .replace(
+      "vec3 lightToPosition = shadowCoord.xyz;",
+      /* glsl */ `vec3 lightToPosition = shadowCoord.xyz;
+		#ifdef ROOM_LIGHT
+			return mix( 1.0, softPointShadow( shadowMap, shadowMapSize, shadowBias, shadowRadius, lightToPosition, shadowCameraNear, shadowCameraFar ), shadowIntensity );
+		#endif`,
+    );
+
+/**
+ * The film the room is shot on: AgX, which lets a lamp burn out to white
+ * through its own colour instead of clipping to orange, printed with a little
+ * more contrast and colour than it comes with. three has a place for a tone
+ * curve of your own; this puts AgX in it with the print step filled in.
+ */
+const patchFilm = (chunk: string) => {
+  const agx = /vec3 AgXToneMapping\( vec3 color \) \{[\s\S]*?\n\}/.exec(chunk)?.[0];
+  if (!agx) return chunk;
+  const film = agx
+    .replace("AgXToneMapping", "CustomToneMapping")
+    .replace(
+      "// Apply AgX look",
+      /* glsl */ `color = pow( max( color, 0.0 ), vec3( 1.22 ) );
+	color = max( mix( vec3( dot( color, vec3( 0.2126, 0.7152, 0.0722 ) ) ), color, 1.24 ), 0.0 );`,
+    );
+  return chunk.replace(/vec3 CustomToneMapping\( vec3 color \) \{[^}]*\}/, film);
+};
+
+/** Undoes what `film(true)` does to a colour, once its samples have been averaged. */
+export const EXPAND = /* glsl */ `
+  vec3 expand(vec3 c) { return c / max(1.0 - max(c.r, max(c.g, c.b)), 0.004); }
+`;
+
+/** How near a lamp its light stops getting stronger. */
+const NEARNESS = 48;
+
+let taught = false;
+function teach() {
+  if (taught) return;
+  taught = true;
+  const chunks = THREE.ShaderChunk as Record<string, string>;
+  chunks["envmap_physical_pars_fragment"] = patchEnvironment(chunks["envmap_physical_pars_fragment"]!);
+  chunks["shadowmap_pars_fragment"] = patchShadows(chunks["shadowmap_pars_fragment"]!);
+  // what faces away from a lamp is dark already, without asking what is in the way
+  chunks["lights_fragment_begin"] = chunks["lights_fragment_begin"]!.replaceAll(
+    "( directLight.visible && receiveShadow )",
+    "( directLight.visible && receiveShadow && dot( geometryNormal, directLight.direction ) > 0.0 )",
+  );
+  /* A lamp is not a point: right up against one, light stops climbing. The
+     logs in a grate would otherwise be lit as if they were touching the sun. */
+  chunks["lights_pars_begin"] = chunks["lights_pars_begin"]!.replace(
+    "float distanceFalloff = 1.0 / max( pow( lightDistance, decayExponent ), 0.01 );",
+    /* glsl */ `#ifdef ROOM_LIGHT
+			float distanceFalloff = 1.0 / ( lightDistance * lightDistance + ${NEARNESS * NEARNESS}.0 );
+		#else
+			float distanceFalloff = 1.0 / max( pow( lightDistance, decayExponent ), 0.01 );
+		#endif`,
+  );
+  /* Four samples a pixel are averaged into one, and a bulb is sixty times
+     brighter than the wall behind it: averaged as they are, one sample of bulb
+     is the whole pixel and every lit edge is a staircase. So what goes into
+     the samples is squeezed under one, and `EXPAND` lets it out again after. */
+  chunks["tonemapping_fragment"] += /* glsl */ `
+#if defined( ROOM_LIGHT ) && ! defined( TONE_MAPPING )
+	gl_FragColor.rgb = max( gl_FragColor.rgb, 0.0 );
+	gl_FragColor.rgb /= 1.0 + roomFilm * max( gl_FragColor.r, max( gl_FragColor.g, gl_FragColor.b ) );
+#endif
+`;
+  chunks["tonemapping_pars_fragment"] = patchFilm(chunks["tonemapping_pars_fragment"]!);
+}
+
+/* ---------- lamps with a size ---------- */
+
+type Lamp = { colour: THREE.ColorRepresentation; candela: number; at: THREE.Vector3; size: number; map?: number };
+
+/** A lamp that throws a cone: a shade, a downlight, the moon through a window. */
+export function coneLamp({ colour, candela, at, size, to, angle, soft = 0.5, map = 1024 }: Lamp & { to: THREE.Vector3; angle: number; soft?: number }): THREE.SpotLight {
+  const light = new THREE.SpotLight(new THREE.Color(colour), candela, SPOT_FAR, angle, soft, 2);
+  light.position.copy(at);
+  light.target.position.copy(to);
+  light.castShadow = true;
+  light.shadow.mapSize.set(map, map);
+  light.shadow.camera.near = SPOT_NEAR;
+  light.shadow.bias = -0.00004;
+  // in the shadow map's own units: see softSpotShadow
+  light.shadow.radius = size / (2 * Math.tan(angle));
+  // the path tracer's idea of the same thing
+  return Object.assign(light, { radius: size });
+}
+
+/** A lamp that shines every way: a fire, a bulb under a shade that lets it out all round. */
+export function bareLamp({ colour, candela, at, size, map = 1024 }: Lamp): THREE.PointLight {
+  const light = new THREE.PointLight(new THREE.Color(colour), candela, 5200, 2);
+  light.position.copy(at);
+  light.castShadow = true;
+  light.shadow.mapSize.set(map, map);
+  light.shadow.camera.near = 4;
+  light.shadow.bias = -0.0003;
+  light.shadow.radius = size;
+  return light;
+}
+
+/* ---------- the bounced light ---------- */
+
+/** Floats per probe: an average and three leanings, each red, green and blue. */
+const PER_PROBE = 12;
+export const PROBE_COUNT = PROBES.x * PROBES.y * PROBES.z;
+
+/** Probes in x, then y, then z order, twelve floats each, as the 3d texture the shader reads. */
+export function bounceTexture(probes: ArrayLike<number>): THREE.Data3DTexture {
+  const layers = PROBE_COUNT * 4;
+  const data = new Uint16Array(layers * 3);
+  for (let i = 0; i < PROBE_COUNT; i++) {
+    for (let k = 0; k < PER_PROBE; k++) {
+      data[Math.floor(k / 4) * layers + i * 4 + (k % 4)] = THREE.DataUtils.toHalfFloat(probes[i * PER_PROBE + k]!);
+    }
+  }
+  const texture = new THREE.Data3DTexture(data, PROBES.x, PROBES.y, PROBES.z * 3);
+  texture.type = THREE.HalfFloatType;
+  texture.format = THREE.RGBAFormat;
+  texture.minFilter = texture.magFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/** What to use before a building has been measured, or if its measurements do not arrive: the same everywhere. */
+export function flatBounce(light: THREE.Color, ground: THREE.Color, much: number): Float32Array {
+  const probes = new Float32Array(PROBE_COUNT * PER_PROBE);
+  for (let i = 0; i < PROBE_COUNT; i++) {
+    const o = i * PER_PROBE;
+    for (const [c, channel] of (["r", "g", "b"] as const).entries()) {
+      const sky = light[channel] * much;
+      const floor = ground[channel] * much * 0.6;
+      probes[o + c] = (sky + floor) / 2;
+      probes[o + 6 + c] = (sky - floor) / 2;
+    }
+  }
+  return probes;
+}
+
+/** The measurements for a building, or null if they did not arrive. */
+export async function loadBounce(venue: VenueId, signal?: AbortSignal): Promise<Float32Array | null> {
+  try {
+    const response = await fetch(`/room/light/${venue}.bin`, signal ? { signal } : {});
+    if (!response.ok) return null;
+    const half = new Uint16Array(await response.arrayBuffer());
+    if (half.length !== PROBE_COUNT * PER_PROBE) return null;
+    return Float32Array.from(half, (h) => THREE.DataUtils.fromHalfFloat(h));
+  } catch {
+    return null;
+  }
+}
+
+/* ---------- all of it, for one room ---------- */
+
+export type RoomLight = {
+  /** put every lit material under `root` in this light */
+  light(root: THREE.Object3D): void;
+  /** photograph the room for its own reflections: once built, and when what lights it changes */
+  photograph(scene: THREE.Scene): void;
+  /** readings per shadow: more is smoother */
+  setTaps(taps: number): void;
+  setBounce(probes: ArrayLike<number>): void;
+  /** while drawing into a buffer whose samples will be averaged: see EXPAND */
+  film(on: boolean): void;
+  dispose(): void;
+};
+
+export function createRoomLight(
+  renderer: THREE.WebGLRenderer,
+  probes: ArrayLike<number>,
+  /** pixels along a side of the photograph */
+  face = 128,
+): RoomLight {
+  teach();
+  const eyeLight = [0, 1, 2, 3].map(() => new THREE.Vector3());
+  const uniforms = {
+    roomBounce: { value: null as THREE.Data3DTexture | null },
+    roomGridMin: { value: GRID.min },
+    roomGridSize: { value: GRID.max.clone().sub(GRID.min) },
+    roomMin: { value: SHELL.min },
+    roomMax: { value: SHELL.max },
+    roomEye: { value: EYE },
+    roomEyeLight: { value: eyeLight },
+    roomTaps: { value: 10 },
+    roomFilm: { value: 0 },
+  };
+  const setBounce = (next: ArrayLike<number>) => {
+    uniforms.roomBounce.value?.dispose();
+    uniforms.roomBounce.value = bounceTexture(next);
+    // the probe nearest where the photograph is taken from
+    const cell = EYE.clone().sub(GRID.min).divide(uniforms.roomGridSize.value);
+    const i = Math.round(cell.x * (PROBES.x - 1)) + PROBES.x * (Math.round(cell.y * (PROBES.y - 1)) + PROBES.y * Math.round(cell.z * (PROBES.z - 1)));
+    eyeLight.forEach((v, k) => v.fromArray(next as number[], i * PER_PROBE + k * 3));
+  };
+  setBounce(probes);
+
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  // an empty photograph to begin with, the size of the real one: the shaders are compiled for its size
+  const blank = new THREE.Scene();
+  blank.background = new THREE.Color(0, 0, 0);
+  let reflections = pmrem.fromScene(blank, 0, 1, 10, { size: face });
+  const lit = new Set<THREE.MeshStandardMaterial>();
+
+  const inject = (shader: THREE.WebGLProgramParametersWithUniforms) => {
+    Object.assign(shader.uniforms, uniforms);
+  };
+
+  return {
+    light(root) {
+      root.traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const material = mesh.material as THREE.MeshStandardMaterial;
+        if (!material.isMeshStandardMaterial || lit.has(material)) return;
+        lit.add(material);
+        // `defines` is on every material three draws itself; its types only admit to it on shader materials
+        const switched = material as THREE.MeshStandardMaterial & { defines?: Record<string, string> };
+        switched.defines = { ...switched.defines, ROOM_LIGHT: "" };
+        material.onBeforeCompile = inject;
+        material.envMap = reflections.texture;
+        material.needsUpdate = true;
+      });
+    },
+    photograph(scene) {
+      const film = new THREE.WebGLCubeRenderTarget(face, { type: THREE.HalfFloatType });
+      const camera = new THREE.CubeCamera(8, 9000, film);
+      camera.position.copy(EYE);
+      const fog = scene.fog;
+      scene.fog = null;
+      camera.update(renderer, scene);
+      scene.fog = fog;
+      const next = pmrem.fromCubemap(film.texture);
+      film.dispose();
+      reflections.dispose();
+      reflections = next;
+      for (const material of lit) material.envMap = next.texture;
+    },
+    setTaps(taps) {
+      uniforms.roomTaps.value = taps;
+    },
+    setBounce,
+    film(on) {
+      uniforms.roomFilm.value = on ? 1 : 0;
+    },
+    dispose() {
+      uniforms.roomBounce.value?.dispose();
+      reflections.dispose();
+      pmrem.dispose();
+      lit.clear();
+    },
+  };
+}

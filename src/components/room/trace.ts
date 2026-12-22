@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
 import type { WebGLPathTracer } from "three-gpu-pathtracer";
+import { EXPAND } from "./light";
 
 /**
  * The darkroom: stand still and the room develops.
@@ -39,6 +40,10 @@ export function lightSource(
     toneMapped: false,
     ...extra,
   });
+  /* A bulb is the look of a lamp whose light is worked out separately. A
+     picture — the night, the set — is the only account there is of the light
+     it gives, so it is measured like any other lit surface. */
+  if (!extra.emissiveMap) material.userData["source"] = true;
   return passesLight(material);
 }
 
@@ -50,8 +55,8 @@ export function passesLight<M extends THREE.Material>(material: M): M {
 
 /** Where a frame comes from, when it does not only come from the rasteriser. */
 export type FrameSource = {
-  /** the traced image so far, linear and unclamped — or null if there is none yet */
-  print(renderer: THREE.WebGLRenderer): THREE.Texture | null;
+  /** the picture so far, linear and unclamped, made from the raster frame it stands in for — or null if there is none yet */
+  print(renderer: THREE.WebGLRenderer, raster: THREE.WebGLRenderTarget): THREE.Texture | null;
   /** how much of the frame is the traced image, 0 → 1 — the rest is raster */
   readonly cover: number;
 };
@@ -73,11 +78,11 @@ export type Darkroom = FrameSource & {
 };
 
 /** Enough passes for a print with no grain left worth the power to remove. */
-export const FULL_EXPOSURE = 320;
-/** passes before the trace starts to show through: fewer and it arrives as snow */
-const FIRST_SHOW = 4;
+export const FULL_EXPOSURE = 240;
+/** passes before it starts to show: with fewer, the light itself is still guesswork and the room would shimmer */
+const FIRST_SHOW = 24;
 /** seconds the print takes to come up over the raster frame */
-const FADE = 0.7;
+const FADE = 1.4;
 
 type Scene = {
   readonly scene: THREE.Scene;
@@ -98,50 +103,70 @@ const fullScreen = /* glsl */ `
 `;
 
 /**
- * The trace, cleaned up at its own resolution before it is shown.
+ * The print: the tracer's light on the rasteriser's detail.
  *
- * A path that finds a bulb by bouncing into it is one sample in a thousand
- * carrying a thousand times the light: a single white pixel on a dark ceiling
- * that takes hundreds of passes to average away. A pixel brighter than every
- * one of its eight neighbours is not detail — detail is never one pixel wide
- * at this resolution — so it is brought down to the brightest of them. Then a
- * light blur that stops at edges takes the grain off the first few passes,
- * fading out as the passes add up and the grain goes on its own.
+ * A trace after a few dozen passes knows how light falls in the room and is
+ * still covered in grain, and its textures all had to be cut down to fit in
+ * one array. The raster frame under it is the other way about: sharp to the
+ * pixel, its light a good guess. So the trace is not shown. What is worked out
+ * from it is how much brighter it is than the raster frame, averaged over
+ * neighbours that are the same surface — in a few passes, each reaching twice
+ * as far as the last, so no pixel is skipped and the grain has nowhere to
+ * hide — and the raster frame is lit by that. The lettering stays lettering.
  */
-const despeckleMaterial = () =>
+const PASSES = 4;
+const printMaterial = () =>
   new THREE.ShaderMaterial({
-    uniforms: { map: { value: null }, soften: { value: 0.5 } },
+    uniforms: {
+      traced: { value: null },
+      raster: { value: null },
+      ratio: { value: null },
+      /** which pass: 0 compares, then averages; the last lights the raster frame */
+      step: { value: 0 },
+    },
     depthTest: false,
     depthWrite: false,
     vertexShader: fullScreen,
     fragmentShader: /* glsl */ `
-      uniform sampler2D map;
-      uniform float soften;
+      uniform sampler2D traced;
+      uniform sampler2D raster;
+      uniform sampler2D ratio;
+      uniform int step;
       varying vec2 vUv;
+      ${EXPAND}
       float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+      vec3 frame(ivec2 p) { return expand(texelFetch(raster, p, 0).rgb); }
       void main() {
-        ivec2 size = textureSize(map, 0);
-        ivec2 p = ivec2(vUv * vec2(size));
-        vec3 centre = texelFetch(map, p, 0).rgb;
-        float lc = luma(centre);
-        float brightest = 0.0;
+        ivec2 size = textureSize(raster, 0);
+        ivec2 p = ivec2(gl_FragCoord.xy);
+        vec3 here = frame(p);
+        if (step == ${PASSES}) {
+          gl_FragColor = vec4(here * clamp(texelFetch(ratio, p, 0).rgb, 0.3, 3.0), 1.0);
+          return;
+        }
+        float level = log(luma(here) + 0.01);
+        int reach = 1 << step;
         vec3 sum = vec3(0.0);
         float weights = 0.0;
-        for (int y = -1; y <= 1; y++) {
-          for (int x = -1; x <= 1; x++) {
-            if (x == 0 && y == 0) continue;
-            vec3 c = texelFetch(map, clamp(p + ivec2(x, y), ivec2(0), size - 1), 0).rgb;
-            float l = luma(c);
-            brightest = max(brightest, l);
-            // neighbours like this pixel count; ones across an edge do not
-            float w = exp(-abs(l - lc) / (0.25 * lc + 0.02));
-            sum += c * w;
+        for (int y = -2; y <= 2; y++) {
+          for (int x = -2; x <= 2; x++) {
+            ivec2 q = clamp(p + ivec2(x, y) * reach, ivec2(0), size - 1);
+            vec3 r = frame(q);
+            // a neighbour much brighter or darker than this is something else, or a letter
+            float apart = (log(luma(r) + 0.01) - level) / 0.5;
+            // the brighter it is the more its answer is worth: dividing by nearly nothing says nearly nothing
+            float w = exp(-0.5 * apart * apart - float(x * x + y * y) / 5.0) * (luma(r) + 0.004);
+            vec3 k;
+            if (step == 0) {
+              // a path that found a bulb by accident is one pixel a thousand times too bright
+              vec3 t = min(texture2D(traced, (vec2(q) + 0.5) / vec2(size)).rgb, r * 6.0 + 0.1);
+              k = (t + 0.004) / (r + 0.004);
+            } else k = texelFetch(ratio, q, 0).rgb;
+            sum += k * w;
             weights += w;
           }
         }
-        if (lc > brightest) centre *= brightest / max(lc, 1e-6);
-        vec3 near = weights > 0.0 ? sum / weights : centre;
-        gl_FragColor = vec4(min(mix(centre, near, soften), vec3(24.0)), 1.0);
+        gl_FragColor = vec4(sum / weights, 1.0);
       }
     `,
   });
@@ -178,17 +203,14 @@ export function createDarkroom(room: Scene, onChange: () => void): Darkroom {
   let taken = -1;
   let developing = false;
   let cover = 0;
-  const despeckle = new FullScreenQuad(despeckleMaterial());
-  // half float filters in webgl2 everywhere; the tracer's own 32-bit buffers do not
-  const clean = new THREE.WebGLRenderTarget(1, 1, {
-    type: THREE.HalfFloatType,
-    minFilter: THREE.LinearFilter,
-    magFilter: THREE.LinearFilter,
-    depthBuffer: false,
-  });
-  /** the pass count the clean copy was made at: a finished print is not cleaned again every frame */
+  const developer = new FullScreenQuad(printMaterial());
+  // what the average is worked out in, back and forth, and what it is finally printed to
+  const tray = () => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
+  const clean = tray();
+  const trays = [tray(), tray()] as const;
+  /** the pass count the print was made at: a finished one is not made again every frame */
   let cleaned = -1;
-  const uniform = (quad: FullScreenQuad, name: string) => (quad.material as THREE.ShaderMaterial).uniforms[name]!;
+  const uniform = (name: string) => (developer.material as THREE.ShaderMaterial).uniforms[name]!;
 
   const set = (next: DarkroomState) => {
     if (state === next) return;
@@ -271,16 +293,20 @@ export function createDarkroom(room: Scene, onChange: () => void): Darkroom {
       }
       return true;
     },
-    print(renderer) {
+    print(renderer, raster) {
       if (!tracer) return null;
       const traced = tracer.target;
-      if (cleaned !== tracer.samples || clean.width !== traced.width || clean.height !== traced.height) {
+      if (cleaned !== tracer.samples || clean.width !== raster.width || clean.height !== raster.height) {
         const before = renderer.getRenderTarget();
-        clean.setSize(traced.width, traced.height);
-        uniform(despeckle, "map").value = traced.texture;
-        uniform(despeckle, "soften").value = Math.min(0.6, 3 / Math.max(1, tracer.samples));
-        renderer.setRenderTarget(clean);
-        despeckle.render(renderer);
+        for (const target of [clean, ...trays]) target.setSize(raster.width, raster.height);
+        uniform("traced").value = traced.texture;
+        uniform("raster").value = raster.texture;
+        for (let step = 0; step <= PASSES; step++) {
+          uniform("step").value = step;
+          uniform("ratio").value = step ? trays[(step - 1) % 2]!.texture : null;
+          renderer.setRenderTarget(step === PASSES ? clean : trays[step % 2]!);
+          developer.render(renderer);
+        }
         renderer.setRenderTarget(before);
         cleaned = tracer.samples;
       }
@@ -303,9 +329,9 @@ export function createDarkroom(room: Scene, onChange: () => void): Darkroom {
         release(inner._lowResPathTracer);
       }
       tracer = null;
-      despeckle.dispose();
-      despeckle.material.dispose();
-      clean.dispose();
+      developer.dispose();
+      developer.material.dispose();
+      for (const target of [clean, ...trays]) target.dispose();
     },
   };
 }
