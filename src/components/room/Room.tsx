@@ -643,7 +643,7 @@ function RoomScene({
                 how: how === "key" ? "e" : how,
                 does:
                   hit.kind === "capsule"
-                    ? "sealed until its date"
+                    ? "read its label"
                     : hit.kind === "sign"
                       ? "add something here"
                       : hit.kind === "tv"

@@ -70,7 +70,10 @@
   align-items: stretch;
   min-height: 50px;
   padding: 0 var(--gutter);
-  background: var(--night);
+  /* a hair off solid. Behind something solid across its whole width, a browser
+     skips that much of the picture; chromium skipped it at the other end, and
+     left a black strip under the top board as deep as the bottom one. */
+  background: color-mix(in srgb, var(--night) 99.5%, transparent);
   color: var(--phos-dim);
   font: 620 15px/1 var(--spine);
   font-stretch: 70%;

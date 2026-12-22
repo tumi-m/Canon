@@ -52,7 +52,7 @@ window.measure = async (id, bounces) => {
   const dark = flatBounce(new THREE.Color(0), new THREE.Color(0), 0);
   // thumbnails are somebody else's server, and a few inches of colour: the cloth will do
   window.Image = class { set src(_) {} };
-  const stage = buildStage(document.querySelector("canvas"), world, venue, entries, () => "", true, scans, dark);
+  const stage = buildStage(document.querySelector("canvas"), world, venue, entries, true, scans, dark);
   const { renderer, scene, light } = stage;
   stage.setQuality(0);
   light.setTaps(16);
