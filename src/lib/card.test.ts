@@ -5,6 +5,7 @@ import { getCanon } from "./canon";
 import { lengthOf, outlineOf } from "./outline";
 import { justify, letter, widthOf } from "./lettering";
 import { outlinesOf } from "./outline";
+import { MONO_OUTLINES, SERIF_OUTLINES, SPINE_OUTLINES } from "./outline.data";
 import type { Entry } from "./schema";
 
 const seed = getCanon("tumelo")!;
@@ -42,6 +43,19 @@ describe("outlines", () => {
     expect(Math.min(...xs)).toBeCloseTo(0, -0.5);
     expect(Math.max(...xs)).toBeGreaterThan(690);
     expect(Math.max(...xs)).toBeLessThan(703);
+  });
+
+  it("go nowhere without whose they are, and what they are under", () => {
+    const top = readFileSync(new URL("./outline.data.ts", import.meta.url), "utf8").split("*/")[0]!;
+    expect(top).toMatch(/^\/\*!/);
+    expect(top).toContain("SIL Open Font License 1.1, https://openfontlicense.org");
+    // the comment is as far as the repository. a build keeps none of them, so each table carries its own
+    for (const [table, whose] of [[SPINE_OUTLINES, "The Anybody Project Authors"], [SERIF_OUTLINES, "The Newsreader Project Authors"], [MONO_OUTLINES, "IBM Corp."]] as const) {
+      const [copyright, licence] = table.licence ?? [];
+      expect(copyright).toContain(whose);
+      expect(top).toContain(copyright);
+      expect(licence).toBe("SIL Open Font License 1.1, https://openfontlicense.org");
+    }
   });
 
   it("draw nothing for writing neither face has, rather than boxes", () => {
