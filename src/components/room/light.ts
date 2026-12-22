@@ -144,10 +144,13 @@ const patchEnvironment = (chunk: string) =>
 const SOFT_SHADOWS = /* glsl */ `
 	uniform int roomTaps;
 	const int ROOM_LOOKS = 16;
-	// the nearest thing to a lamp that still casts a shadow worth the name: its own shade
-	const float ROOM_SHADE = 55.0;
 	float roomGrain() {
 		return fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
+	}
+	// how the depth of this surface changes across the map
+	vec2 roomSlope( const in vec3 dx, const in vec3 dy ) {
+		float area = dx.x * dy.y - dx.y * dy.x;
+		return abs( area ) > 1e-12 ? clamp( vec2( dy.y * dx.z - dx.y * dy.z, dx.x * dy.z - dy.x * dx.z ) / area, - 1.5, 1.5 ) : vec2( 0.0 );
 	}
 	vec2 roomDisc( const in int i, const in int of, const in float turn ) {
 		float a = ( float( i ) + turn ) * 2.3999632;
@@ -163,17 +166,17 @@ const SOFT_SHADOWS = /* glsl */ `
 	float roomSpotDistance( const in float depth ) {
 		return ${SPOT_NEAR}.0 * ${SPOT_FAR}.0 / ( ${SPOT_FAR}.0 - depth * ${SPOT_FAR - SPOT_NEAR}.0 );
 	}
-	float softSpotShadow( sampler2D shadowMap, vec2 mapSize, float bias, float lamp, vec3 at ) {
-		vec3 dx = dFdx( at );
-		vec3 dy = dFdy( at );
-		float area = dx.x * dy.y - dx.y * dy.x;
-		vec2 slope = abs( area ) > 1e-12 ? vec2( dy.y * dx.z - dx.y * dy.z, dx.x * dy.z - dy.x * dx.z ) / area : vec2( 0.0 );
-		slope = clamp( slope, - 1.5, 1.5 );
+	/* clear is how far in front of the lamp the first thing that could cast a
+	   shadow is: it sets how far round to look. Looking further than that is not
+	   caution. The moon, asked about half the sky, found nothing in the way of
+	   things it could not see, and every edge round the window glittered. */
+	float softSpotShadow( sampler2D shadowMap, vec2 mapSize, float bias, float lamp, float clear, vec3 at, vec2 slope ) {
 		float here = roomSpotDistance( at.z );
 		// depth is not even: this is a unit of distance, in it, from here
 		float unit = ${SPOT_NEAR}.0 * ${SPOT_FAR}.0 / ( ${SPOT_FAR - SPOT_NEAR}.0 * here * here );
-		float slack = bias - 0.8 * unit;
-		float search = max( lamp * ( 1.0 / ROOM_SHADE - 1.0 / max( here, ROOM_SHADE * 1.1 ) ), 1.4 / mapSize.x );
+		// bias is how wide a texel of the map is, a unit away: nothing closer than one can be told apart
+		float slack = - ( 0.8 + 1.2 * bias * here ) * unit;
+		float search = max( lamp * ( 1.0 / clear - 1.0 / max( here, clear * 1.1 ) ), 1.4 / mapSize.x );
 		float found = 0.0;
 		float sum = 0.0;
 		for ( int i = 0; i < ROOM_LOOKS; i ++ ) {
@@ -189,23 +192,24 @@ const SOFT_SHADOWS = /* glsl */ `
 		slack -= blur * here * 0.1 * unit;
 		float lit = 0.0;
 		float turn = roomGrain();
-		for ( int i = 0; i < 40; i ++ ) {
-			if ( i >= roomTaps ) break;
-			vec2 offset = roomDisc( i, roomTaps, turn ) * blur;
+		// the wider the edge, the more it takes to draw it smooth
+		int taps = blur > 0.03 ? roomTaps * 2 : roomTaps;
+		for ( int i = 0; i < 64; i ++ ) {
+			if ( i >= taps ) break;
+			vec2 offset = roomDisc( i, taps, turn ) * blur;
 			lit += step( at.z + dot( slope, offset ) + slack, unpackRGBAToDepth( texture2D( shadowMap, at.xy + offset ) ) );
 		}
-		return lit / float( roomTaps );
+		return lit / float( taps );
 	}
-	float softPointShadow( sampler2D shadowMap, vec2 mapSize, float bias, float lamp, vec3 out_, float near, float far ) {
+	float softPointShadow( sampler2D shadowMap, vec2 mapSize, float bias, float lamp, float clear, vec3 out_, vec3 face, float near, float far ) {
 		float here = length( out_ );
 		if ( here > far ) return 1.0;
 		vec3 along = out_ / here;
-		vec3 face = normalize( cross( dFdx( out_ ), dFdy( out_ ) ) );
 		float lean = dot( out_, face );
 		vec3 side = normalize( abs( along.y ) < 0.9 ? cross( along, vec3( 0.0, 1.0, 0.0 ) ) : cross( along, vec3( 1.0, 0.0, 0.0 ) ) );
 		vec3 over = cross( along, side );
 		float texel = 1.0 / ( mapSize.y * 2.0 );
-		float search = clamp( lamp * ( 1.0 / ROOM_SHADE - 1.0 / max( here, ROOM_SHADE * 1.1 ) ), 2.8 / mapSize.x, 0.3 );
+		float search = clamp( lamp * ( 1.0 / clear - 1.0 / max( here, clear * 1.1 ) ), 2.8 / mapSize.x, 0.3 );
 		// a texel of the map is this wide by here, and that much steeper the more it is seen edge-on
 		float slack = - bias * ( far - near ) + 1.5 + here * 3.0 / mapSize.x;
 		float found = 0.0;
@@ -225,16 +229,17 @@ const SOFT_SHADOWS = /* glsl */ `
 		slack += blur * here * 0.12;
 		float lit = 0.0;
 		float turn = roomGrain();
-		for ( int i = 0; i < 40; i ++ ) {
-			if ( i >= roomTaps ) break;
-			vec2 disc = roomDisc( i, roomTaps, turn ) * blur;
+		int taps = blur > 0.06 ? roomTaps * 2 : roomTaps;
+		for ( int i = 0; i < 64; i ++ ) {
+			if ( i >= taps ) break;
+			vec2 disc = roomDisc( i, taps, turn ) * blur;
 			vec3 ray = normalize( along + side * disc.x + over * disc.y );
 			float depth = near + unpackRGBAToDepth( texture2D( shadowMap, cubeToUV( ray, texel ) ) ) * ( far - near );
 			float grazing = dot( ray, face );
 			float surface = abs( grazing ) > 0.02 ? clamp( lean / grazing, here * 0.75, here * 1.3 ) : here;
 			lit += step( surface - slack, depth );
 		}
-		return lit / float( roomTaps );
+		return lit / float( taps );
 	}
 `;
 
@@ -242,23 +247,46 @@ const patchShadows = (chunk: string) =>
   chunk
     .replace("float getShadow( sampler2D", `#ifdef ROOM_LIGHT\n${SOFT_SHADOWS.split("float softPointShadow")[0]}\n#endif\n\tfloat getShadow( sampler2D`)
     .replace(
-      "if ( frustumTest ) {",
-      /* glsl */ `if ( frustumTest ) {
-			#ifdef ROOM_LIGHT
-				return mix( 1.0, softSpotShadow( shadowMap, shadowMapSize, shadowBias, shadowRadius, shadowCoord.xyz ), shadowIntensity );
-			#endif`,
-    )
-    .replace(
       "float getPointShadow( sampler2D",
       `#ifdef ROOM_LIGHT\n\tfloat softPointShadow${SOFT_SHADOWS.split("float softPointShadow")[1]}\n#endif\n\tfloat getPointShadow( sampler2D`,
-    )
-    .replace(
-      "vec3 lightToPosition = shadowCoord.xyz;",
-      /* glsl */ `vec3 lightToPosition = shadowCoord.xyz;
-		#ifdef ROOM_LIGHT
-			return mix( 1.0, softPointShadow( shadowMap, shadowMapSize, shadowBias, shadowRadius, lightToPosition, shadowCameraNear, shadowCameraFar ), shadowIntensity );
-		#endif`,
     );
+
+/**
+ * Where three asks whether a lamp is in shadow, in the room's own way. How a
+ * surface leans is worked out here, before deciding whether to ask at all: a
+ * derivative taken inside a branch is anybody's guess, and on some cards the
+ * guess is a white dot. `shadowIntensity` is a dial of three's that nothing in
+ * the room turns, so it carries a lamp's `clear`.
+ */
+const patchLamps = (chunk: string) => {
+  const swap = (from: RegExp, to: string) => {
+    if (!from.test(chunk)) throw new Error("three has changed how it asks about shadows: see light.ts");
+    chunk = chunk.replace(from, (was) => `#ifdef ROOM_LIGHT\n${to}\n#else\n${was}\n#endif`);
+  };
+  // turned well away from the lamp: in its own shadow. a curved thing's facets get the benefit of the doubt
+  const faces = "directLight.visible && receiveShadow && dot( roomFacing, directLight.direction ) > - 0.25";
+  swap(
+    /directLight\.color \*= [^\n]*getPointShadow\([^\n]*/,
+    /* glsl */ `{
+			vec3 from = vPointShadowCoord[ i ].xyz;
+			vec3 face = normalize( cross( dFdx( from ), dFdy( from ) ) + 1e-9 );
+			directLight.color *= ${faces} ? softPointShadow( pointShadowMap[ i ], pointLightShadow.shadowMapSize, pointLightShadow.shadowBias, pointLightShadow.shadowRadius, pointLightShadow.shadowIntensity, from, face, pointLightShadow.shadowCameraNear, pointLightShadow.shadowCameraFar ) : float( ! receiveShadow );
+		}`,
+  );
+  swap(
+    /directLight\.color \*= [^\n]*getShadow\( spotShadowMap[^\n]*/,
+    /* glsl */ `{
+			vec3 at = vSpotLightCoord[ i ].xyz / vSpotLightCoord[ i ].w;
+			vec2 slope = roomSlope( dFdx( at ), dFdy( at ) );
+			bool inside = all( greaterThan( at, vec3( 0.0 ) ) ) && all( lessThan( at, vec3( 1.0 ) ) );
+			directLight.color *= ${faces} && inside ? softSpotShadow( spotShadowMap[ i ], spotLightShadow.shadowMapSize, spotLightShadow.shadowBias, spotLightShadow.shadowRadius, spotLightShadow.shadowIntensity, at, slope ) : float( ! receiveShadow );
+		}`,
+  );
+  return `#ifdef ROOM_LIGHT
+	vec3 roomFacing = normalize( cross( dFdx( vViewPosition ), dFdy( vViewPosition ) ) + 1e-9 );
+#endif
+${chunk}`;
+};
 
 /**
  * The film the room is shot on: AgX, which lets a lamp burn out to white
@@ -294,11 +322,7 @@ function teach() {
   const chunks = THREE.ShaderChunk as Record<string, string>;
   chunks["envmap_physical_pars_fragment"] = patchEnvironment(chunks["envmap_physical_pars_fragment"]!);
   chunks["shadowmap_pars_fragment"] = patchShadows(chunks["shadowmap_pars_fragment"]!);
-  // what faces away from a lamp is dark already, without asking what is in the way
-  chunks["lights_fragment_begin"] = chunks["lights_fragment_begin"]!.replaceAll(
-    "( directLight.visible && receiveShadow )",
-    "( directLight.visible && receiveShadow && dot( geometryNormal, directLight.direction ) > 0.0 )",
-  );
+  chunks["lights_fragment_begin"] = patchLamps(chunks["lights_fragment_begin"]!);
   /* A lamp is not a point: right up against one, light stops climbing. The
      logs in a grate would otherwise be lit as if they were touching the sun. */
   chunks["lights_pars_begin"] = chunks["lights_pars_begin"]!.replace(
@@ -324,25 +348,36 @@ function teach() {
 
 /* ---------- lamps with a size ---------- */
 
-type Lamp = { colour: THREE.ColorRepresentation; candela: number; at: THREE.Vector3; size: number; map?: number };
+type Lamp = {
+  colour: THREE.ColorRepresentation;
+  candela: number;
+  at: THREE.Vector3;
+  size: number;
+  map?: number;
+  /** how far from it the first thing that could cast a shadow is: its own shade, unless it is said to be further */
+  clear?: number;
+};
 
 /** A lamp that throws a cone: a shade, a downlight, the moon through a window. */
-export function coneLamp({ colour, candela, at, size, to, angle, soft = 0.5, map = 1024 }: Lamp & { to: THREE.Vector3; angle: number; soft?: number }): THREE.SpotLight {
+export function coneLamp({ colour, candela, at, size, to, angle, soft = 0.5, map = 1024, clear = 55 }: Lamp & { to: THREE.Vector3; angle: number; soft?: number }): THREE.SpotLight {
   const light = new THREE.SpotLight(new THREE.Color(colour), candela, SPOT_FAR, angle, soft, 2);
   light.position.copy(at);
   light.target.position.copy(to);
   light.castShadow = true;
   light.shadow.mapSize.set(map, map);
   light.shadow.camera.near = SPOT_NEAR;
-  light.shadow.bias = -0.00004;
+  // not a bias, or not three's: how wide a texel of the map is a unit away. see softSpotShadow
+  light.shadow.bias = (2 * Math.tan(angle)) / map;
   // in the shadow map's own units: see softSpotShadow
   light.shadow.radius = size / (2 * Math.tan(angle));
+  // not an intensity: see patchLamps
+  light.shadow.intensity = clear;
   // the path tracer's idea of the same thing
   return Object.assign(light, { radius: size });
 }
 
 /** A lamp that shines every way: a fire, a bulb under a shade that lets it out all round. */
-export function bareLamp({ colour, candela, at, size, map = 1024 }: Lamp): THREE.PointLight {
+export function bareLamp({ colour, candela, at, size, map = 1024, clear = 55 }: Lamp): THREE.PointLight {
   const light = new THREE.PointLight(new THREE.Color(colour), candela, 5200, 2);
   light.position.copy(at);
   light.castShadow = true;
@@ -350,6 +385,7 @@ export function bareLamp({ colour, candela, at, size, map = 1024 }: Lamp): THREE
   light.shadow.camera.near = 4;
   light.shadow.bias = -0.0003;
   light.shadow.radius = size;
+  light.shadow.intensity = clear;
   return light;
 }
 

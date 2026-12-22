@@ -347,7 +347,7 @@ export function buildAir(options: {
             corner: { value: bl },
             across: { value: br.clone().sub(bl) },
             upward: { value: tl.clone().sub(bl) },
-                      },
+          },
           ...glowBlending,
           transparent: true,
           depthWrite: false,
@@ -386,8 +386,8 @@ export function buildAir(options: {
               float soft = 0.012 + 0.05 * (1.0 - t);
               float pane = smoothstep(0.03, 0.03 + soft * 2.0, u) * smoothstep(0.97, 0.97 - soft * 2.0, u);
               pane *= smoothstep(0.05, 0.05 + soft * 2.0, v) * smoothstep(0.95, 0.95 - soft * 2.0, v);
-              pane *= 1.0 - (1.0 - smoothstep(0.016, 0.016 + soft, abs(u - 0.5))) * 0.012 / (0.012 + soft * 0.35);
-              pane *= 1.0 - (1.0 - smoothstep(0.01, 0.01 + soft, abs(abs(v - 0.5) - 0.1667))) * 0.008 / (0.008 + soft * 0.35);
+              pane *= 1.0 - (1.0 - smoothstep(0.016, 0.016 + soft, abs(u - 0.5))) * 0.006 / (0.012 + soft * 0.35);
+              pane *= 1.0 - (1.0 - smoothstep(0.01, 0.01 + soft, abs(abs(v - 0.5) - 0.1667))) * 0.004 / (0.008 + soft * 0.35);
               return pane;
             }
             void main() {
@@ -406,7 +406,7 @@ export function buildAir(options: {
                 vec3 at = cameraPosition + ray * (start + (float(i) + grain) * pace);
                 lit += seen(at);
               }
-              float a = lit * pace * 0.000034 * (0.92 + 0.08 * sin(time * 0.4));
+              float a = lit * pace * 0.000026 * (0.92 + 0.08 * sin(time * 0.4));
               gl_FragColor = vec4(colour * a, a);
             }
           `,

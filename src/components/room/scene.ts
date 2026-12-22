@@ -1024,7 +1024,7 @@ export function buildStage(
     light,
     setQuality(next) {
       quality = next;
-      light.setTaps([12, 20, 32][next]!);
+      light.setTaps([16, 24, 32][next]!);
       if (next > 0) chainFor();
     },
     async warm() {

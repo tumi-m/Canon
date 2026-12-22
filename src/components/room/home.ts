@@ -287,10 +287,19 @@ export function buildHome(
   scene.add(night);
 
   const reveal = 46; // how thick the wall is
-  const casing = (w: number, h: number, d: number, x: number, y: number, z: number) => fix(slab(w, h, d, { ease: 0.5 }), timber, x, y, z); // sharp: a rounded edge back-lit by the moon glints
+  const casing = (w: number, h: number, d: number, x: number, y: number, z: number) => fix(slab(w, h, d, { ease: 0.5 }), timber, x, y, z);
+  /* A bar between two panes is lit as the side of it you can see. The moon is
+     behind it, on its top edge, and from in here that is a line a fraction of a
+     pixel thick and forty times brighter than the bar: a row of sparks. */
+  const bar = (w: number, h: number, d: number, x: number, y: number, z: number) => {
+    const geometry = slab(w, h, d, { ease: 0.5 });
+    const normal = geometry.getAttribute("normal");
+    for (let i = 0; i < normal.count; i++) normal.setXYZ(i, 0, 0, 1);
+    fix(geometry, timber, x, y, z);
+  };
   for (const s of [-1, 1]) {
     casing(8, win.height, reveal, win.x + s * (win.width / 2 - 4), wy, wz - reveal / 2);
-    casing(win.width, 8, reveal, win.x, wy + s * (win.height / 2 - 4), wz - reveal / 2);
+    (s > 0 ? bar : casing)(win.width, 8, reveal, win.x, wy + s * (win.height / 2 - 4), wz - reveal / 2);
     // the architrave, on the room side
     casing(26, win.height + 52, 10, win.x + s * (win.width / 2 + 11), wy, wz + 5);
   }
@@ -298,11 +307,11 @@ export function buildHome(
   // the sashes: a frame, and bars between six panes
   const sash = wz - 26;
   for (const s of [-1, 1]) {
-    casing(16, win.height - 16, 14, win.x + s * (win.width / 2 - 16), wy, sash);
-    casing(win.width - 32, 18, 14, win.x, wy + s * (win.height / 2 - 17), sash);
+    bar(16, win.height - 16, 14, win.x + s * (win.width / 2 - 16), wy, sash);
+    bar(win.width - 32, 18, 14, win.x, wy + s * (win.height / 2 - 17), sash);
   }
-  casing(12, win.height - 40, 16, win.x, wy, sash);
-  for (const s of [-1, 1]) casing(win.width - 40, 7, 11, win.x, wy + s * (win.height / 6), sash);
+  bar(12, win.height - 40, 16, win.x, wy, sash);
+  for (const s of [-1, 1]) bar(win.width - 40, 7, 11, win.x, wy + s * (win.height / 6), sash);
   // the sill
   casing(win.width + 84, 13, 74, win.x, wy - win.height / 2 - 6, wz + 20);
   /* Glass, by its reflections and nothing else: at night a window gives the
@@ -358,7 +367,7 @@ export function buildHome(
      reaches the floor is the shape of the window, bars and all. */
   const moonFrom = new THREE.Vector3(win.x + 358, wy + 634, wz - 909);
   const moonAt = new THREE.Vector3(win.x - 197, FLOOR, wz + 501);
-  const moon = coneLamp({ colour: "#b4c6e4", candela: 3_600_000, at: moonFrom, to: moonAt, size: 14, angle: 0.25, soft: 0.25, map: 2048 });
+  const moon = coneLamp({ colour: "#b4c6e4", candela: 2_600_000, at: moonFrom, to: moonAt, size: 14, angle: 0.25, soft: 0.25, map: 2048, clear: 800 });
   scene.add(moon, moon.target);
 
   /* ---------- beams, panelling, the door ---------- */

@@ -108,7 +108,7 @@ export const VENUES: readonly Venue[] = [
       rugA: "#2c5a41", rugB: "#2d4c39", light: "#ffd9a6", ambient: 0.26,
     },
     fixture: "chandelier",
-    exposure: 1,
+    exposure: 1.75,
     rug: true,
     floor: "boards",
     furnished: true,
