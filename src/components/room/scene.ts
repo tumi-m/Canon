@@ -32,7 +32,7 @@ import { mirrors, satin } from "./vault";
 import { axminster, coveLight } from "./cinema";
 import { AIR, buildAir, type Air } from "./atmosphere";
 import type { Quality } from "./pace";
-import { bareLamp, coneLamp, createRoomLight, EXPAND, flatBounce, type RoomLight } from "./light";
+import { coneLamp, createRoomLight, EXPAND, flatBounce, type RoomLight } from "./light";
 import { finished, newBatch, put, rod, sheet, slab, turned } from "./joinery";
 import { METRE, NO_SCANS, type Scans } from "./scans";
 
@@ -421,11 +421,12 @@ function fabricOf(venue: Venue, scans: Scans, keep: <T extends { dispose(): void
   switch (venue.id) {
     case "library":
       return {
-        floor: cut("flagstones", p.floor, { relief: 1.2, rough: 0.8 }),
-        wall: cut("masonry", p.wall, { relief: 1.2, rough: 1.5 }),
-        ceiling: cut("plaster", p.ceiling),
-        timber: cut("walnut", p.timber, { rough: 0.6 }),
-        back: cut("walnut", dim(p.timber, 0.5), { rough: 0.7 }),
+        // where they are damp, sooty and trodden is in the vertex colours library.ts gives them
+        floor: cut("flagstones", p.floor, { relief: 1.2, rough: 0.8, extra: { vertexColors: true } }),
+        wall: cut("masonry", p.wall, { relief: 1.3, rough: 1.5, extra: { vertexColors: true } }),
+        ceiling: cut("worn-timber", p.ceiling, { relief: 1.4, extra: { vertexColors: true } }),
+        timber: cut("oak", p.timber, { rough: 0.85, relief: 1.3 }),
+        back: cut("oak", dim(p.timber, 0.4), { rough: 1.2 }),
         crate: cut("worn-timber", "#8a6a48", { relief: 1.2 }),
       };
     case "vault": {
@@ -533,6 +534,8 @@ export function buildStage(
   const black = keep(new THREE.MeshStandardMaterial({ color: "#101112", roughness: 0.42 }));
 
   /* ---------- the shell ---------- */
+  /** how high the roof is: +y down, like the rest of the plan */
+  const ceilY = world.ceiling ?? G.ceilY;
   const deep = G.frontZ - G.backZ;
   const midZ = (G.frontZ + G.backZ) / 2;
   const floor = put(sheet(G.roomX * 2, deep), floorMat, 0, up(G.floorY), midZ);
@@ -548,12 +551,12 @@ export function buildStage(
     scene.add(put(slab(1340, 5, 1000, { ease: 2, grain: "z", at: [0, 0, 0] }), rugMat, 0, up(G.floorY) + 2.5, -260));
   }
 
-  const ceiling = put(sheet(G.roomX * 2, deep), ceilMat, 0, up(G.ceilY), midZ);
+  const ceiling = put(sheet(G.roomX * 2, deep), ceilMat, 0, up(ceilY), midZ);
   ceiling.rotation.x = Math.PI / 2;
   scene.add(ceiling);
 
-  const wallH = G.floorY - G.ceilY;
-  const wallY = up((G.floorY + G.ceilY) / 2);
+  const wallH = G.floorY - ceilY;
+  const wallY = up((G.floorY + ceilY) / 2);
   // `from` is where along the wall a piece of it starts, so the paper meets its neighbour's
   const addWall = (w: number, x: number, z: number, ry: number, h = wallH, y = wallY, from = 0) => {
     const wall = put(sheet(w, h, [from, y - h / 2]), wallMat, x, y, z);
@@ -572,7 +575,7 @@ export function buildStage(
     const bottom = w.y + w.height / 2;
     addWall(x0 + G.roomX, (-G.roomX + x0) / 2, G.backZ, 0, wallH, wallY, -G.roomX);
     addWall(G.roomX - x1, (x1 + G.roomX) / 2, G.backZ, 0, wallH, wallY, x1);
-    addWall(w.width, w.x, G.backZ, 0, top - G.ceilY, up((G.ceilY + top) / 2), x0);
+    addWall(w.width, w.x, G.backZ, 0, top - ceilY, up((ceilY + top) / 2), x0);
     addWall(w.width, w.x, G.backZ, 0, G.floorY - bottom, up((bottom + G.floorY) / 2), x0);
   } else {
     addWall(G.roomX * 2, 0, G.backZ, 0);
@@ -597,14 +600,14 @@ export function buildStage(
     new THREE.MeshStandardMaterial({ color: "#efe6d4", emissive: new THREE.Color(p.light), emissiveIntensity: 0.9, roughness: 0.5, side: THREE.DoubleSide }),
   );
   inside.userData["source"] = true;
-  const roof = up(G.ceilY);
+  const roof = up(ceilY);
   const floorAt = (x: number, z: number) => new THREE.Vector3(x, up(G.floorY), z);
 
   for (const lamp of venue.furnished ? world.lamps : []) {
-    const drop = Math.abs(lamp.y - G.ceilY);
+    const drop = Math.abs(lamp.y - ceilY);
     const phase = (hash(lamp.key) % 628) / 100;
 
-    if (venue.fixture === "pendant" || venue.fixture === "chandelier") {
+    if (venue.fixture === "pendant") {
       /* It hangs from a pivot at the ceiling rose, so it can sway the way a
          hanging fitting does in a draught. Only the fitting moves: the light
          stays put, because its shadows are drawn once and a light that
@@ -616,66 +619,27 @@ export function buildStage(
       // the rose is screwed to the ceiling; it is what hangs from it that sways
       scene.add(put(turned([[0, -12], [7, -11], [19, -5], [20, 0], [0, 0]], 28), ironMat, lamp.x, roof, lamp.z));
 
-      if (venue.fixture === "pendant") {
-        const hang = -drop - 34;
-        const profile = [[92, 0], [88, 7], [62, 34], [30, 52], [17, 62], [15, 78], [0, 80]] as const;
-        const shade = put(turned(profile, 48), enamel, 0, hang, 0);
-        const lining = put(turned(profile.slice(0, 5).map(([r, y]) => [r - 1.4, y - 0.8] as const), 48), inside, 0, hang, 0);
-        lining.castShadow = false;
-        const bulb = new THREE.Mesh(new THREE.SphereGeometry(17, 24, 16), bulbMat);
-        bulb.position.set(0, hang + 17, 0);
-        const cord = put(rod(1.8, drop - 46, 8), ironMat, 0, -(drop - 46) / 2, 0);
-        fitting.add(shade, lining, bulb, cord);
-        // the lamp by the sofa is right under this one, and drew a dark disc round it on the ceiling as wide as a table
-        for (const part of [shade, bulb, cord]) part.castShadow = false;
-        const at = new THREE.Vector3(lamp.x, roof + hang + 14, lamp.z);
-        const down = coneLamp({ colour: p.light, candela: 760_000, at, to: floorAt(lamp.x, lamp.z), size: 20, angle: 1.4, soft: 0.6, map: 2048 });
-        scene.add(down, down.target);
-      } else {
-        // an iron hoop on four chains, a candle bulb at each of eight points
-        const hang = drop + 62;
-        const radius = 124;
-        for (const [r, y, thick] of [[radius, 0, 5], [radius, 13, 2.4], [30, 0, 3]] as const) {
-          const hoop = put(new THREE.TorusGeometry(r, thick, 10, 56), ironMat, 0, -hang + y, 0);
-          hoop.rotation.x = Math.PI / 2;
-          fitting.add(hoop);
-        }
-        const candle = turned([[0, 0], [5.5, 0], [5.5, 30], [0, 31]], 14);
-        const wax = keep(new THREE.MeshPhysicalMaterial({ color: "#efe3c6", roughness: 0.5, clearcoat: 0.3 }));
-        const flame = turned([[0, 0], [3.6, 5], [4.6, 11], [2.4, 20], [0, 28]], 14);
-        const dish = turned([[0, 0], [10, 1], [14, 5], [13, 6], [0, 3]], 20);
-        for (let i = 0; i < 8; i++) {
-          const a = (i / 8) * Math.PI * 2;
-          const x = Math.cos(a) * radius;
-          const z = Math.sin(a) * radius;
-          const lit = new THREE.Mesh(flame, bulbMat);
-          lit.position.set(x, -hang + 38, z);
-          fitting.add(put(dish, ironMat, x, -hang + 4, z), put(candle, wax, x, -hang + 7, z), lit);
-          if (i % 2 === 0) {
-            // spokes to the middle, and a chain from the rose to every other candle.
-            // oriented in the fitting's own space: lookAt would read a world
-            // matrix nobody has worked out yet
-            const spoke = put(rod(2.2, radius - 30, 8), ironMat, Math.cos(a) * (radius + 30) * 0.5, -hang, Math.sin(a) * (radius + 30) * 0.5);
-            spoke.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(Math.cos(a), 0, Math.sin(a)));
-            const run = new THREE.Vector3(x, -hang + 13, z);
-            const chain = put(rod(1.8, run.length(), 8), ironMat);
-            chain.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), run.clone().normalize());
-            chain.position.copy(run.multiplyScalar(0.5));
-            fitting.add(spoke, chain);
-          }
-        }
-        const at = new THREE.Vector3(lamp.x, roof - hang + 50, lamp.z);
-        // candles have no shade: they light the ceiling over them and the walls to the top
-        for (const part of fitting.children) part.castShadow = false;
-        scene.add(bareLamp({ colour: p.light, candela: 420_000, at, size: 62 }));
-      }
+      const hang = -drop - 34;
+      const profile = [[92, 0], [88, 7], [62, 34], [30, 52], [17, 62], [15, 78], [0, 80]] as const;
+      const shade = put(turned(profile, 48), enamel, 0, hang, 0);
+      const lining = put(turned(profile.slice(0, 5).map(([r, y]) => [r - 1.4, y - 0.8] as const), 48), inside, 0, hang, 0);
+      lining.castShadow = false;
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(17, 24, 16), bulbMat);
+      bulb.position.set(0, hang + 17, 0);
+      const cord = put(rod(1.8, drop - 46, 8), ironMat, 0, -(drop - 46) / 2, 0);
+      fitting.add(shade, lining, bulb, cord);
+      // the lamp by the sofa is right under this one, and drew a dark disc round it on the ceiling as wide as a table
+      for (const part of [shade, bulb, cord]) part.castShadow = false;
+      const at = new THREE.Vector3(lamp.x, roof + hang + 14, lamp.z);
+      const down = coneLamp({ colour: p.light, candela: 760_000, at, to: floorAt(lamp.x, lamp.z), size: 20, angle: 1.4, soft: 0.6, map: 2048 });
+      scene.add(down, down.target);
     }
   }
 
   /* ---------- the home around the shelves, where there is one ---------- */
-  const homeParts: HomeParts | null = world.home ? buildHome(scene, world, p, scans, timberMat, keep, still) : null;
-  /* The buildings nobody lives in are each fitted out by a file of their own,
-     lamps and all: see fitout.ts. */
+  const homeParts: HomeParts | null = world.home && !FITOUTS[venue.id] ? buildHome(scene, world, p, scans, timberMat, keep, still) : null;
+  /* Every building but the den is fitted out by a file of its own, lamps and
+     all: see fitout.ts. */
   const fitted = FITOUTS[venue.id]?.({ scene, world, palette: p, scans, keep, still, timber: timberMat, metal, bulb: bulbMat, enamel, inside }) ?? null;
 
   /* ---------- shelves and sleeves ---------- */
@@ -699,7 +663,7 @@ export function buildStage(
   };
 
   for (const unit of world.units) {
-    const group = buildUnit(unit, { timber: timberMat, back: backMat, crate: crateMat, metal });
+    const group = fitted?.shelved && unit.furniture === "shelf" ? new THREE.Group() : buildUnit(unit, { timber: timberMat, back: backMat, crate: crateMat, metal });
     group.position.set(unit.fx, up(unit.fy), unit.fz);
     group.rotation.y = (unit.rot * Math.PI) / 180;
     group.rotation.x = up(unit.tilt * Math.PI) / 180;
@@ -712,8 +676,9 @@ export function buildStage(
     const signW = Math.min(unit.width - 30, crate ? 300 : 480);
     const signFace = keep(new THREE.MeshPhysicalMaterial({ map: keep(signTexture(unit.label)), color: STOCK, specularIntensity: PRINT, roughness: 0.5, clearcoat: 1, clearcoatRoughness: 0.15 }));
     const { box: sign } = fronted(signW, signW * (150 / 1024), 7, metal, signFace, 0.8);
+    // the pile's lies on the table in front of it
     const signDepth = depthOf(unit) / 2;
-    sign.position.set(0, crate ? unit.height / 2 + 24 : -unit.height / 2 - 56, crate ? signDepth - 6 : signDepth + PLINTH - 4);
+    sign.position.set(0, crate ? unit.height / 2 + 24 : -unit.height / 2 - 56, crate ? signDepth - 6 : unit.furniture === "table" ? 4 : signDepth + PLINTH - 4);
     sign.userData["hit"] = {
       kind: "sign",
       key: `sign-${unit.key}`,
@@ -755,10 +720,14 @@ export function buildStage(
       const stand = depthOf(unit) / 2 - 22;
       if (unit.furniture === "table") {
         /* The played-to-death pile is a pile, not a grid: each case dropped on
-           the last, a little askew, the top one the one you went back to. */
-        const i = unit.sleeves.indexOf(sleeve);
-        const turn = ((hash(sleeve.key) % 31) - 15) * (Math.PI / 180);
-        mesh.position.set(Math.sin(i * 2.1) * 10, Math.cos(i * 1.7) * 8, 11 + i * 22.5);
+           the last, a little askew, the top one the one you went back to.
+           Past eight nobody would trust it, and they start another beside it. */
+        const nth = unit.sleeves.indexOf(sleeve);
+        const piles = unit.sleeves.length > 8 ? 2 : 1;
+        const i = Math.floor(nth / piles);
+        const aside = piles === 1 ? 0 : nth % 2 ? 46 : -46;
+        const turn = (((hash(sleeve.key) % 31) - 15) / piles) * (Math.PI / 180);
+        mesh.position.set(aside + Math.sin(i * 2.1) * (10 / piles), Math.cos(i * 1.7) * 8, 11 + i * 22.5);
         mesh.rotation.z = turn;
         mesh.userData["lift"] = 16;
       } else {
@@ -857,7 +826,7 @@ export function buildStage(
     // a vault has clean air
     light: new THREE.Color(p.light).multiplyScalar(venue.fixture === "strip" ? 0.3 : 1),
     camera,
-    anchors: homeParts?.anchors ?? null,
+    anchors: homeParts?.anchors ?? fitted?.anchors ?? null,
     screen: {
       // a hair in front of the glass
       position: screen.localToWorld(new THREE.Vector3(0, 0, 0.6)),
@@ -867,7 +836,8 @@ export function buildStage(
     },
     still,
   });
-  if (homeParts) air.group.add(homeParts.glass);
+  const glass = homeParts?.glass ?? fitted?.glass;
+  if (glass) air.group.add(glass);
   scene.add(air.group);
   disposables.push(air);
 

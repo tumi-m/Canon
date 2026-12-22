@@ -167,7 +167,13 @@ export type Furnishing = {
     | "clock"
     | "console"
     | "plant-window"
-    | "plant-sofa";
+    | "plant-sofa"
+    // what a library has instead
+    | "reading-table"
+    | "carved-chair"
+    | "globe"
+    | "lectern"
+    | "bust";
   readonly x: number;
   readonly z: number;
   readonly rot: number;
@@ -211,6 +217,8 @@ export type Plan = {
   readonly home?: Home;
   /** where you find yourself on coming in, and which way you are looking */
   readonly start?: Partial<Pose>;
+  /** how high the roof is, +y down like the rest, where it is higher than G.ceilY */
+  readonly ceiling?: number;
 };
 
 /** The parts of a lived-in room that are architecture rather than furniture. */
@@ -268,6 +276,8 @@ export type World = {
   readonly bounds: { xMin: number; xMax: number; zMin: number; zMax: number };
   /** where you are when the door opens */
   readonly start: Pose;
+  /** the roof, where this building's is not G.ceilY */
+  readonly ceiling?: number;
 };
 
 export function hash(input: string): number {
@@ -650,6 +660,7 @@ export function buildWorld(
       zMax: G.frontZ - G.radius,
     },
     start: { x: 0, z: G.spawnZ, yaw: 0, pitch: 0, ...plan.start },
+    ...(plan.ceiling === undefined ? {} : { ceiling: plan.ceiling }),
   };
 }
 

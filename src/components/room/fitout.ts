@@ -2,7 +2,9 @@ import type * as THREE from "three";
 import type { Scans } from "./scans";
 import type { Palette, VenueId } from "./venues";
 import type { World } from "./world";
+import type { HomeAnchors } from "./atmosphere";
 import { fitCinema } from "./cinema";
+import { fitLibrary } from "./library";
 import { fitSeedbank } from "./seedbank";
 import { fitVault } from "./vault";
 
@@ -10,9 +12,9 @@ import { fitVault } from "./vault";
  * What makes a building that building.
  *
  * The four walls, the shelves, the set and the capsule are the same wherever
- * you keep a canon; scene.ts makes those. A home is then made of furniture
- * (home.ts). The buildings nobody lives in are made of what they are for, and
- * each has a file that brings it: its lamps, and everything a person would
+ * you keep a canon; scene.ts makes those. The den is then made of furniture
+ * (home.ts). The rest are made of what they are for, and each has a file that
+ * brings it: its lamps, and everything a person would
  * expect to find on walking in.
  *
  * What stands on the floor is declared in venues.ts as `standing`, so that what
@@ -41,10 +43,17 @@ export type Site = {
 export type Fitted = {
   /** what moves, if anything does */
   tick?(t: number, dt: number): void;
+  /** the bookcases are built into the building, and it has drawn them: scene.ts only stands the cases on their boards */
+  readonly shelved?: boolean;
+  /** its fire, its moonlight, and what is steaming, for the air */
+  readonly anchors?: HomeAnchors;
+  /** drawn with the air and never traced: the glass in a window */
+  readonly glass?: THREE.Object3D;
 };
 
 export const FITOUTS: Partial<Record<VenueId, (site: Site) => Fitted>> = {
   vault: fitVault,
   seedbank: fitSeedbank,
   cinema: fitCinema,
+  library: fitLibrary,
 };

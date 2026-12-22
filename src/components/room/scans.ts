@@ -44,7 +44,15 @@ export type ModelName =
   | "hand-truck"
   | "fan"
   | "caged-lamp"
-  | "projector";
+  | "projector"
+  | "bust"
+  | "reading-chair"
+  | "fireside-chair"
+  | "carved-chair"
+  | "magnifying-glass"
+  | "goblet"
+  | "shield"
+  | "sword";
 
 export type SurfaceName =
   | "boards"
@@ -53,6 +61,8 @@ export type SurfaceName =
   | "frosted-floor"
   | "plaster"
   | "masonry"
+  | "dressed-stone"
+  | "oak"
   | "mahogany"
   | "walnut"
   | "worn-timber"
@@ -93,7 +103,14 @@ export function wantedFor(venue: VenueId): Wanted {
     case "den":
       return { models: home, surfaces: ["boards", "plaster", ...fireside], night: true };
     case "library":
-      return { models: home, surfaces: ["flagstones", "masonry", "plaster", ...fireside], night: true };
+      return {
+        models: [
+          "tall-clock", "gilt-frame", "candelabra", "chest", "basket", "bust", "reading-chair", "fireside-chair",
+          "carved-chair", "magnifying-glass", "goblet", "shield", "sword",
+        ],
+        surfaces: ["flagstones", "masonry", "dressed-stone", "oak", "walnut", "worn-timber", "bark", "carpet", "linen"],
+        night: true,
+      };
     case "vault":
       return {
         models: ["steel-desk", "steel-stool", "security-camera", "extinguisher", "wall-clock"],

@@ -475,6 +475,67 @@ describe("the memory palace", () => {
 });
 
 
+describe("the castle library", () => {
+  const venue = VENUES.find((v) => v.id === "library")!;
+  const build = (canon: readonly Entry[]) => buildWorld(canon, venue.shelves, venue.furnished, venue.standing, venue.plan);
+  const world = build(entries);
+  /** a canon with this many on every tier */
+  const stocked = (n: number) => build([...([3, 2, 1] as const).flatMap((w) => Array.from({ length: n }, () => entry(w))), ...Array.from({ length: n }, () => entry(3, true))]);
+
+  it("is a plan of its own, and not the den's", () => {
+    const den = buildWorld(entries);
+    for (const key of ["fireplace", "armchair", "clock"] as const) {
+      const [here, there] = [world, den].map((w) => w.home!.furniture.find((f) => f.key === key)!);
+      expect([here!.x, here!.z], key).not.toEqual([there!.x, there!.z]);
+    }
+    expect(world.home!.furniture.some((f) => f.key === "sofa" || f.key === "coffee-table")).toBe(false);
+  });
+
+  it("stands nothing in anything else, however much there is to shelve", () => {
+    for (const n of [1, 3, 5, 10, 40]) {
+      const { boxes } = stocked(n);
+      for (let i = 0; i < boxes.length; i++) {
+        for (let j = i + 1; j < boxes.length; j++) {
+          const [p, q] = [boxes[i]!, boxes[j]!];
+          expect(p.x0 < q.x1 && p.x1 > q.x0 && p.z0 < q.z1 && p.z1 > q.z0, `boxes ${i} and ${j} with ${n}`).toBe(false);
+        }
+      }
+    }
+  });
+
+  it("keeps every piece of furniture inside the walls", () => {
+    for (const piece of world.home!.furniture) {
+      const { dx, dz } = reach(piece.width, piece.depth, piece.rot);
+      expect(Math.abs(piece.x) + dx, piece.key).toBeLessThanOrEqual(G.roomX + 0.001);
+      expect(piece.z - dz, piece.key).toBeGreaterThanOrEqual(G.backZ);
+      expect(piece.z + dz, piece.key).toBeLessThanOrEqual(G.frontZ);
+    }
+  });
+
+  it("leaves the canon clear of the window however big it is, with the window clear of the good shelf", () => {
+    for (const n of [1, 5, 10, 40]) {
+      const chief = stocked(n).units.find((u) => u.accepts.weight === 3 && !u.accepts.highlighted);
+      const { window: win } = world.home!;
+      // a post's width at the end of it, and the stone the window is set in
+      if (chief) expect(chief.fx + chief.width / 2 + 28).toBeLessThan(win.x - win.width / 2 - 22);
+    }
+  });
+
+  it("leaves a clear walk from where you come in to the canon", () => {
+    for (let z = world.start.z; z > world.bounds.zMin; z -= 40) {
+      expect(collide(world.start.x, z, world.boxes, world.bounds), `pushed aside at z=${z}`).toEqual([world.start.x, z]);
+    }
+  });
+
+  it("lays the pile on the reading table", () => {
+    const pile = world.units.find((u) => u.accepts.highlighted)!;
+    const table = world.home!.furniture.find((f) => f.key === "reading-table")!;
+    expect(pile.furniture).toBe("table");
+    expect(Math.abs(pile.fx - table.x)).toBeLessThan(table.depth / 2);
+    expect(Math.abs(pile.fz - table.z)).toBeLessThan(table.width / 2);
+  });
+});
+
 describe("the vault", () => {
   const venue = VENUES.find((v) => v.id === "vault")!;
   const build = (canon: readonly Entry[]) => buildWorld(canon, venue.shelves, venue.furnished, venue.standing, venue.plan);

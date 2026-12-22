@@ -58,6 +58,14 @@ const MODELS = {
   "security-camera": { from: "security_camera_01", tris: 3600, size: 512 },
   extinguisher: { from: "korean_fire_extinguisher_01", tris: 6500, size: 1024 },
   "wall-clock": { from: "wall_clock", size: 512, parts: /hand$/, drop: /glass/ },
+  bust: { from: "marble_bust_01", tris: 7000, size: 1024 },
+  "reading-chair": { from: "GreenChair_01", size: 1024 },
+  "fireside-chair": { from: "ArmChair_01", size: 1024 },
+  "carved-chair": { from: "WoodenChair_01", tris: 9000, size: 1024 },
+  "magnifying-glass": { from: "magnifying_glass_01", tris: 2400, size: 512 },
+  goblet: { from: "brass_goblets", keep: /goblet_01/, tris: 2600, size: 512 },
+  shield: { from: "kite_shield", tris: 3600, size: 1024 },
+  sword: { from: "antique_estoc", tris: 3000, size: 512 },
   carton: { from: "cardboard_box_01", tris: 3000, size: 1024 },
   "hand-truck": { from: "hand_truck", tris: 6000, size: 512 },
   fan: { from: "modular_airduct_circular_01", keep: /circular_fan$/, size: 1024 },
@@ -68,9 +76,9 @@ const MODELS = {
 /** Surfaces that tile: colour, relief, and how rough, how shaded, how metal. */
 const FINE = new Set(["carpet", "linen", "plaster", "bark", "velvet"]); // repeats often, so 512 is plenty
 /** How much of a surface's own colour to keep. A cloth is dyed whatever the room wants; brick is brick. */
-const CHROMA = { boards: 0.5, mahogany: 0.45, walnut: 0.7, "worn-timber": 0.45, slate: 0.6, bark: 0.6, linen: 0, jacquard: 0, plaster: 0.4, "poured-wall": 0.5, carpet: 0.3, velvet: 0, veneer: 0.5, shotcrete: 0.12, "board-marked": 0.3, "power-floated": 0.25 };
+const CHROMA = { boards: 0.5, mahogany: 0.45, walnut: 0.7, "worn-timber": 0.45, slate: 0.6, bark: 0.6, linen: 0, jacquard: 0, plaster: 0.4, "poured-wall": 0.5, carpet: 0.3, velvet: 0, veneer: 0.5, masonry: 0.6, "dressed-stone": 0.45, oak: 0.6, shotcrete: 0.12, "board-marked": 0.3, "power-floated": 0.25 };
 /** Plaster was photographed patchy and damp. Its trowel marks are in its relief; its colour can be nearly even. */
-const EVEN = { plaster: 0.3, jacquard: 0.75, shotcrete: 0.7, "board-marked": 0.95, "power-floated": 1.8 };
+const EVEN = { plaster: 0.3, "dressed-stone": 0.6, masonry: 0.9, jacquard: 0.75, shotcrete: 0.7, "board-marked": 0.95, "power-floated": 1.8 };
 /** One colour all over, its figure only a difference in how the threads lie: the finish is where that shows. */
 const WOVEN = new Set(["jacquard"]);
 const SURFACES = {
@@ -79,7 +87,9 @@ const SURFACES = {
   "poured-wall": "concrete_wall_008",
   "frosted-floor": "concrete_floor_worn_001",
   plaster: "white_plaster_02",
-  masonry: "castle_wall_slates",
+  masonry: "medieval_blocks_03",
+  "dressed-stone": "medieval_wall_01",
+  oak: "oak_veneer_01",
   mahogany: "wood_table_001",
   walnut: "fine_grained_wood",
   "worn-timber": "wood_cabinet_worn_long",

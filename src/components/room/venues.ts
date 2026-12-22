@@ -12,7 +12,7 @@
  * in the plan already say as much.
  */
 
-import type { Plan, Standing } from "./world";
+import { G, type Plan, type Standing } from "./world";
 
 export type VenueId = "den" | "library" | "vault" | "seedbank" | "cinema";
 
@@ -68,8 +68,8 @@ export type Venue = {
   readonly exposure: number;
   /** a rug on the floor, or bare floor: concrete and rock take no rug */
   readonly rug: boolean;
-  /** what you walk on */
-  readonly floor: "boards" | "stone";
+  /** what you walk on: flagstones are laid in a house, and take a rug as well as boards do */
+  readonly floor: "boards" | "flagstones" | "stone";
   /**
    * Lived in — a fireplace, a sofa, a window, the door you came in by — or a
    * bare building. A home is the point of the den and the library; a vault
@@ -108,14 +108,51 @@ export const VENUES: readonly Venue[] = [
     shelves: ["the canon", "annotated", "the collection", "marginalia"],
     noun: "library",
     palette: {
-      floor: "#94887a", wall: "#ada08a", ceiling: "#c9bb9f", timber: "#5e4330",
-      rugA: "#2c5a41", rugB: "#2d4c39", light: "#ffd9a6", ambient: 0.26,
+      floor: "#94887a", wall: "#9a8f7c", ceiling: "#4d3828", timber: "#54402c",
+      rugA: "#2c5a41", rugB: "#2d4c39", light: "#ffdcae", ambient: 0.26,
     },
     fixture: "chandelier",
     exposure: 1.75,
     rug: true,
-    floor: "boards",
+    floor: "flagstones",
     furnished: true,
+    /* A long room, twice as high as the others. Books on three walls, with
+       the canon's own shelves let into them; the fire across from the good
+       shelf; the window in the far corner, where the chest stands in the
+       moonlight; and one table down the middle, to the right of the way in. */
+    plan: {
+      ceiling: -900,
+      spots: {
+        changed: { x: -190, maxWidth: 1000 },
+        good: { x: G.roomX - 30, z: -760, maxWidth: 640 },
+        odds: { furniture: "shelf", x: -(G.roomX - 30), y: -50, z: -60, rot: 90, tilt: 0, maxWidth: 480 },
+        played: { x: 222, y: G.floorY - 138, z: -462 },
+      },
+      set: { x: G.roomX - 90, z: 70 },
+      capsule: { fx: 745, fz: G.backZ + 124, rot: -7 },
+      board: { fz: 606 },
+      lamps: [
+        { key: "hoop-a", x: -110, y: -350, z: -800 },
+        { key: "hoop-b", x: 90, y: -350, z: 60 },
+      ],
+      home: {
+        furniture: [
+          { key: "fireplace", x: -950, z: -760, rot: 90, width: 460, depth: 200 },
+          { key: "armchair", x: -640, z: -1050, rot: -30, width: 190, depth: 190 },
+          // the table and the chairs pushed in to it
+          { key: "reading-table", x: 215, z: -560, rot: 90, width: 640, depth: 250 },
+          { key: "globe", x: 480, z: -1190, rot: 0, width: 110, depth: 110 },
+          { key: "lectern", x: -770, z: -330, rot: 48, width: 100, depth: 90 },
+          { key: "clock", x: -330, z: G.frontZ - 50, rot: 180, width: 132, depth: 92 },
+          { key: "carved-chair", x: 330, z: G.frontZ - 80, rot: 180, width: 130, depth: 130 },
+          { key: "bust", x: 960, z: 680, rot: -135, width: 90, depth: 90 },
+        ],
+        window: { x: 745, y: -245, width: 330, height: 630 },
+        door: { x: 0, width: 230, height: 430 },
+        rugs: [{ x: 60, z: -560, width: 800, depth: 1240 }],
+      },
+      start: { x: -44, z: 490, yaw: -3, pitch: -1 },
+    },
   },
   {
     id: "vault",

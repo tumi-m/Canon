@@ -24,7 +24,10 @@ const SURFACE: Record<SurfaceName, { readonly tile: number; readonly average: re
   "poured-wall": { tile: 2.71, average: [0.233, 0.22, 0.185] },
   "frosted-floor": { tile: 3, average: [0.219, 0.221, 0.209] },
   plaster: { tile: 1.6, average: [0.228, 0.219, 0.202] },
-  masonry: { tile: 2.9, average: [0.261, 0.216, 0.143] },
+  // big squared blocks, five courses to the picture
+  masonry: { tile: 2.2, average: [0.25, 0.216, 0.175] },
+  "dressed-stone": { tile: 1.7, average: [0.247, 0.216, 0.183] },
+  oak: { tile: 1.1, average: [0.29, 0.207, 0.143] },
   mahogany: { tile: 1.5, average: [0.386, 0.179, 0.14] },
   walnut: { tile: 0.9, average: [0.312, 0.201, 0.135] },
   "worn-timber": { tile: 1, average: [0.352, 0.19, 0.131] },
