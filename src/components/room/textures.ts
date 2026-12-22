@@ -187,6 +187,14 @@ function dyesOf(piece: Drawn): Dyes {
   return Object.fromEntries(dyes) as Dyes;
 }
 
+/**
+ * How far apart the dots of a screen are, near enough to what was asked for and
+ * always a power of two. A card looks at a print from across the room through
+ * copies of it, each half the size of the last: any other spacing falls between
+ * their pixels, and a face at the far end of the room turned into brickwork.
+ */
+const screenOf = (about: number) => 2 ** Math.max(2, Math.floor(Math.log2(about)));
+
 /** Their picture, in the sleeve's own two inks, as dots: what .photo does in Cover.module.css. */
 function halftone(image: HTMLImageElement, w: number, h: number, dot: number, dark: string, light: string): HTMLCanvasElement {
   const ctx = surface(w, h);
@@ -305,7 +313,9 @@ export function printCover(piece: Drawn, { high, photo, draft, fine = 1 }: { hig
       const deep = bandFrom - art;
       if (image && deep > 1) {
         const px = 4 * fine;
-        ctx.drawImage(halftone(image, 100 * px, Math.ceil(deep * px), 1.5 * px, dyes.dark, dyes.light), 0, art, 100, deep);
+        // dot for pixel: printed across a fraction of one, the screen comes out soft and uneven
+        const [top, tall] = [Math.round(art * px), Math.ceil(deep * px)];
+        ctx.drawImage(halftone(image, 100 * px, tall, screenOf(1.5 * px), dyes.dark, dyes.light), 0, top / px, 100, tall / px);
       } else if (deep > 8) {
         const { marks } = figure(piece, cut.motif, { width: inside, height: deep - 6 });
         ctx.save();
@@ -388,7 +398,8 @@ export function signTexture(name: string): THREE.Texture {
   }
   ctx.fillText(name, 40, h / 2 + 3);
   ctx.font = type("mono", 500, 25);
-  ctx.fillStyle = token("--red-deep", "#a31b14");
+  // not in red: red says one thing in here, and it is about a piece
+  ctx.fillStyle = cloth.quiet;
   ctx.textAlign = "right";
   ctx.fillText(add, w - 40, h / 2 + 3);
   return printed(ctx);
@@ -426,7 +437,7 @@ export function pictureTexture(piece: Drawn, { aspect, image, fine = 1 }: { aspe
   const dyes = dyesOf(piece);
   const [w, h] = [Math.round(480 * Math.sqrt(aspect * 1.2)), Math.round(480 / Math.sqrt(aspect / 1.2))];
   const ctx = surface(w, h, fine);
-  if (image) ctx.drawImage(halftone(image, w * fine, h * fine, 5 * fine, dyes.dark, dyes.light), 0, 0, w, h);
+  if (image) ctx.drawImage(halftone(image, w * fine, h * fine, screenOf(5 * fine), dyes.dark, dyes.light), 0, 0, w, h);
   else {
     ctx.fillStyle = dyes.front;
     ctx.fillRect(0, 0, w, h);

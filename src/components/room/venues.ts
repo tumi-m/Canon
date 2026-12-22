@@ -12,7 +12,7 @@
  * in the plan already say as much.
  */
 
-import type { Standing } from "./world";
+import type { Plan, Standing } from "./world";
 
 export type VenueId = "den" | "library" | "vault" | "seedbank" | "cinema";
 
@@ -78,6 +78,8 @@ export type Venue = {
   readonly furnished: boolean;
   /** what a building nobody lives in has standing on its floor: you walk round it */
   readonly standing?: readonly Standing[];
+  /** its own floor plan, where that is not the den's */
+  readonly plan?: Plan;
 };
 
 export const VENUES: readonly Venue[] = [
@@ -96,6 +98,8 @@ export const VENUES: readonly Venue[] = [
     rug: true,
     floor: "boards",
     furnished: true,
+    // a step or two in, with the lamp at your elbow and the shelf across the rug
+    plan: { start: { x: -10, z: 330, yaw: -3, pitch: -3 } },
   },
   {
     id: "library",
@@ -175,8 +179,8 @@ export const VENUES: readonly Venue[] = [
     furnished: false,
     standing: [
       // two short rows facing the set, near enough together that nobody walks between them
-      { key: "row-a", x: 455, z: 70, rot: 90, width: 466, depth: 118 },
-      { key: "row-b", x: 235, z: 70, rot: 90, width: 466, depth: 118 },
+      { key: "row-a", x: 368, z: 70, rot: 90, width: 466, depth: 118 },
+      { key: "row-b", x: 176, z: 70, rot: 90, width: 466, depth: 118 },
       // where the projector lives, across the room from what it points at
       { key: "projection", x: -990, z: 70, rot: 90, width: 420, depth: 120 },
       { key: "bench", x: 725, z: -1470, rot: 0, width: 250, depth: 92 },

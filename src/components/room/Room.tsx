@@ -196,7 +196,7 @@ function RoomScene({
   onLeave, onBrowseList, onAdd, host, opener,
 }: Props & { host: HTMLElement; opener: React.RefObject<HTMLElement | null> }) {
   const place = useMemo(() => venueById(venue), [venue]);
-  const world = useMemo(() => buildWorld(entries, place.shelves, place.furnished, place.standing), [entries, place]);
+  const world = useMemo(() => buildWorld(entries, place.shelves, place.furnished, place.standing, place.plan), [entries, place]);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -247,7 +247,7 @@ function RoomScene({
   const paused = useRef(false);
   const touch = useRef(false);
   const live = useRef<Live>({
-    x: 0, z: G.spawnZ, yaw: 0, pitch: 0, vx: 0, vz: 0, bob: 0, sway: 0,
+    ...world.start, vx: 0, vz: 0, bob: 0, sway: 0,
     keys: new Set(), look: { x: 0, y: 0 }, stick: { x: 0, y: 0 },
     aim: null, raf: 0, last: 0, frame: 0, stride: 0, intro: 1, glide: null, pointer: null,
   });

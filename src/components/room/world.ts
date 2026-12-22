@@ -134,6 +134,8 @@ export type TvSet = {
   readonly length: number;
   /** out from the wall */
   readonly depth: number;
+  /** which way the picture faces, in degrees about Y */
+  readonly rot: number;
 };
 
 /**
@@ -175,6 +177,41 @@ export type Furnishing = {
 
 /** Something else you can walk into: where its middle is, how it is turned, and its footprint. */
 export type Standing = Omit<Furnishing, "key"> & { readonly key: string };
+
+/** Where a shelf stands, and how much room it has there. */
+export type Spot = {
+  readonly furniture: Furniture;
+  readonly x: number;
+  /** its middle, +y down; a crate is stood on the floor whatever this says */
+  readonly y: number;
+  readonly z: number;
+  readonly rot: number;
+  readonly tilt: number;
+  readonly maxWidth: number;
+  readonly maxHeight?: number;
+};
+
+/**
+ * A floor plan of a building's own. The walls are where they are for all of
+ * them; what stands against which is not, or five buildings are one building
+ * in five coats of paint. Anything left out is where it is in the den.
+ */
+export type Plan = {
+  readonly spots?: {
+    readonly changed?: Partial<Spot>;
+    readonly played?: Partial<Spot>;
+    readonly good?: Partial<Spot>;
+    readonly odds?: Partial<Spot>;
+  };
+  readonly set?: Partial<TvSet>;
+  readonly board?: Partial<Pick<Feature, "fx" | "fy" | "fz" | "rot" | "width" | "height">>;
+  readonly capsule?: Partial<Pick<Feature, "fx" | "fz" | "rot">>;
+  readonly lamps?: readonly Lamp[];
+  /** for a home: its furniture, window, door and rugs */
+  readonly home?: Home;
+  /** where you find yourself on coming in, and which way you are looking */
+  readonly start?: Partial<Pose>;
+};
 
 /** The parts of a lived-in room that are architecture rather than furniture. */
 export type Home = {
@@ -229,6 +266,8 @@ export type World = {
   /** the fireplace, as somewhere to walk to; null in a bare building */
   readonly hearth: Feature | null;
   readonly bounds: { xMin: number; xMax: number; zMin: number; zMax: number };
+  /** where you are when the door opens */
+  readonly start: Pose;
 };
 
 export function hash(input: string): number {
@@ -335,6 +374,11 @@ function makeUnit(
   const cos = Math.cos(theta);
   const sin = Math.sin(theta);
 
+  /* On a bookcase a case stands on the board under it. The slots leave air all
+     round, and a case in the middle of its slot hung a hand's breadth over the
+     shelf. */
+  const sits = (row: number) => -height / 2 + (height / rows) * (row + 1) - (row === rows - 1 ? 8 : 6) - (slot.h - 10) / 2;
+
   const sleeves: Sleeve[] = [];
   for (let i = 0; i < count; i++) {
     const col = i % cols;
@@ -342,7 +386,7 @@ function makeUnit(
     const left = BORDER + PAD + col * (slot.w + GAP);
     const top = BORDER + PAD + row * (slot.h + GAP);
     const lx = left + slot.w / 2 - width / 2;
-    const ly = top + slot.h / 2 - height / 2;
+    const ly = furniture === "shelf" ? sits(row) : top + slot.h / 2 - height / 2;
     sleeves.push({
       key: `${key}-${i}`,
       entry: entries[i]!,
@@ -421,6 +465,8 @@ export function buildWorld(
   furnished = true,
   /** what else stands on the floor in those: rows of seats, a rack */
   standing: readonly Standing[] = [],
+  /** where this building puts things, where that is not where the den puts them */
+  plan: Plan = {},
 ): World {
   const sections = sectionsFor(entries, shelfNames);
   const units: Unit[] = [];
@@ -436,32 +482,29 @@ export function buildWorld(
      set; a crate is waist height at most. A bookcase's height is whatever
      the room leaves between its middle and the nearer of floor and ceiling. */
   const tall = (y: number) => 2 * Math.min(y - G.ceilY, G.floorY - y) - 8;
-  const spots = [
-    { furniture: "shelf" as const, x: 0, y: -50, z: G.backZ + 80, rot: 0, tilt: 0, maxWidth: 1000 },
-    // in a furnished room the left-hand wall shares itself with the fireplace
-    { furniture: "shelf" as const, x: -(G.roomX - 30), y: -50, z: -760, rot: 90, tilt: 0, maxWidth: furnished ? 760 : 1000 },
-    { furniture: "shelf" as const, x: G.roomX - 30, y: -50, z: -760, rot: -90, tilt: 0, maxWidth: 690 },
-    { furniture: "crate" as const, x: -430, y: 150, z: -120, rot: 20, tilt: -16, maxWidth: 520 },
-    { furniture: "crate" as const, x: 450, y: 150, z: -170, rot: -24, tilt: -16, maxWidth: 520 },
-  ];
-
-  /* In a home the coffee table holds the played-to-death pile — its origin on
-     the tabletop, 119 up — and the
-     record crate stands out of the line between the door and the fire. */
-  const table = { furniture: "table" as const, x: 630, y: G.floorY - 119, z: 30, rot: 0, tilt: 90, maxWidth: 140, maxHeight: 290 };
-  const crate = furnished ? { ...spots[3]!, x: -560, z: -480 } : spots[3]!;
+  const spots: Record<"changed" | "played" | "good" | "odds", Spot> = {
+    changed: { furniture: "shelf", x: 0, y: -50, z: G.backZ + 80, rot: 0, tilt: 0, maxWidth: 1000, ...plan.spots?.changed },
+    /* In a home the coffee table holds the played-to-death pile, its origin on
+       the tabletop, 119 up. */
+    played: furnished
+      ? { furniture: "table", x: 630, y: G.floorY - 119, z: 30, rot: 0, tilt: 90, maxWidth: 140, maxHeight: 290, ...plan.spots?.played }
+      : { furniture: "shelf", x: -(G.roomX - 30), y: -50, z: -760, rot: 90, tilt: 0, maxWidth: 1000, ...plan.spots?.played },
+    good: { furniture: "shelf", x: G.roomX - 30, y: -50, z: -760, rot: -90, tilt: 0, maxWidth: 690, ...plan.spots?.good },
+    // in a home, out of the line between the door and the fire
+    odds: { furniture: "crate", x: furnished ? -560 : -430, y: 150, z: furnished ? -480 : -120, rot: 20, tilt: 0, maxWidth: 520, ...plan.spots?.odds },
+  };
 
   /* Which shelf goes where is decided by what it is, not by where it falls in
      the list. By position, a canon with no played-to-death pieces put "the
      good shelf" wherever the played-to-death shelf would have gone. */
-  const spotFor = (a: Accepts) =>
-    a.highlighted ? (furnished ? table : spots[1]!) : a.weight === 3 ? spots[0]! : a.weight === 2 ? spots[2]! : crate;
+  const spotFor = (a: Accepts) => (a.highlighted ? spots.played : a.weight === 3 ? spots.changed : a.weight === 2 ? spots.good : spots.odds);
 
   /* The memory palace. In a home, the pieces that changed you most leave
      the bookcase for the fireplace: the first hangs over the mantel, the next
      two stand on it. The rest of the tier stays on the bookcase. */
   const loci: Locus[] = [];
-  const hearth = furnished ? LIVING_ROOM.furniture.find((f) => f.key === "fireplace")! : null;
+  const living = plan.home ?? LIVING_ROOM;
+  const hearth = furnished ? living.furniture.find((f) => f.key === "fireplace")! : null;
   let shelved = sections;
   if (hearth) {
     const changed = sections.find((sec) => sec.accepts.weight === 3 && !sec.accepts.highlighted);
@@ -486,7 +529,7 @@ export function buildWorld(
     const spot = spotFor(section.accepts);
     const unit = makeUnit(`s${i}`, section.name, section.accepts, spot.furniture, section.entries, spot, {
       maxWidth: spot.maxWidth,
-      maxHeight: spot.furniture === "crate" ? 320 : spot.furniture === "table" ? spot.maxHeight! : tall(spot.y),
+      maxHeight: spot.maxHeight ?? (spot.furniture === "crate" ? 320 : tall(spot.y)),
     });
     if (!unit) return;
     if (unit.furniture === "crate") {
@@ -519,7 +562,7 @@ export function buildWorld(
     });
   }
 
-  const set: TvSet = { x: G.roomX - 90, z: 70, length: 640, depth: 170 };
+  const set: TvSet = { x: G.roomX - 90, z: 70, length: 640, depth: 170, rot: -90, ...plan.set };
 
   /* The noticeboard hangs on the wall by the door, where a house keeps the
      things it means to get round to. It used to stand on an easel in the
@@ -533,6 +576,7 @@ export function buildWorld(
     rot: 90,
     width: 260,
     height: 190,
+    ...plan.board,
   };
   {
     const t = (board.rot * Math.PI) / 180;
@@ -540,14 +584,10 @@ export function buildWorld(
     const dz = Math.abs(Math.sin(t)) * (board.width / 2) + 30;
     boxes.push({ x0: board.fx - dx, x1: board.fx + dx, z0: board.fz - dz, z1: board.fz + dz });
   }
-  boxes.push({
-    x0: set.x - set.depth / 2,
-    x1: set.x + set.depth / 2,
-    z0: set.z - set.length / 2,
-    z1: set.z + set.length / 2,
-  });
+  const cabinet = reach(set.length, set.depth, set.rot);
+  boxes.push({ x0: set.x - cabinet.dx, x1: set.x + cabinet.dx, z0: set.z - cabinet.dz, z1: set.z + cabinet.dz });
 
-  const home = furnished ? LIVING_ROOM : null;
+  const home = furnished ? living : null;
   for (const piece of home?.furniture ?? standing) {
     const { dx, dz } = reach(piece.width, piece.depth, piece.rot);
     boxes.push({ x0: piece.x - dx - 20, x1: piece.x + dx + 20, z0: piece.z - dz - 20, z1: piece.z + dz + 20 });
@@ -555,7 +595,7 @@ export function buildWorld(
 
   /* hung high and away from where you come in: a pendant at eye level, a
      stride from the door, is a lamp in your face rather than a lit room */
-  const lamps: Lamp[] = [
+  const lamps: readonly Lamp[] = plan.lamps ?? [
     { key: "pendant-a", x: -300, y: -232, z: -820 },
     { key: "pendant-b", x: 340, y: -232, z: -260 },
   ];
@@ -591,15 +631,15 @@ export function buildWorld(
       fz: G.backZ + 160,
       rot: 18,
       ...CAPSULE,
+      ...plan.capsule,
     },
     screen: {
       key: "set",
       label: "the set",
-      // the screen faces into the room from the sideboard's back edge
-      fx: set.x + set.depth / 2 - 85,
+      fx: set.x,
       fy: G.floorY - (SET.sideboard + SET.foot + SET.height / 2),
       fz: set.z,
-      rot: -90,
+      rot: set.rot,
       width: SET.width + 40,
       height: SET.height + 40,
     },
@@ -609,6 +649,7 @@ export function buildWorld(
       zMin: G.backZ + 240,
       zMax: G.frontZ - G.radius,
     },
+    start: { x: 0, z: G.spawnZ, yaw: 0, pitch: 0, ...plan.start },
   };
 }
 
@@ -769,6 +810,20 @@ export function nearestUnit(units: readonly Unit[], cam: Camera): Unit | undefin
 /** Where you are standing and which way you are looking, in degrees. */
 export type Pose = { x: number; z: number; yaw: number; pitch: number };
 
+/**
+ * How tall the view is, in degrees, for a screen of this shape.
+ *
+ * Held across: on a wide screen a fixed height of view took in a hundred
+ * degrees from side to side, which pulls whatever is near the edges out of
+ * shape and pushes the shelf you came for to the far end of a corridor. A
+ * phone held upright gets all the height there is before the ceiling bends.
+ */
+export function lensFor(aspect: number): number {
+  const across = 76;
+  const tall = (Math.atan(Math.tan((across * Math.PI) / 360) / Math.max(0.1, aspect)) * 360) / Math.PI;
+  return Math.max(42, Math.min(72, tall));
+}
+
 /** As far back as you are ever stood to look at something you might want to take. */
 const ARM = 830;
 
@@ -792,7 +847,7 @@ export function viewpointFor(
   /** the view's width over its height */
   aspect = 16 / 9,
   /** the camera's vertical field of view, in degrees */
-  fov = 72,
+  fov = lensFor(aspect),
 ): Pose {
   const theta = (unit.rot * Math.PI) / 180;
   const tanV = Math.tan((fov * Math.PI) / 360);
@@ -803,11 +858,17 @@ export function viewpointFor(
      the far wall to fit a bookcase in, and there, picking a shelf from the list
      took you nowhere and left you nothing to take: closer, it is three cases
      and a thumb to look along the rest. */
-  const fit = Math.min(ARM, Math.max(unit.width / 2 / tanH, unit.height / 2 / tanV) * margin);
+  const whole = Math.max(unit.width / 2 / tanH, unit.height / 2 / tanV);
+  const fit = Math.min(ARM, whole * margin);
   // a crate is shallow and you look down into it; a bookcase is deep
   const back = fit + (unit.furniture === "crate" ? 40 : 75);
   const spot = (out: number) => [unit.fx + Math.sin(theta) * out, unit.fz + Math.cos(theta) * out] as const;
-  let [x, z] = collide(...spot(back), world.boxes, world.bounds);
+  const free = (out: number) => clearAt(...spot(out), world.boxes, world.bounds);
+  // nearer, as long as it all still fits: in front of the seats beats looking over them
+  const least = whole * 0.94; // a face is counted with a little air round it
+  let near = back;
+  while (near > least && !free(near)) near -= 4;
+  let [x, z] = near > least ? spot(near) : collide(...spot(back), world.boxes, world.bounds);
   for (let out = back; !clearAt(x, z, world.boxes, world.bounds); out += 20) {
     // nowhere along the line of it: then the nearest place there is
     if (out > back + 1600) {

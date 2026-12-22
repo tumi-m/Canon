@@ -117,11 +117,11 @@ function particleMaterial(shared: Shared, sprite: THREE.Texture): THREE.ShaderMa
         gl_Position = projectionMatrix * view;
         // the same attenuation as three's own points: size in world units at the view's scale
         float across = size * pointScale / -view.z;
-        gl_PointSize = clamp(across, 3.5, 40.0);
+        gl_PointSize = clamp(across, 3.0, 40.0);
         // too small to be drawn round is not a hard white dot: it is a soft one, and fainter
-        float faint = min(1.0, across / 3.5);
+        float faint = min(1.0, across / 3.0);
         // a mote on the end of your nose is a blur across the room: it goes before it gets there
-        vTint = vec4(tint.rgb, tint.a * faint * faint * smoothstep(40.0, 160.0, -view.z));
+        vTint = vec4(tint.rgb, tint.a * faint * faint * smoothstep(120.0, 320.0, -view.z));
         vDistance = -view.z;
       }
     `,
@@ -211,25 +211,27 @@ export function buildAir(options: {
   const ticks: ((t: number, dt: number) => void)[] = [];
 
   /* ---------- dust in the lamplight ----------
-     A few hundred motes drifting through the light, gathered under the
-     lamps where lit dust shows. Most of what makes still air read as air. */
-  {
-    const MOTES = 320;
+     A few motes, and only where a lamp lights them: in the cone under a
+     shade. Dust over a dark corner is a dead pixel, and in a building that is
+     kept clean there is none to see. */
+  if (anchors) {
+    const MOTES = 70;
     const dust = cloud(MOTES, material(particleMaterial(shared, sprite)));
     const rest = new Float32Array(MOTES * 3);
     const drift = new Float32Array(MOTES * 4);
     for (let i = 0; i < MOTES; i++) {
-      const lamp = world.lamps[i % Math.max(1, world.lamps.length)];
-      const near = random() < 0.8 && lamp;
-      rest[i * 3] = near ? lamp.x + (random() - 0.5) * 900 : (random() - 0.5) * G.roomX * 1.8;
-      rest[i * 3 + 1] = up(G.floorY) + 40 + random() * (G.floorY - G.ceilY - 140);
-      rest[i * 3 + 2] = near ? lamp.z + (random() - 0.5) * 900 : G.backZ + random() * (G.frontZ - G.backZ);
+      const lamp = world.lamps[i % Math.max(1, world.lamps.length)] ?? { x: 0, y: G.ceilY + 70, z: 0 };
+      const below = 60 + random() * 300;
+      const [turn, out] = [random() * Math.PI * 2, Math.sqrt(random()) * Math.min(200, 50 + below)];
+      rest[i * 3] = lamp.x + Math.cos(turn) * out;
+      rest[i * 3 + 1] = up(lamp.y) - below;
+      rest[i * 3 + 2] = lamp.z + Math.sin(turn) * out;
       drift[i * 4] = random() * Math.PI * 2;
       drift[i * 4 + 1] = 0.12 + random() * 0.3;
       drift[i * 4 + 2] = 18 + random() * 40;
       // how fast it catches the light and loses it again
       drift[i * 4 + 3] = 0.4 + random() * 1.2;
-      dust.sizes[i] = 1.5 + random() ** 3 * 2.4;
+      dust.sizes[i] = 0.8 + random() ** 3 * 0.9;
     }
     dust.positions.set(rest);
     const place = (t: number) => {
@@ -245,7 +247,7 @@ export function buildAir(options: {
         dust.tints[i * 4] = light.r * 0.9;
         dust.tints[i * 4 + 1] = light.g * 0.9;
         dust.tints[i * 4 + 2] = light.b * 0.9;
-        dust.tints[i * 4 + 3] = 0.34 * glint;
+        dust.tints[i * 4 + 3] = 0.26 * glint;
       }
       dust.flush();
     };
@@ -414,7 +416,7 @@ export function buildAir(options: {
     group.add(beam);
 
     /* ---------- motes in the beam ---------- */
-    const MOON_MOTES = 120;
+    const MOON_MOTES = 50;
     const motes = cloud(MOON_MOTES, material(particleMaterial(shared, sprite)));
     const seat = new Float32Array(MOON_MOTES * 5);
     const corner = (u: number, v: number, list: readonly THREE.Vector3[]) =>
@@ -428,7 +430,7 @@ export function buildAir(options: {
       seat[i * 5 + 2] = random() ** 1.6 * 0.85;
       seat[i * 5 + 3] = random() * Math.PI * 2;
       seat[i * 5 + 4] = 0.05 + random() * 0.12;
-      motes.sizes[i] = 1.4 + random() * 1.6;
+      motes.sizes[i] = 0.8 + random() * 0.8;
     }
     const moonlight = new THREE.Color("#ccd6e8");
     const axis = anchors.moonAt.clone().sub(anchors.moon).normalize();

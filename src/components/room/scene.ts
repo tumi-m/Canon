@@ -9,13 +9,12 @@ import { isDraft } from "@/lib/drafts";
 import type { Entry } from "@/lib/schema";
 import { draw as spineOf } from "@/lib/spine";
 import { channelsFrom, MISSING, posterForEntry, thumbnailForEntry } from "@/lib/youtube";
-import { G, GAP, hash, SET, type Accepts, type Unit, type World } from "./world";
+import { G, GAP, hash, lensFor, SET, type Accepts, type Unit, type World } from "./world";
 import type { Palette, Venue } from "./venues";
 import {
   boardTexture,
   signTexture,
   cardTexture,
-  clothFor,
   pictureTexture,
   printCover,
   type Printed,
@@ -33,7 +32,7 @@ import { mirrors, satin } from "./vault";
 import { axminster, coveLight } from "./cinema";
 import { AIR, buildAir, type Air } from "./atmosphere";
 import type { Quality } from "./pace";
-import { coneLamp, createRoomLight, EXPAND, flatBounce, type RoomLight } from "./light";
+import { bareLamp, coneLamp, createRoomLight, EXPAND, flatBounce, type RoomLight } from "./light";
 import { finished, newBatch, put, rod, sheet, slab, turned } from "./joinery";
 import { METRE, NO_SCANS, type Scans } from "./scans";
 
@@ -185,7 +184,8 @@ function dyed(geometry: THREE.BufferGeometry, colour: string): THREE.BufferGeome
  */
 function banded(width: number, height: number, depth: number, { dyes, band }: Printed, sides: THREE.Material, front: THREE.Material): THREE.Mesh {
   const PAPER = 0.9;
-  const [w, h] = [width - 1.6, height - 1.6];
+  // the paper goes to the very edge: a hem of cloth round it is a red outline from across the room
+  const [w, h] = [width - 0.3, height - 0.3];
   const from = h / 2 - band.from * h;
   const to = h / 2 - band.to * h;
   const box = put(
@@ -518,7 +518,7 @@ export function buildStage(
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x000000);
 
-  const camera = new THREE.PerspectiveCamera(72, 1, NEAR, FAR);
+  const camera = new THREE.PerspectiveCamera(lensFor(16 / 9), 16 / 9, NEAR, FAR);
 
   const disposables: { dispose(): void }[] = [];
   const keep = <T extends { dispose(): void }>(thing: T): T => {
@@ -626,8 +626,10 @@ export function buildStage(
         bulb.position.set(0, hang + 17, 0);
         const cord = put(rod(1.8, drop - 46, 8), ironMat, 0, -(drop - 46) / 2, 0);
         fitting.add(shade, lining, bulb, cord);
+        // the lamp by the sofa is right under this one, and drew a dark disc round it on the ceiling as wide as a table
+        for (const part of [shade, bulb, cord]) part.castShadow = false;
         const at = new THREE.Vector3(lamp.x, roof + hang + 14, lamp.z);
-        const down = coneLamp({ colour: p.light, candela: 1_150_000, at, to: floorAt(lamp.x, lamp.z), size: 20, angle: 1.4, soft: 0.2, map: 2048 });
+        const down = coneLamp({ colour: p.light, candela: 760_000, at, to: floorAt(lamp.x, lamp.z), size: 20, angle: 1.4, soft: 0.6, map: 2048 });
         scene.add(down, down.target);
       } else {
         // an iron hoop on four chains, a candle bulb at each of eight points
@@ -663,10 +665,9 @@ export function buildStage(
           }
         }
         const at = new THREE.Vector3(lamp.x, roof - hang + 50, lamp.z);
-        const down = coneLamp({ colour: p.light, candela: 720_000, at, to: floorAt(lamp.x, lamp.z), size: 62, angle: 1.32, soft: 0.35, map: 2048 });
-        // the ring itself is under the light, and its shadow would be the size of the room
+        // candles have no shade: they light the ceiling over them and the walls to the top
         for (const part of fitting.children) part.castShadow = false;
-        scene.add(down, down.target);
+        scene.add(bareLamp({ colour: p.light, candela: 420_000, at, size: 62 }));
       }
     }
   }
@@ -763,8 +764,13 @@ export function buildStage(
       } else {
         // put back by hand: none of them is quite in line, or quite square
         const [a, b, c] = [hash(`${sleeve.key} in`), hash(`${sleeve.key} turn`), hash(`${sleeve.key} lean`)].map((n) => (n % 101) / 50 - 1) as [number, number, number];
-        mesh.position.set(sleeve.left + slot.w / 2 - unit.width / 2, up(sleeve.y - unit.fy) - 1, stand + a * 3);
+        mesh.position.set(sleeve.left + slot.w / 2 - unit.width / 2, up(sleeve.y - unit.fy), stand + a * 3);
         mesh.rotation.set(-0.006 + c * 0.01, b * 0.018, c * 0.0035);
+        // in a crate they lean back against the ones behind, and the crate itself stands square on the floor
+        if (crate) {
+          mesh.position.z -= 6;
+          mesh.rotation.x -= 0.1;
+        }
         const reach = new THREE.Mesh(new THREE.PlaneGeometry(slot.w + GAP, slot.h), cover);
         reach.visible = false;
         mesh.add(reach);
@@ -821,8 +827,10 @@ export function buildStage(
   led.position.set(SET.width / 2 - 16, -SET.height / 2 - 3, 7);
   tv.add(led);
   const TV_Y = up(G.floorY) + SET.sideboard + SET.foot + SET.height / 2;
-  tv.position.set(set.x - 8, TV_Y, set.z);
-  tv.rotation.y = -Math.PI / 2;
+  /** out from the wall the set stands against */
+  const facing = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), (set.rot * Math.PI) / 180);
+  tv.position.set(set.x, TV_Y, set.z).addScaledVector(facing, 8);
+  tv.rotation.y = (set.rot * Math.PI) / 180;
   tv.userData["hit"] = {
     kind: "tv", key: "__tv", entry: null, label: "the television", shelf: world.screen.label,
   } satisfies Hit;
@@ -833,13 +841,13 @@ export function buildStage(
   const cabinet =
     scans.model("cabinet", [1.45, SET.sideboard / (0.68 * METRE), 1.6]) ??
     new THREE.Group().add(put(slab(set.length, SET.sideboard - 24, set.depth - 14, { ease: 3 }), timberMat, 0, SET.sideboard / 2 + 12, 0));
-  cabinet.position.set(set.x + 6, up(G.floorY), set.z);
-  cabinet.rotation.y = -Math.PI / 2;
+  cabinet.position.set(set.x, up(G.floorY), set.z).addScaledVector(facing, -6);
+  cabinet.rotation.y = (set.rot * Math.PI) / 180;
   scene.add(cabinet);
 
   // the screen is its own light source, the way a television actually is
   const glow = new THREE.PointLight(new THREE.Color("#9fd4ff"), 0, 3000, 2);
-  glow.position.set(set.x - 150, TV_Y, set.z);
+  glow.position.set(set.x, TV_Y, set.z).addScaledVector(facing, 150);
   scene.add(glow);
 
   /* ---------- the air ---------- */
@@ -916,7 +924,7 @@ export function buildStage(
   label.rotation.x = -0.2;
   const wax = put(
     turned([[0, 0], [15, 0], [16.5, 2.4], [14, 4.6], [11, 3.6], [0, 3.2]], 26),
-    keep(new THREE.MeshPhysicalMaterial({ color: clothFor(3).field, roughness: 0.35, clearcoat: 0.8, clearcoatRoughness: 0.25 })),
+    keep(new THREE.MeshPhysicalMaterial({ color: "#2c5644", roughness: 0.35, clearcoat: 0.8, clearcoatRoughness: 0.25 })),
     114, 16, 111,
   );
   wax.rotation.x = Math.PI / 2 - 0.2;
@@ -1243,6 +1251,7 @@ export function buildStage(
     resize(width, height, dpr) {
       size = { width, height, ratio: dpr };
       camera.aspect = width / height;
+      camera.fov = lensFor(camera.aspect);
       camera.updateProjectionMatrix();
       renderer.setPixelRatio(dpr);
       renderer.setSize(width, height, false);

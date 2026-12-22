@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Entry } from "@/lib/schema";
-import { alongWay, buildWorld, clearAt, collide, G, nearestUnit, reach, routeTo, sectionsFor, viewpointFor, type Face } from "./world";
+import { alongWay, buildWorld, clearAt, collide, G, lensFor, nearestUnit, reach, routeTo, sectionsFor, viewpointFor, type Face } from "./world";
 import { getCanon } from "@/lib/canon";
 import { VENUES, venueById } from "./venues";
 
@@ -166,7 +166,7 @@ describe("venues", () => {
 
 describe("the seed bank", () => {
   const venue = VENUES.find((v) => v.id === "seedbank")!;
-  const world = buildWorld(entries, venue.shelves, venue.furnished, venue.standing);
+  const world = buildWorld(entries, venue.shelves, venue.furnished, venue.standing, venue.plan);
 
   it("keeps every rack inside the walls, clear of the shelves and of each other", () => {
     for (const piece of venue.standing!) {
@@ -177,7 +177,7 @@ describe("the seed bank", () => {
     }
     for (const size of [1, 5, 10, 40]) {
       const many = [3, 2, 1].flatMap((w) => Array.from({ length: size }, () => entry(w as 1 | 2 | 3))).concat(Array.from({ length: size }, () => entry(3, true)));
-      const { boxes } = buildWorld(many, venue.shelves, venue.furnished, venue.standing);
+      const { boxes } = buildWorld(many, venue.shelves, venue.furnished, venue.standing, venue.plan);
       const standing = boxes.slice(-venue.standing!.length);
       for (const a of standing) {
         for (const b of boxes) {
@@ -259,13 +259,24 @@ describe("viewpointFor", () => {
     const wide = viewpointFor(back, world, 16 / 9);
     const tall = viewpointFor(back, world, 390 / 844);
     const from = (p: { x: number; z: number }) => Math.hypot(back.fx - p.x, back.fz - p.z);
-    expect(from(tall)).toBeGreaterThan(from(wide) * 1.5);
+    expect(from(tall)).toBeGreaterThan(from(wide));
+    // held across, all of it is in view with the name under it
+    const across = Math.tan((lensFor(16 / 9) * Math.PI) / 360) * (16 / 9);
+    expect((back.width / 2) / (from(wide) - 75)).toBeLessThan(across);
+  });
+
+  it("looks through a lens that does not pull the edges of the room out of shape", () => {
+    const across = (aspect: number) => (Math.atan(Math.tan((lensFor(aspect) * Math.PI) / 360) * aspect) * 360) / Math.PI;
+    for (const aspect of [4 / 3, 16 / 10, 16 / 9]) expect(across(aspect)).toBeCloseTo(76, 0);
+    // a very wide window is not a letterbox, and a phone held upright still sees the floor and the ceiling
+    expect(lensFor(32 / 9)).toBe(42);
+    expect(lensFor(390 / 844)).toBe(72);
   });
 
   it("never stands you out of reach of what you came for, however narrow the screen", () => {
     // the reticle takes hold of things up to 1500 away; these want to be well inside that
     for (const venue of VENUES) {
-      const there = buildWorld(entries, venue.shelves, venue.furnished, venue.standing);
+      const there = buildWorld(entries, venue.shelves, venue.furnished, venue.standing, venue.plan);
       for (const unit of there.units) {
         const at = viewpointFor(unit, there, 320 / 700);
         expect(Math.hypot(unit.fx - at.x, unit.fz - at.z), `${venue.id}: ${unit.label}`).toBeLessThan(1250);
@@ -282,7 +293,7 @@ describe("viewpointFor", () => {
 describe("walking to a place picked from the list", () => {
   /** every place on the list, in every building, on a wide screen, a squarish one and a phone */
   const visits = VENUES.flatMap((v) => {
-    const world = buildWorld(entries, v.shelves, v.furnished, v.standing);
+    const world = buildWorld(entries, v.shelves, v.furnished, v.standing, v.plan);
     const faces: Face[] = [...world.units, ...(world.hearth ? [world.hearth] : []), world.screen, world.capsule, world.board];
     return [16 / 9, 4 / 3, 390 / 844].map((aspect) => ({
       name: `${v.id} at ${aspect.toFixed(2)}`,
@@ -466,7 +477,7 @@ describe("the memory palace", () => {
 
 describe("the vault", () => {
   const venue = VENUES.find((v) => v.id === "vault")!;
-  const build = (canon: readonly Entry[]) => buildWorld(canon, venue.shelves, venue.furnished, venue.standing);
+  const build = (canon: readonly Entry[]) => buildWorld(canon, venue.shelves, venue.furnished, venue.standing, venue.plan);
   const world = build(entries);
   const stands = (x: number, z: number) => {
     const [nx, nz] = collide(x, z, world.boxes, world.bounds);
@@ -516,7 +527,7 @@ describe("the vault", () => {
 
 describe("the cinema", () => {
   const venue = venueById("cinema");
-  const world = buildWorld(entries, venue.shelves, false, venue.standing);
+  const world = buildWorld(entries, venue.shelves, false, venue.standing, venue.plan);
   const { boxes, bounds } = world;
   const free = (x: number, z: number) => {
     const [a, b] = collide(x, z, boxes, bounds);
