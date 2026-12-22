@@ -29,14 +29,12 @@ matters. Copy `.env.example` to `.env.local` to switch them on (see
 | `npm run typecheck` · `npm run lint` | tsc strict, eslint |
 | `npm test` | vitest — the pure layer |
 | `npm run test:rls` | row level security, against a real Postgres (`RLS_DATABASE_URL`) |
-| `npm run test:e2e` | playwright — the critical paths, with accounts off and on |
+| `npm run test:e2e` | playwright — the critical paths, with accounts off and on. Run `npm run build` first |
 
 Deploying to Vercel: import the repo and it builds. `vercel.json` pins
 `"framework": "nextjs"` — without it, a project whose Framework Preset has been
-set to "Other" looks for a `public/` directory after the build and fails with
-*No Output Directory named "public"*. Next builds to `.next`; there is no
-`public/` here and adding an empty one would "fix" the error by deploying a
-static shell with no app in it.
+set to "Other" takes `public/` for the whole site and deploys the room's
+furniture with no app round it. Next builds to `.next`.
 
 CI runs typecheck → lint → test → build → e2e on every push and PR, and the
 row level security suite against a Postgres 16 service alongside.
@@ -45,33 +43,36 @@ row level security suite against a Postgres 16 service alongside.
 
 ## What is built
 
-- **`/`** — the front.
-- **`/[handle]`** — a canon, in two views. **The wall** (default) is image-led
-  and quiet: YouTube's own artwork, big tiles, a lot of air, and the *why* on
-  the tile rather than hidden behind a hover. **The list** is the reading view.
-  Both are statically generated, server-rendered, and fully readable with
+- **`/`** — the front: a real canon standing on a shelf, what a band and a
+  sleeve are, the room, and a place kept for yours.
+- **`/[handle]`** — a canon, drawn to scale. Every piece is a spine as thick
+  as it is long, standing on a board with a ruler on it, so six minutes is a
+  sliver and six hours is a brick. Pull one out and its sleeve comes with it:
+  the title, the picture, the *why* on its band, and where to watch it from
+  where you are. **The wall** is the shelf; **the list** is the same shelf
+  with every *why* beside it. Both are server-rendered and readable with
   javascript switched off — view and region are query params, so any way of
-  looking at a canon is a URL you can send somebody. Sent, it unfurls as a
-  card with whose canon it is and the pieces that changed them
-  (`[handle]/opengraph-image.tsx`, drawn at build time with `next/og`).
-- **the room** — somebody's den, opened from a canon and drawn on the GPU:
-  a lived-in living room with the canon shelved through it, a fire with the
-  pieces that changed them most over the mantel, a television that plays the
-  canon on a 90s monitor, and — on a machine with a graphics card — a path
-  tracer that develops the room into a ray-traced still whenever you stand
-  still. Five buildings to keep it in.
+  looking at a canon is a URL you can send somebody. Sent, it unfurls as that
+  shelf.
+- **your own canon** — signed in, the page is where you keep it. Paste a link
+  anywhere on it and the form opens with the title and length already looked
+  up; say why, pick what it did to you, and it is on the shelf. Drag pieces
+  into order, rewrite a why, move one to another shelf, take one off and put
+  it back, and decide whether anyone with the link can see it. What you added
+  before you had an account moves in.
+- **the room** — the same canon, shelved through a building you can walk
+  round: a den with a fire in it, a castle library, a vault, a seed bank, a
+  small cinema. Photographed materials and scanned furniture, lit by the
+  lamps you can see.
 - **accounts** — sign in with Google, Apple or an email link (`/signin`),
   claim the handle your canon lives at (`/welcome`), and keep its name, line
-  and region (`/account`). A claimed handle is a canon at `/<handle>` from
-  that moment. Switched on by the Supabase settings; see [Accounts](#accounts).
+  and region (`/account`). Switched on by the Supabase settings; see
+  [Accounts](#accounts).
 
-**What is deliberately not built yet:** shelves and entries in the database
-(M3) — an account's canon starts empty, and what you add stays a draft on your
-device until then — and anything needing a credential this build does not
-have: Stripe, TMDB. There are no stubs pretending to work; a fake sign-in is
-worse than none, because it looks finished. The seed canon is a static object
-in `src/lib/canon.ts`, parsed through the same zod schema an API write will
-use.
+**What is deliberately not built yet:** inviting people by name, households
+and capsules (M6) — a canon is closed or open to anyone with the link — and
+anything needing a credential this build does not have: Stripe, TMDB. There
+are no stubs pretending to work.
 
 `docs/PROGRESS.md` has the milestone-by-milestone state and what the next
 session needs to know. `docs/PLAN.md` is the spec; `docs/BUSINESS.md` the case.
@@ -81,26 +82,37 @@ session needs to know. `docs/PLAN.md` is the spec; `docs/BUSINESS.md` the case.
 ## Layout
 
 ```
-src/app/               routes — server components by default
-src/lib/schema.ts      zod shapes, and the two character caps
-src/lib/canon.ts       the seed canon
+src/app/                 routes — server components by default
+src/app/[handle]/        a canon, and actions.ts: everything its owner can do to it
+src/app/(account)/       /signin, /welcome, /account — and src/app/auth/callback
+src/lib/schema.ts        zod shapes, and the two character caps
+src/lib/canon.ts         the seed canon
+src/lib/shelf.ts         a canon in the database: reading it, and every write to it
+src/lib/keeping.ts       what a shelf looks like once a change its owner made is true
+src/lib/drafts.ts        adding where there is nowhere to save: kept in this browser
+src/lib/links.ts         one address per thing, whatever was pasted
+src/lib/lookup.ts        what a link is called, asked of the link, and never of our own network
+src/lib/spine.ts         the shelf as arithmetic: thickness, cloth, where each board breaks
+src/lib/lettering.ts     a title set to fill its spine, on the server (metrics and outlines
+                         are generated: scripts/lettering-*)
+src/lib/figure.ts        the picture on a sleeve that has no picture
+src/lib/card.ts          the link preview: the shelf, as an svg of nothing but shapes
 src/lib/availability.ts  where a thing can be watched, per region
-src/lib/runtime.ts     "1hr 47m" → minutes, and back
-src/lib/youtube.ts     id parsing, embeds, thumbnails, the channel dial
-src/lib/account.ts     the rules an account lives by: handles, safe redirects, edits
-src/lib/profiles.ts    who is signed in, and the canon behind an account's handle
-src/lib/supabase/      the server clients, and whether accounts are switched on
-src/middleware.ts      keeps a session alive; does nothing for visitors without one
-src/app/(account)/     /signin, /welcome, /account — and src/app/auth/callback
-supabase/migrations/   the schema and its row level security
-tests/rls/             the proof that security holds, against a real Postgres
-src/lib/roomSound.ts   procedural footsteps — no assets, off by default
-src/components/room/   the walkable den — world.ts is the model, scene.ts the meshes,
-                       light and passes, home.ts the furniture, atmosphere.ts the
-                       air, trace.ts the path tracer, textures.ts the painted
-                       materials, Monitor.tsx the big screen, Room.tsx the camera,
-                       the hud and everything you can press
-prototype/canon.html   the original single-file prototype, kept as reference
+src/lib/runtime.ts       "1hr 47m" → minutes, and back
+src/lib/youtube.ts       id parsing, embeds, thumbnails, the channel dial
+src/lib/account.ts       the rules an account lives by: handles, safe redirects, edits
+src/lib/profiles.ts      who is signed in, and the canon behind an account's handle
+src/lib/supabase/        the server clients, and whether accounts are switched on
+src/middleware.ts        keeps a session alive; does nothing for visitors without one
+src/lib/roomSound.ts     procedural footsteps — no audio files, off by default
+src/components/          the shelf, the sleeves, the masthead, the forms
+src/components/room/     the five buildings — see below
+public/room/             what they are built from: scans, surfaces, measured light
+scripts/room-*.mjs       how those were made
+supabase/migrations/     the schema and its row level security
+tests/rls/               the proof that security holds, against a real Postgres
+tests/stack/             enough of Supabase to run the app against, made of the real parts
+prototype/canon.html     the original single-file prototype, kept as reference
 ```
 
 ### The availability layer
@@ -119,155 +131,157 @@ because retrofitting them across a 3D room is miserable:
 The seed table stands in for the live response. M4 replaces the data, not the
 callers.
 
+### Keeping a canon
+
+- **The page answers first.** A change is on the shelf the moment you make it
+  and is sent afterwards; if it will not save, the shelf goes back to what is
+  true, what you wrote is still in the form, and the page says so.
+- **The database decides.** `actions.ts` checks what it was sent with zod and
+  finds out who is asking; whether they may is row level security's answer,
+  and only its. No server code filters by owner to keep anybody out.
+- **One row per thing.** `works` is shared by everyone who keeps a piece, so
+  `canonicalUrl` gives a video one address however it was copied.
+- **Looking up a link is this server fetching an address a stranger typed.**
+  `lookup.ts` checks the address it is actually connecting to, after the name
+  has resolved and at every redirect, and reads only the start of the page. A
+  visitor who is not signed in can only ask about a YouTube video.
+
 ### The room
 
-Not a shop — somebody's living room. A sofa facing the set, a leather
-armchair turned to the fire, a coffee table with a mug going cold on it, a
-lamp on a side table, plants, a clock on the wall telling the real time, and
-a window with the night in it and the moon coming through. The canon is
-shelved through it the way a collection actually lives: a bookcase on the
-back wall, shelves along the side, a record crate on the rug, the pile you
-played to death on the coffee table, and the capsule — a strongbox with a
-brass plate — in the back corner.
+Somebody's place, not a shop. In the den: a chesterfield facing the set, a
+chair turned to the fire, a mug going cold on the coffee table, a clock
+telling the real time, and the night at the window. The canon is shelved
+through it the way a collection actually lives: a bookcase on the back wall,
+shelves along the side, a record crate, the pile you played to death on the
+table, and the capsule in the back corner.
 
 **A memory palace.** The pieces that changed you most are not on a shelf at
-all. They have places of their own — one framed over the mantel, two
-standing on it — each with its why written on a card beside it. A place is
-remembered better than a list, and a canon is a list of what you want
-remembered. Which piece goes where is decided by the piece, not its index,
+all. They have places of their own — one framed over the mantel, two standing
+on it — each with its why on a card beside it. A place is remembered better
+than a list. Which piece goes where is decided by the piece, not its index,
 so adding something new does not shuffle the rest of the room.
 
 The room's code is loaded only when someone presses "step into the room"
-(and fetched the moment a hand hovers on the way there), so a canon page
-does not make every visitor download three.js to read a list.
+(and fetched the moment a hand hovers on the way there), so a canon page does
+not make every visitor download three.js to read a list.
 
 | | |
 |---|---|
 | walk | `W A S D`, the on-screen pad, or the stick on a touch screen |
 | look | arrow keys, or drag; touch drags to look. `L` captures the mouse for mouse look, `Esc` lets it go |
 | take something off the shelf | point at it and click, or `E` / `Enter` with the reticle on it, or tap the label on touch |
-| go somewhere | click a place in the list top right, or press its number — `1`–`4` the shelves, then the set, the capsule and the noticeboard |
+| go somewhere | click a place in the list top right, or press its number — it walks you round the furniture |
 | add something | look at a shelf's name board or the noticeboard and press `E` |
 | watch full size | `T`, or look at the set and press `E` |
 | change channel | `[` and `]` · `M` mutes |
-| ray tracing | stand still. `P` or the hud button turns it off and on |
+| ray tracing | `P` or the hud button, then stand still. Off until you ask |
 | leave | `Esc`, or the button top-left. `Esc` unwinds one layer at a time |
 
-**How it is put together.** It is three.js (`three@0.181`), with
-`three-gpu-pathtracer` and `three-mesh-bvh` for the ray-traced still — the
-only dependencies the room adds, and the tracer is fetched only the first
-time somebody stands still with it on (59 KB gzipped). In these files:
+It is three.js (`three@0.181`), with `three-gpu-pathtracer` and
+`three-mesh-bvh` for the ray-traced still. In these files:
 
-- `world.ts` — the model, as pure functions: where every shelf, sleeve, the
-  set and the capsule sit, the collision boxes, which shelf you are nearest,
-  and where to stand to see any of them whole on this screen. Unit-tested
-  without a browser, including against generated canons of every size from
-  one piece a tier to forty — a tier bigger than its spot can hold at full
-  size gets smaller cases, never a bookcase through the ceiling or into the
-  set.
-- `scene.ts` — turns the model into meshes and lights, owns the passes a
-  frame goes through, and everything that moves on its own (the pendants'
-  sway, the capsule's glow, the set's flicker, a case easing off its shelf)
-  behind one `tick(t, dt)`.
-- `home.ts` — the furniture, the fireplace, the window and the moon, the
-  clock: everything that makes the den a home and holds nothing.
-- `atmosphere.ts` — the air: the fire's flames, embers, steam off the mug,
-  the moonbeam and the motes in it, dust in the lamplight, lines on the set.
-- `trace.ts` — the darkroom: the path tracer, and what it takes to show its
-  picture.
-- `textures.ts` — wood, plaster, brick, wallpaper, the night and every sleeve
-  cover are painted at runtime into canvases. There are no image assets to
-  ship.
-- `Monitor.tsx` — the big screen, drawn as the screen most of these were
-  first watched on.
-- `Room.tsx` — the camera, the frame loop, the reticle, the mouse, the HUD,
-  the card.
+- `world.ts` — the model, as pure functions: where every shelf, sleeve and
+  piece of furniture sits, what you bump into, the way round it on foot, and
+  where to stand to see any shelf whole on this screen. Unit-tested without a
+  browser, against canons of every size.
+- `scene.ts` — turns the model into meshes, owns the passes a frame goes
+  through, and everything that moves on its own behind one `tick(t, dt)`.
+- `light.ts` — how light behaves: bounced light, reflections, soft shadows
+  and the film.
+- `scans.ts` · `joinery.ts` — loading the scans, and cutting things out of
+  photographed materials at their real size.
+- `home.ts` — what makes the den and the library homes. `vault.ts` ·
+  `seedbank.ts` · `cinema.ts` — what makes each of the others itself, handed
+  a site by `fitout.ts`.
+- `venues.ts` — the five buildings: colours, exposure, words, what stands
+  where.
+- `atmosphere.ts` — the air: flames, embers, steam, the moonbeam, dust.
+- `trace.ts` — the darkroom: the path tracer.
+- `pace.ts` — how good the picture is, following how fast the machine is.
+- `textures.ts` — things with writing or a picture on them.
+- `Monitor.tsx` — the big screen. `Room.tsx` — the camera, the frame loop,
+  the reticle, the mouse, the hud, the card.
+
+**What it is made of.** Furniture and surfaces are photogrammetry from
+[Poly Haven](https://polyhaven.com), given away under CC0. `room-assets.mjs`
+is the record of which, and of what was done to each: thinned, reduced, its
+colour evened so the room can dye it. A building downloads only what it is
+built from, and a test fails if one passes 8 MB or if anything is shipped that
+no building asks for. A scan that does not arrive is left out and a surface
+that does not is plain paint: the room opens either way.
+
+**How it is lit.** Three things take the place of a flat ambient colour:
+
+- *Bounced light*, measured beforehand at 360 points through each building
+  (`room-light.mjs`, which builds the real room in a browser and looks all the
+  way round from each one) and read back by every pixel. **Run it again after
+  moving a lamp, a wall or a large piece of furniture**; it writes
+  `public/room/light/<venue>.bin`.
+- *Reflections of this room*: photographed from its own middle and projected
+  back onto its own walls, so the lamp in a varnished board is where the lamp
+  is.
+- *Shadows from lamps that have a size*: sharp where a chair leg meets the
+  floor, soft by the time they reach the wall.
+
+Then the frame goes through ambient occlusion, the air, bloom and one tone
+map, giving things up in the order they are missed least on a machine that
+cannot keep pace. It never goes below one pixel to a pixel on a graphics card.
+
+**Stand still and it develops**, if you have turned ray tracing on:
+`three-gpu-pathtracer` traces the room a few tiles a frame and the print fades
+up over the raster frame. The first step you take puts the raster frame back.
+It is off by default because the lit room is now as good to look at sooner,
+and does not cost a laptop its battery.
 
 Things worth knowing before editing it, because each one cost a debugging
 session:
 
-1. **`world.ts` measures `+y` down; three.js measures `+y` up.** The model
-   was authored for CSS transforms. Every vertical coordinate crosses into
-   the scene through one `up()` in `scene.ts` — skip it and the room is built
-   upside down, with the reticle aiming at a mirror of it.
+1. **`world.ts` measures `+y` down; three.js measures `+y` up.** Every
+   vertical coordinate crosses into the scene through one `up()`.
 2. **Light is in candela, at the room's scale.** The room is ~2000 *units*
-   across and point lights fall off with the square of distance, so a lamp
-   needs an intensity in the millions. An intensity of 1 renders black.
-3. **The reticle is a real raycast over the ring it draws** — five rays, the
-   centre and the rim — and cases on a shelf touch. A single ray threads the
-   seam between two cases; a gap between cases is somewhere to stand square
-   in front of a bookcase and aim at nothing.
-4. **Shadows are drawn once.** Nothing that casts one ever moves, and each
-   lamp's shadow is a cube map — six extra renders of the room. Hanging
-   fittings sway, but only the fittings; the lights stay where their shadows
-   are. In a home only the fire and the moon cast shadows; the pendants fill.
-5. **The picture follows the frame rate.** A machine that cannot hold ~30fps
-   gives up ambient occlusion, then resolution (down to 0.6×), then bloom,
-   counted in real seconds; a pass it has shown it cannot afford stays off
-   for the visit, and resolution is earned back.
-6. **Every mesh has one material.** The path tracer files materials per
-   mesh, and a mesh with a material array put every mesh after it in the
-   wrong one — a sign's lettering traced across the ceiling. A case is five
-   sides and a front laid on them: two meshes, two draws.
+   across and light falls off with the square of distance, so a lamp needs an
+   intensity in the millions. An intensity of 1 renders black.
+3. **The time it takes to open is shaders.** Every combination of textures a
+   material has, and every format of buffer it is drawn into, is a program the
+   graphics driver builds separately. So every material fills the same slots
+   (`light()` in `light.ts` puts a blank in the empty ones) and the
+   reflections are photographed onto the same kind of buffer as the frames.
+   A material with a new define, or a second kind of target, can double the
+   wait.
+4. **The reticle is a real raycast over the ring it draws** — five rays, the
+   centre and the rim — because one ray threads the seam between two cases.
+5. **Shadows are drawn once.** Nothing that casts one ever moves.
+6. **Every mesh has one material.** The path tracer files materials per mesh,
+   and a mesh with a material array put every mesh after it in the wrong one.
 7. **Never draw twice into a multisampled target.** three.js resolves it and
-   throws its samples away after every draw, so a second draw that builds on
-   the first gets nothing on a GPU that takes the hint. The room is drawn once
-   into its own multisampled target; everything after that is plain buffers.
-8. **Leave the tracer's `transmissiveBounces` alone.** It sizes the table of
-   random numbers from the bounce counts, and with fewer, pixels reused the
-   same numbers every pass: a maze of black that never filled in.
-9. **The air tests depth by hand.** It is drawn after the frame — raster or
-   traced — without the frame's depth buffer, so it samples the room's depth
-   texture and fades softly where it meets a surface.
-
-### The picture
-
-Moving, the room is rasterised and then goes through a short chain: the
-room drawn once, multisampled; ambient occlusion tuned to the room's scale;
-the air; bloom on anything brighter than a lamp can light; one tone map at
-the end. A desktop with a graphics card gets all of it, a phone gets bloom,
-and a software rasteriser gets the plain room in one pass.
-
-**Stand still and it develops.** After most of a second without moving, the
-darkroom (`trace.ts`) takes the frame: `three-gpu-pathtracer` traces the
-room a few tiles a frame — light bounced round it five times, soft shadows,
-the fire actually lighting the room, colour bleeding off the rug — and the
-print fades up over the raster frame through the same bloom and tone map.
-A despeckle pass at the trace's own resolution takes out single-pixel
-fireflies and the grain of the first few passes. It stops at 320 passes,
-the safelight under the hud counts them, and the first step you take puts
-the raster frame back. It is on by default with a graphics card and a mouse,
-off on phones and software rasterisers, and `P` switches it either way.
-
-**The air keeps moving.** Flames, embers, steam, the moonbeam, dust and the
-lines on the set are on a layer of their own that is never traced and always
-drawn over whatever the frame was — so in a developed still the fire still
-burns and the steam still rises off the mug.
-
-The room pauses — it is not torn down — behind the big screen, and a venue
-change rebuilds it around you rather than walking you back to the door. The
-materials take a second or two to paint, so a curtain with the owner's name
-on it covers the build and lifts once there is something to see.
+   throws its samples away after every draw.
+8. **Leave the tracer's `transmissiveBounces` alone.** It sizes its table of
+   random numbers from the bounce counts.
+9. **The air tests depth by hand.** It is drawn after the frame, without the
+   frame's depth buffer, so it samples the room's depth texture and fades
+   softly where it meets a surface.
+10. **Highlights are rounded off before the samples are averaged** (`EXPAND`),
+    and put back after. Averaged as they are, one bulb in four samples is
+    still a white pixel, and every bright edge is a staircase.
+11. **Walk in small slices.** A slow frame is a long step, and a long step
+    lands on the far side of a lamp.
 
 ### Adding to it
 
-There are two ways in. On the page, **+ add a link** sits above the wall. In
-the room, every shelf has a name board hanging under it — *the ones that
-changed me · + add something here* — and a noticeboard stands by the door;
-look at either and press `E` (or tap) and the same form opens, already on
-that shelf.
+Three ways in, one form. On your own canon, **+ add a link**, or paste an
+address anywhere on the page. In the room, every shelf has a name board with
+*+ add something here* on it and a noticeboard stands by the door; look at
+either and press `E`, and the form opens on that shelf.
 
-The form takes a link, a title, a why and a shelf, and is validated with
-`newLinkSchema` in `src/lib/drafts.ts`: web links only, a why capped at the
-same 200 characters the database will enforce. A YouTube link becomes a
-channel on the set.
+The form is validated with `newLinkSchema` in the browser and again on the
+server: web links only, a why capped at the same 200 characters the database
+enforces.
 
-**Where it goes, honestly:** saving to a canon needs the database and
-sign-in, which are the next milestones. Until then what you add is a
-*draft* kept in this browser only — it shows up on the shelves in the room
-and in an "on this device" list on the page, marked as a draft on its cover,
-its card and the list, and it can be removed. Nobody else sees it, and
-nothing claims it has been saved to the canon.
+**Where it goes, honestly.** On a canon that is yours it goes in the
+database. On anyone else's, or with accounts switched off, it is a *draft*
+kept in this browser only: it is on the shelves in the room and in a list on
+the page, says that it is a draft in both, and nobody else sees it. When you
+start a canon, it offers to move them in.
 
 ### The television
 
@@ -295,25 +309,22 @@ why they are unavailable.
 
 ### Where you keep it
 
-The same canon, the same shelves, the same walk — five buildings. **The den**
-(floorboards, lamps), **the castle library** (oak, stone, green shade), **the
-vault** (steel and concrete), **the seed bank** (cold storage cut into rock),
-**the cinema** (one screen in the dark). Pick before you go in, or change
-without leaving.
+The same canon, the same shelves, the same walk — five buildings. Pick before
+you go in, or change without leaving.
 
-Each hangs the light it would actually have and stands on what it would be
-built on: a shade on a cord over boards and a rug in the den, an iron hoop
-of candle bulbs in the library, fluorescent tubes over bare stone in the
-vault, panels set into the ceiling of the seed bank, and dim sconces on the
-cinema's walls with nothing hanging in your eyeline.
+- **the den** — floorboards, a rug, a fire, the moon at the window.
+- **the castle library** — flagstones and masonry, a stone hearth, candles.
+- **the vault** — a strong-room under fluorescent tubes: board-marked
+  concrete, a steel desk, a wall of deposit boxes, a round door.
+- **the seed bank** — a tunnel blasted in rock and sprayed white, racked with
+  labelled boxes, at eighteen below.
+- **the cinema** — a private screening room of about 1950 with the lights at
+  half: velvet seats, figured carpet, sconces.
 
-A venue is a palette, a fitting, a floor and a vocabulary, not a second
-implementation. The geometry in `world.ts` is shared; each venue in
-`venues.ts` carries the colours the materials are painted in, how hard the
-room is lit, what the light hangs from and what you walk on, and the four
-weight tiers get renamed in the building's own words — *the ones that
+The four weight tiers are renamed in the building's own words — *the ones that
 changed me* in the den is *sealed* in the vault and *the seed stock* in the
-bank. Adding one is an entry in that list.
+bank. A building is an entry in `venues.ts`, a case in `fabricOf`, a fit-out,
+what it needs in `wantedFor`, and its light measured.
 
 ### Watching
 
@@ -346,14 +357,13 @@ television is on.
 a list` returns you to the canon, and if the browser will not draw WebGL — or
 loses the context mid-visit — the room says so and offers the list.
 
-**Motion.** The walk in through the door, the fire and its embers, steam off
-the mug, motes turning in the moonbeam, the curtains in a draught, the
-swaying pendants, the clock's second hand, the case coming up into your
-hands, its why written out a word at a time, the big screen switching on like
-a tube, the front page arriving in reading order, the wall's tiles rising as
-you scroll: all of it is decoration on top of something that already works,
-and all of it is off under `prefers-reduced-motion` — the room reads the same
-setting and holds still. The clock still tells the time; its second hand
+**Motion.** On the page, a piece slides up as you take it off the shelf and
+its sleeve follows; a piece you add drops into its place. In the room: the
+walk in through the door, the fire and its embers, steam off the mug, motes
+in the moonbeam, the curtains in a draught, the clock's second hand, the case
+coming up into your hands, its why written out a word at a time. All of it is
+decoration on top of something that already works, and all of it is off under
+`prefers-reduced-motion`. The clock still tells the time; its second hand
 does not go round.
 
 **Keyboard.** The room portals to `<body>` and makes everything else `inert`,
@@ -363,22 +373,10 @@ focus when it opens. `Esc` unwinds one layer at a time —
 card, then mouse capture, then the room — and leaving returns focus to whatever
 opened it. Contained while you are in it, never a trap.
 
-**Every sleeve is real.** There used to be a CD wallet and a shoebox of
-sticks holding anonymous filler; they were cut, and every case on screen is a
-real canon entry. The furniture came back later as a home rather than a
-showroom: the coffee table carries the pile you played to death and the
-mantel the pieces that changed you most, while the sofa, the lamp, the plants
-and the clock hold nothing — they are why it feels kept rather than
-displayed. Only the furniture is solid: you walk round it, and what you see
-and what you bump into come from the same numbers in `world.ts`.
-
-**Light.** A home is lit low and in pools: the fire (flickering, and casting
-shadows), a lamp on the side table, the moon through the window with the
-window's shape on the floor, and two pendants filling. In the raster frame an
-ambient term and a sky/floor bounce stand in for light coming off every
-surface; in the traced still, that light is actually traced. Bulbs, flames,
-the screen and the night are emissive, and let shadow rays through so a light
-inside a bulb is not put out. The set is a light too, once it is on.
+**Every sleeve is real.** Every case on screen is a real canon entry; there
+is no filler. The furniture holds nothing — it is why the room feels kept
+rather than displayed. What you see and what you bump into come from the same
+numbers in `world.ts`.
 
 ---
 
@@ -456,72 +454,67 @@ table and puts the whole visibility rule in one predicate, `can_view_shelf`;
 `tests/rls/` runs that migration, unedited, in a real Postgres as Supabase's
 own `anon` and `authenticated` roles, and checks the negative cases first — a
 stranger, an anonymous visitor, another household and an invitee to a sealed
-capsule all get zero rows. The zod shapes in `src/lib/schema.ts` exist so the
-UI and the API agree with the database, not instead of it. Shelves move into
-the database with M3; until then the room's capsule door only explains
-itself.
+capsule all get zero rows. The app's own reads and writes (`shelf.ts`) are run
+there too, through PostgREST, as the owner and as a stranger. The zod shapes
+exist so the UI and the API agree with the database, not instead of it.
+
+What is on the page today is the first and last of the four: a canon is
+closed, or open to anyone with the link. Naming people, households and
+capsules are M6; the rules for them are already in the database.
 
 ---
 
 ## Design
 
-Analog futurism: warm paper × phosphor. Newsreader for voice, IBM Plex Mono for
-machine text, film grain over everything. Lowercase, warm, plain copy — "the
-content that made you", not "curate your media journey".
+**A canon is a shelf, seen straight on and drawn to scale.** Everything on the
+page follows from that sentence.
 
-No purple gradients, no glassmorphism, no rounded-2xl-shadow-lg cards. The test
-in `docs/PLAN.md` §12: if a screenshot could belong to any other SaaS product,
-it is wrong.
+- *Thickness is time.* A piece is as thick as it is long and the ruler under
+  it says so. Nothing is resized to look tidy; a piece nobody has timed is in
+  brown paper, marked as not measured.
+- *Red means "changed me", and nothing else.* Not a link, not an error, not a
+  focus ring.
+- *Lettered, not labelled.* Titles are set to fill their spines in
+  [Anybody](https://fonts.google.com/specimen/Anybody), a face that goes from
+  very narrow to very wide, fitted on the server so nothing moves when the
+  page arrives. Newsreader is the person talking. IBM Plex Mono is the
+  machine: rulers and switches.
+- *Two hours of the day.* Sage wall by daylight, bottle green by lamplight.
+  What the light changes turns over; what things are made of does not.
 
-Every colour is a CSS custom property in `src/app/globals.css` — `--paper`,
-`--ink`, `--red`, `--phos`. Components use the token, never a hex. That is what
-makes the night-CRT mode and the generative-UI themes a token swap rather than a
-rewrite.
+No purple gradients, no glassmorphism, no rounded-2xl-shadow-lg cards. The
+test in `docs/PLAN.md` §12: if a screenshot could belong to any other SaaS
+product, it is wrong.
+
+Every colour is a CSS custom property in `src/app/globals.css`. Components use
+the token, never a hex. The one place that cannot, the link preview, keeps a
+copy, and a test fails if the two drift.
 
 ---
 
 ## Testing
 
-`npm test` covers the pure layer: YouTube id parsing and the channel dial,
-runtime parsing, the availability rules above,
-the character caps, the audience and capsule rules, and the room's geometry —
-shelf layout, collision,
-projection and the aim test.
+`npm test` covers the pure layer: the shelf's arithmetic and lettering, links
+and what may be looked up, runtimes, availability, the caps, the audience and
+capsule rules, and the room's geometry — layout, collision, the way round the
+furniture, what each building downloads.
 
-`npm run test:rls` proves the database's row level security against a real
-Postgres: every audience, the capsule's seal, who may write what, and the
-caps the database itself enforces — negative cases first, each with a positive
-control, and checked to go red when the migration is deliberately broken.
+`npm run test:rls` proves the database's row level security, and the app's own
+reads and writes through it, against a real Postgres (`RLS_DATABASE_URL`) and
+PostgREST: negative cases first, each with a positive control, and checked to
+go red when the migration is deliberately broken.
 
-`npm run test:e2e` covers the paths that matter today: reading someone's canon,
-a handle that does not exist, per-region providers with attribution, walking the
-room, focus containment, the list escape hatch, taking something off the
-shelf, and accounts — built once with them off (nothing offers a sign-in that
-leads nowhere) and once on, against a Supabase address with nothing behind it:
-each button starts the right provider's sign-in with PKCE and a way back to
-this site, `next` cannot carry anyone off-site, pages that need a session send
-you to sign in, and a link that fails says so. A real Google or Apple sign-in
-cannot be driven from a test and is not pretended to be.
+`npm run test:e2e` builds the app twice. With accounts off: reading a canon,
+the shelf and the list, per-region providers with attribution, drafts, the
+room from the door to the way out. With accounts on, against `tests/stack` —
+PostgREST over a real Postgres holding the real migration, with sessions
+signed by the test — starting a canon, adding, rewriting, reordering, taking
+off and putting back, closing it to strangers, moving drafts in, and what
+happens when a save fails or a session has ended. Without `RLS_DATABASE_URL`
+the tests that need a database say so and are skipped; in CI that is an error.
 
-**Two things this environment could not verify.** YouTube's CDN is unreachable
-from the sandbox this was built in, so **no thumbnail has been seen to load
-here** — the wiring is tested (ids, embed URLs, channel numbering, fallbacks)
-but the network path is not; the embed has since been seen playing in
-production. That is why a thumbnail that fails
-falls back to the title rather than a broken-image glyph, and it is worth a
-look on the first real deploy.
-
-**Smoothness.** Two thresholds, not one. Culling and the reticle both used a
-single cutoff, so anything sitting near it flipped state every time the camera
-drifted a few pixels — props blinking, the highlight ping-ponging between two
-sleeves, each swap restarting a transition. Both have hysteresis now: showing
-and hiding happen at different distances, and whatever you are already pointing
-at keeps a wider cone. The first cull pass is deliberately strict, because
-everything starts marked visible and a lenient first test leaves the wall
-behind the spawn point switched on — which renders inverted across the view and
-swallows every click aimed at a shelf.
-
-**Frame rate is unverified.** This was built and driven headless, where Chromium
-software-rasterises at a few fps, so no honest number is available. The
-simulation costs ~0.04ms a frame; the budget is entirely paint and composite.
-The M5 target of 50fps needs checking on real hardware.
+**What this has not been seen to do.** A real Google, Apple or email sign-in
+cannot be driven from a test and is not pretended to be. And everything about
+the room was judged on a software rasteriser: that it looks right is checked,
+at seconds a frame; how fast it is on a real graphics card, a phone, Safari or
+Firefox is not known.

@@ -4,9 +4,9 @@ const openRoom = async (page: Page) => {
   await page.goto("/tumelo");
   await page.getByRole("button", { name: "step into the room" }).click();
   await expect(page.getByRole("button", { name: "let yourself out" })).toBeVisible();
-  // the scene is a canvas now; wait for it to have a drawing buffer
-  // software gl under parallel workers takes seconds to paint the materials
-  await expect(page.locator("[data-canon-room] [role=status]")).toHaveCount(0, { timeout: 30_000 });
+  // the curtain is up until the first frame has been drawn, and software gl
+  // under parallel workers takes seconds to build what it is drawn with
+  await expect(page.locator("[data-canon-room] [role=status]")).toHaveCount(0, { timeout: 60_000 });
   await expect
     .poll(() => page.evaluate(() => (document.querySelector("canvas")?.width ?? 0) > 0))
     .toBe(true);

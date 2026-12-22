@@ -28,8 +28,8 @@ export default defineConfig({
      software rasteriser at a few frames a second — a furnished room with a
      fire, a moon and shadows is seconds per frame there. Every assertion is
      the same as it would be on a GPU; only the patience is longer. */
-  timeout: 90_000,
-  expect: { timeout: 15_000 },
+  timeout: 180_000,
+  expect: { timeout: 30_000 },
   use: { baseURL, trace: "on-first-retry" },
   projects: [
     { name: "chromium", testIgnore: /\.on\.spec\.ts$/, use: { ...devices["Desktop Chrome"] } },
