@@ -94,6 +94,8 @@ const LOOKMAP: Record<string, [number, number]> = {
 
 /** degrees a second, held down */
 const TURN = 108;
+/** The longest a single stride of the walk is worked out for, in seconds. */
+const SLICE = 1 / 30;
 
 /** how close a shelf has to be before the badge says you are at it */
 const NEAR_SHELF = 620;
@@ -603,13 +605,15 @@ function RoomScene({
            and let an honestly slow frame integrate at its real length. Capping
            at a tenth of a second meant anything under 10fps walked in slow
            motion, which is exactly the machine that can least afford it. */
-        const elapsed = (t - L.last) / 1000 || 0.016;
-        const dt = Math.min(0.25, elapsed);
+        const elapsed = Math.max(0.001, (t - L.last) / 1000);
+        const dt = Math.min(0.5, elapsed);
         L.last = t;
-        step(dt);
+        // in slices: half a second in one stride is long enough to land the far side of a lamp
+        for (let left = dt; left > 0; left -= SLICE) step(Math.min(SLICE, left));
 
-        // the reticle is a real ray now: no cones, no thresholds, no hysteresis
-        if (++L.frame % 3 === 0) {
+        // the reticle is a real ray now: no cones, no thresholds, no hysteresis.
+        // every third frame, or every frame where a third one is a second away
+        if (++L.frame % 3 === 0 || elapsed > 0.05) {
           // the camera is not in the scene graph, so nothing else refreshes it;
           // without this the ray is aimed a frame behind where you are looking
           stage.camera.updateMatrixWorld();
