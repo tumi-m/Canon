@@ -23,7 +23,8 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
-  reporter: process.env.CI ? "github" : "list",
+  // ci keeps playwright-report/ when something fails, so something has to write it. the traces are in it
+  reporter: process.env.CI ? [["github"], ["html", { open: "never" }]] : "list",
   /* The room is drawn by WebGL, and in CI and in sandboxes that means a
      software rasteriser at a few frames a second — a furnished room with a
      fire, a moon and shadows is seconds per frame there. Every assertion is
