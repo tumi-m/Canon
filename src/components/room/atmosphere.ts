@@ -34,6 +34,8 @@ export type HomeAnchors = {
   readonly fireTop: number;
   /** the rim of the mug on the coffee table */
   readonly mug: THREE.Vector3;
+  /** the wicks that are lit */
+  readonly candles?: readonly THREE.Vector3[];
   /** the moon, where it shines, and the cone it shines in: outer and inner half-angles */
   readonly moon: THREE.Vector3;
   readonly moonAt: THREE.Vector3;
@@ -466,31 +468,45 @@ export function buildAir(options: {
     ticks.push((t) => placeMotes(t));
 
     /* ---------- the fire ----------
-       Three sheets of flame, one behind another across the grate, each turned
-       to face you and drawn from noise that climbs it: a bed of heat along the
-       logs that is pulled up into tongues, which narrow, tear off and go out,
-       never the same twice. They are the picture of the fire; its light is a
-       real light in the room. */
-    const tongues: [number, number, number, number, number][] = [
-      // across the grate, out from it, height, width, seed
-      [4, -20, 172, 210, 0.13],
-      [-10, 2, 148, 190, 0.71],
-      [8, 24, 104, 168, 0.37],
+       A tongue of flame at a time, each standing in a gap between the logs
+       (hearth.ts lays them) and turned to face you, so the log in front hides
+       its root. Close to the wood there is hardly any flame to see, only hot
+       gas; above that it is a sheet with a hard bright edge, and it tears off
+       in licks at the top. A flame hides what is behind it about as well as
+       orange cellophane: it is laid over the room, not only added to it, or it
+       goes to white fog against a hearth that is already lit. They are the
+       picture of the fire; its light is a real light in the room. */
+    const tongues: readonly (readonly [number, number, number, number, number, number])[] = [
+      // across the grate, out from its middle, up from it, height, width, seed. The furthest first: they are laid over each other
+      [-54, -36, 26, 96, 84, 0.13],
+      [38, -38, 26, 122, 96, 0.71],
+      [-10, -36, 28, 146, 108, 0.37],
+      [70, -30, 22, 78, 66, 0.55],
+      [-30, -30, 30, 118, 74, 0.05],
+      [-66, -2, 22, 66, 56, 0.91],
+      [-24, 0, 26, 104, 82, 0.22],
+      [18, 2, 26, 128, 92, 0.84],
+      [54, 4, 22, 84, 64, 0.47],
+      [-38, 10, 44, 58, 52, 0.63],
+      [34, 14, 46, 54, 50, 0.29],
+      [2, 12, 48, 66, 56, 0.42],
+      [-60, 36, 2, 36, 40, 0.77],
+      [-18, 38, 2, 28, 44, 0.33],
+      [12, 38, 0, 32, 42, 0.09],
+      [52, 37, 2, 40, 38, 0.58],
     ];
     const centres: number[] = [];
     const corners: number[] = [];
     const extents: number[] = [];
     const seeds: number[] = [];
     const index: number[] = [];
-    tongues.forEach(([across, out, height, width, seed], i) => {
-      const centre = anchors.fire
-        .clone()
-        .addScaledVector(anchors.fireAcross, across)
-        .addScaledVector(anchors.fireOut, out);
+    tongues.forEach(([across, out, rise, height, width, seed], i) => {
+      const centre = anchors.fire.clone().addScaledVector(anchors.fireAcross, across).addScaledVector(anchors.fireOut, out);
       for (const [cx, cy] of [[-0.5, 0], [0.5, 0], [0.5, 1], [-0.5, 1]] as const) {
-        centres.push(centre.x, centre.y - 6, centre.z);
+        centres.push(centre.x, centre.y + rise, centre.z);
         corners.push(cx, cy);
-        extents.push(width, height);
+        // half as wide again as the flame, for it to lean about in
+        extents.push(width * 1.6, height * 1.15);
         seeds.push(seed);
       }
       index.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3);
@@ -508,7 +524,11 @@ export function buildAir(options: {
       material(
         new THREE.ShaderMaterial({
           uniforms: { ...shared },
-          ...glowBlending,
+          // what it gives, and how much of what is behind it still comes through
+          blending: THREE.CustomBlending,
+          blendSrc: THREE.OneFactor,
+          blendDst: THREE.OneMinusSrcAlphaFactor,
+          blendEquation: THREE.AddEquation,
           transparent: true,
           depthWrite: false,
           side: THREE.DoubleSide,
@@ -519,6 +539,7 @@ export function buildAir(options: {
             attribute float seed;
             varying vec2 vUv;
             varying float vSeed;
+            varying float vTall;
             varying float vDistance;
             void main() {
               // turned about the upright to face the eye: a flame has no back
@@ -526,8 +547,9 @@ export function buildAir(options: {
               toEye.y = 0.0;
               vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), normalize(toEye + vec3(1e-4, 0.0, 0.0))));
               vec3 world = centre + right * corner.x * extent.x + vec3(0.0, corner.y * extent.y, 0.0);
-              vUv = vec2(corner.x + 0.5, corner.y);
+              vUv = vec2(corner.x * 2.0, corner.y);
               vSeed = seed;
+              vTall = extent.y / 110.0;
               vec4 view = viewMatrix * vec4(world, 1.0);
               vDistance = -view.z;
               gl_Position = projectionMatrix * view;
@@ -537,13 +559,14 @@ export function buildAir(options: {
             uniform float time;
             varying vec2 vUv;
             varying float vSeed;
+            varying float vTall;
             varying float vDistance;
             ${depthTest}
             float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
             float noise(vec2 p) {
               vec2 i = floor(p);
               vec2 f = fract(p);
-              f = f * f * (3.0 - 2.0 * f);
+              f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
               return mix(
                 mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
                 mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
@@ -551,35 +574,44 @@ export function buildAir(options: {
               );
             }
             float fbm(vec2 p) {
-              float v = 0.0;
-              float a = 0.5;
-              for (int i = 0; i < 4; i++) {
-                v += a * noise(p);
-                p *= 2.03;
-                a *= 0.5;
-              }
-              return v;
+              return noise(p) * 0.55 + noise(p * 2.07 + 3.1) * 0.29 + noise(p * 4.3 + 7.7) * 0.16;
             }
             void main() {
-              float x = (vUv.x - 0.5) * 2.0;
-              float y = vUv.y;
-              float t = time * (0.85 + vSeed * 0.3) + vSeed * 37.0;
-              // rising air drags the flame sideways, more the higher it has got
-              float drift = fbm(vec2(vSeed * 9.0 + x * 0.9, y * 1.5 - t * 1.1)) - 0.47;
-              float at = x + drift * 1.1 * y;
-              // tongues: stretched upward, climbing, each finding its own height
-              float lick = fbm(vec2(at * 3.4 + vSeed * 11.0, y * 1.25 - t * 1.9));
-              float reach = fbm(vec2(at * 1.9 + vSeed * 5.0, t * 0.55));
-              // tallest over the middle of the logs, nothing at their ends
-              float top = (1.0 - at * at * 1.05) * (0.42 + 0.95 * reach);
-              float heat = top - y * 1.05 + (lick - 0.5) * (0.35 + 1.5 * y);
-              heat *= smoothstep(0.0, 0.07, y) * smoothstep(1.0, 0.72, abs(x));
-              float body = smoothstep(0.02, 0.42, heat);
-              // deep orange where it is thin, amber through the body, gold only at its heart
-              vec3 c = mix(vec3(0.85, 0.1, 0.008), vec3(1.0, 0.27, 0.03), smoothstep(0.0, 0.5, heat));
-              c = mix(c, vec3(1.0, 0.5, 0.12), smoothstep(0.35, 0.85, heat));
-              float bright = body * (0.55 + 1.5 * smoothstep(0.25, 0.9, heat));
-              gl_FragColor = vec4(c * bright * inFront(vDistance, 14.0), body);
+              float own = vSeed * 61.0;
+              float t = time * (0.9 + vSeed * 0.35) + own;
+              float y = vUv.y * 1.08;
+              // it flares and drops back, each in its own time
+              float reach = 0.62 + 0.42 * noise(vec2(t * 0.9, own)) + 0.12 * noise(vec2(t * 3.1, own + 4.0));
+              float up = y / reach;
+              // rising air pulls it about, more the higher it has got; a wave runs up it
+              float sway = (noise(vec2(own + 1.0, y * 1.3 * vTall - t * 1.15)) - 0.5) * 1.15 * y
+                         + (noise(vec2(own + 9.0, y * 3.4 * vTall - t * 2.4)) - 0.5) * 0.42 * y;
+              float x = vUv.x + sway;
+              // narrow where it leaves the wood, full a quarter of the way up, drawn out to a point
+              float wide = 0.58 * pow(clamp(up * 2.6 + 0.12, 0.0, 1.0), 0.6) * pow(max(0.0, 1.0 - up), 0.72);
+              // its sides are pulled into folds that climb
+              float folds = fbm(vec2(x * 2.6 + own, y * 1.7 * vTall - t * 2.0));
+              float d = 1.0 - abs(x) / max(wide, 0.001) + (folds - 0.5) * (0.7 + 2.0 * up);
+              // and near the top it comes to pieces
+              d -= smoothstep(0.55, 1.05, up) * (0.4 + 1.2 * noise(vec2(x * 4.0 + own, y * 3.0 - t * 2.6)));
+              float body = smoothstep(0.0, 0.16, d);
+              float heart = smoothstep(0.12, 0.95, d);
+              // filaments: a flame is a folded sheet, brighter where you look along it
+              float fold = fbm(vec2(x * 5.2 + folds * 1.6 + own, y * 1.1 * vTall - t * 1.6));
+              float sheet = 0.34 + 1.1 * smoothstep(0.3, 0.7, fold);
+              /* Its colours are the ones that photograph as fire on this film,
+                 which bleaches whatever is bright: a red that is nearly out at
+                 the edge and the tip, orange through the body of it, and yellow
+                 only where you look along the sheet. */
+              float hot = clamp(heart * sheet * (1.15 - 0.55 * smoothstep(0.3, 1.0, up)), 0.0, 1.0);
+              vec3 c = mix(vec3(0.2, 0.014, 0.0), vec3(0.6, 0.072, 0.0), smoothstep(0.0, 0.42, hot));
+              c = mix(c, vec3(1.2, 0.33, 0.0), smoothstep(0.4, 0.95, hot));
+              // hardly there where it leaves the wood
+              float root = smoothstep(0.04, 0.42, up);
+              float cover = body * (0.2 + 0.72 * hot) * root;
+              float bright = cover * (0.85 + 0.3 * sheet);
+              float seen = inFront(vDistance, 5.0) * smoothstep(1.0, 0.86, abs(vUv.x)) * smoothstep(1.0, 0.9, vUv.y);
+              gl_FragColor = vec4(c * bright * seen, cover * seen);
             }
           `,
         }),
@@ -639,40 +671,110 @@ export function buildAir(options: {
     group.add(embers.points);
     ticks.push(placeEmbers);
 
-    /* ---------- steam off the mug ---------- */
-    const PUFFS = 12;
-    const steam = cloud(PUFFS, material(particleMaterial(shared, sprite)));
-    const puffs = new Float32Array(PUFFS * 2);
-    for (let i = 0; i < PUFFS; i++) {
-      puffs[i * 2] = i / PUFFS;
-      puffs[i * 2 + 1] = random() * Math.PI * 2;
-    }
-    const placeSteam = (t: number, dt: number) => {
-      for (let i = 0; i < PUFFS; i++) {
-        let age = puffs[i * 2]! + dt / 3.6;
-        if (age >= 1) {
-          age -= 1;
-          puffs[i * 2 + 1] = random() * Math.PI * 2;
-        }
-        puffs[i * 2] = age;
-        const phase = puffs[i * 2 + 1]!;
-        const curl = Math.sin(t * 1.3 + phase + age * 4) * (4 + age * 14);
-        steam.positions[i * 3] = anchors.mug.x + curl;
-        steam.positions[i * 3 + 1] = anchors.mug.y + 4 + age * 95;
-        steam.positions[i * 3 + 2] = anchors.mug.z + Math.cos(t + phase) * age * 10;
-        steam.sizes[i] = 14 + age * 42;
-        // lit by the room rather than glowing: a warm grey, barely there
-        const a = Math.sin(Math.PI * age) ** 1.5 * 0.1;
-        steam.tints[i * 4] = light.r * 0.8;
-        steam.tints[i * 4 + 1] = light.g * 0.78;
-        steam.tints[i * 4 + 2] = light.b * 0.75;
-        steam.tints[i * 4 + 3] = a;
+    /* ---------- small upright things: a wisp of steam, a candle ----------
+       Each a card turned to face you about the upright, drawn by its shader. */
+    const upright = /* glsl */ `
+      attribute vec3 centre;
+      attribute vec2 corner;
+      attribute vec2 extent;
+      attribute float seed;
+      varying vec2 vUv;
+      varying float vSeed;
+      varying float vDistance;
+      void main() {
+        vec3 toEye = cameraPosition - centre;
+        toEye.y = 0.0;
+        vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), normalize(toEye + vec3(1e-4, 0.0, 0.0))));
+        vec3 world = centre + right * corner.x * extent.x + vec3(0.0, corner.y * extent.y, 0.0);
+        vUv = vec2(corner.x * 2.0, corner.y);
+        vSeed = seed;
+        vec4 view = viewMatrix * vec4(world, 1.0);
+        vDistance = -view.z;
+        gl_Position = projectionMatrix * view;
       }
-      steam.flush();
+    `;
+    const cards = (at: readonly THREE.Vector3[], width: number, height: number, fragmentShader: string) => {
+      const geometry = new THREE.BufferGeometry();
+      const each = <T,>(of: (v: THREE.Vector3, i: number) => T[]) => at.flatMap((v, i) => [0, 1, 2, 3].flatMap(() => of(v, i)));
+      geometry.setAttribute("position", new THREE.Float32BufferAttribute(each((v) => v.toArray()), 3));
+      geometry.setAttribute("centre", new THREE.Float32BufferAttribute(each((v) => v.toArray()), 3));
+      geometry.setAttribute("corner", new THREE.Float32BufferAttribute(at.flatMap(() => [-0.5, 0, 0.5, 0, 0.5, 1, -0.5, 1]), 2));
+      geometry.setAttribute("extent", new THREE.Float32BufferAttribute(each((_, i) => [width, height * (1 - 0.09 * (i % 3))]), 2));
+      geometry.setAttribute("seed", new THREE.Float32BufferAttribute(each((_, i) => [i * 2.37 + 0.4]), 1));
+      geometry.setIndex(at.flatMap((_, i) => [0, 1, 2, 0, 2, 3].map((k) => i * 4 + k)));
+      const mesh = new THREE.Mesh(
+        geometry,
+        material(
+          new THREE.ShaderMaterial({
+            uniforms: { ...shared, light: { value: light } },
+            blending: THREE.CustomBlending,
+            blendSrc: THREE.OneFactor,
+            blendDst: THREE.OneMinusSrcAlphaFactor,
+            blendEquation: THREE.AddEquation,
+            transparent: true,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+            vertexShader: upright,
+            fragmentShader,
+          }),
+        ),
+      );
+      mesh.layers.set(AIR);
+      mesh.frustumCulled = false;
+      group.add(mesh);
     };
-    placeSteam(0, 0);
-    group.add(steam.points);
-    ticks.push(placeSteam);
+    const shapes = /* glsl */ `
+      uniform float time;
+      uniform vec3 light;
+      varying vec2 vUv;
+      varying float vSeed;
+      varying float vDistance;
+      ${depthTest}
+    `;
+    /* One thread of steam, no taller than two cups, that curls as it goes and is
+       gone before it gets anywhere: you see it only against something dark. */
+    cards([anchors.mug], 26, 44, /* glsl */ `
+      ${shapes}
+      void main() {
+        float y = vUv.y;
+        float t = time * 0.55;
+        float bend = (sin(y * 5.0 - t * 2.1) * 0.22 + sin(y * 9.0 - t * 3.3 + 1.0) * 0.1) * y + sin(t * 0.7) * 0.12 * y;
+        float wide = 0.05 + 0.2 * y;
+        float d = (vUv.x - bend) / wide;
+        // rolled at the edges: a sheet of vapour seen side on is brightest where it turns
+        float thread = exp(-d * d * 1.4) * (0.55 + 0.45 * smoothstep(0.1, 0.9, abs(d)));
+        float a = thread * smoothstep(0.0, 0.12, y) * pow(1.0 - y, 1.4) * (0.7 + 0.3 * sin(y * 7.0 - t * 4.0));
+        a *= 0.085 * inFront(vDistance, 6.0);
+        gl_FragColor = vec4(light * a * 0.8, a * 0.5);
+      }
+    `);
+    /* A candle: blue where the wax is burning off, nothing much round the wick,
+       then a clear yellow leaf with a soft tip. It leans, and it breathes. */
+    if (anchors.candles?.length) {
+      cards(anchors.candles, 15, 19, /* glsl */ `
+        ${shapes}
+        void main() {
+          float t = time;
+          float lively = 1.0 + 0.07 * sin(t * 5.3 + vSeed * 9.0) + 0.05 * sin(t * 11.7 + vSeed * 5.0);
+          float y = vUv.y * 1.18 / lively;
+          float lean = (0.1 * sin(t * 1.7 + vSeed * 6.0) + 0.16 * sin(vSeed * 4.0)) * y * y;
+          float x = vUv.x - lean;
+          float wide = 0.36 * pow(clamp(y * 3.4 + 0.1, 0.0, 1.0), 0.55) * pow(max(0.0, 1.0 - y), 0.62);
+          float d = 1.0 - abs(x) / max(wide, 0.001);
+          float body = smoothstep(0.0, 0.42, d);
+          // the wick stands in a hollow of dark gas
+          float hollow = 1.0 - 0.72 * exp(-pow(x / 0.11, 2.0) - pow((y - 0.16) / 0.13, 2.0));
+          float rise = smoothstep(0.12, 0.5, y);
+          vec3 c = mix(vec3(0.9, 0.3, 0.02), vec3(4.6, 2.5, 0.75), smoothstep(0.1, 0.8, d) * rise * (1.0 - 0.45 * smoothstep(0.6, 1.0, y)));
+          c = mix(vec3(0.03, 0.09, 0.42), c, smoothstep(0.05, 0.3, y));
+          float cover = body * hollow * mix(0.35, 0.92, rise) * smoothstep(1.0, 0.8, y);
+          // and the air round it glows
+          float halo = 0.09 * exp(-dot(vec2(x * 1.5, (y - 0.45) * 1.7), vec2(x * 1.5, (y - 0.45) * 1.7)) * 5.0) * smoothstep(1.0, 0.6, abs(vUv.x)) * smoothstep(1.0, 0.8, vUv.y);
+          float seen = inFront(vDistance, 1.5);
+          gl_FragColor = vec4((c * cover + vec3(1.0, 0.42, 0.1) * halo) * seen, cover * seen);
+        }
+      `);
+    }
   }
 
   // a seed from the room's own furniture, so two canons do not share one draught

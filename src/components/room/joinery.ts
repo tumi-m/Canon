@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { METRE, type Scans, type SurfaceName } from "./scans";
 
 /**
@@ -19,7 +20,7 @@ import { METRE, type Scans, type SurfaceName } from "./scans";
  */
 const SURFACE: Record<SurfaceName, { readonly tile: number; readonly average: readonly [number, number, number] }> = {
   // boards and stone are laid a little larger than life: this is a big room
-  boards: { tile: 1.9, average: [0.347, 0.192, 0.123] },
+  boards: { tile: 2.4, average: [0.329, 0.196, 0.135] },
   flagstones: { tile: 2.6, average: [0.297, 0.205, 0.142] },
   "poured-wall": { tile: 2.71, average: [0.233, 0.22, 0.185] },
   "frosted-floor": { tile: 3, average: [0.219, 0.221, 0.209] },
@@ -36,6 +37,7 @@ const SURFACE: Record<SurfaceName, { readonly tile: number; readonly average: re
   bark: { tile: 0.6, average: [0.246, 0.218, 0.166] },
   carpet: { tile: 0.6, average: [0.234, 0.218, 0.196] },
   linen: { tile: 0.42, average: [0.22, 0.22, 0.22] },
+  leather: { tile: 0.42, average: [0.313, 0.199, 0.154] },
   "board-marked": { tile: 1.8, average: [0.233, 0.218, 0.2] },
   "power-floated": { tile: 4, average: [0.224, 0.22, 0.211] },
   shotcrete: { tile: 1.9, average: [0.221, 0.22, 0.213] },
@@ -172,4 +174,41 @@ export function put(geometry: THREE.BufferGeometry, material: THREE.Material, x 
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;
+}
+
+/**
+ * Pieces fixed to one another for good, in the same material, become one piece.
+ *
+ * Everything solid is drawn twice a frame, once for its depth, so four strips
+ * of a picture frame are eight drawings and one frame is two. Only what will
+ * never move again may go in: a piece that is pressed (it carries `userData`)
+ * or has something hanging from it is left as it was.
+ */
+export function weld(into: THREE.Object3D, pieces: readonly THREE.Object3D[] = into.children): void {
+  const alike = new Map<string, THREE.Mesh<THREE.BufferGeometry, THREE.Material>[]>();
+  for (const piece of pieces) {
+    const mesh = piece as THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
+    if (!mesh.isMesh || mesh.children.length || Array.isArray(mesh.material) || Object.keys(mesh.userData).length) continue;
+    const key = [mesh.material.uuid, mesh.castShadow, mesh.receiveShadow, mesh.renderOrder, Object.keys(mesh.geometry.attributes).sort()].join();
+    alike.set(key, [...(alike.get(key) ?? []), mesh]);
+  }
+  into.updateWorldMatrix(true, false);
+  const home = into.matrixWorld.clone().invert();
+  for (const meshes of alike.values()) {
+    const [first] = meshes;
+    if (!first || meshes.length < 2) continue;
+    const moved = meshes.map((mesh) => {
+      mesh.updateWorldMatrix(true, false);
+      const flat = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+      return flat.applyMatrix4(mesh.matrixWorld.clone().premultiply(home));
+    });
+    const whole = put(mergeGeometries(moved)!, first.material);
+    [whole.castShadow, whole.receiveShadow, whole.renderOrder] = [first.castShadow, first.receiveShadow, first.renderOrder];
+    for (const geometry of moved) geometry.dispose();
+    for (const mesh of meshes) {
+      mesh.removeFromParent();
+      mesh.geometry.dispose();
+    }
+    into.add(whole);
+  }
 }

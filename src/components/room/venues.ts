@@ -91,15 +91,22 @@ export const VENUES: readonly Venue[] = [
     noun: "room",
     palette: {
       floor: "#7f5533", wall: "#71907a", ceiling: "#e4dbc8", timber: "#5e3b26",
-      rugA: "#8a2a1c", rugB: "#7a3424", light: "#ffe6c4", ambient: 0.34,
+      rugA: "#7d3a24", rugB: "#6f4029", light: "#ffe6c4", ambient: 0.34,
     },
     fixture: "pendant",
     exposure: 1.9,
     rug: true,
     floor: "boards",
     furnished: true,
-    // a step or two in, with the lamp at your elbow and the shelf across the rug
-    plan: { start: { x: -10, z: 330, yaw: -3, pitch: -3 } },
+    // a step or two in: the shelf across the rug, the lamp at your elbow, the sofa going away on your right and the fire on your left
+    plan: {
+      start: { x: -20, z: 285, yaw: 1, pitch: -4 },
+      // one over the open floor by the shelves, one over the table you sit round: neither is over the lamp, which has work of its own to do
+      lamps: [
+        { key: "pendant-a", x: -300, y: -232, z: -820 },
+        { key: "pendant-b", x: 610, y: -232, z: 60 },
+      ],
+    },
   },
   {
     id: "library",

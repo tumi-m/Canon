@@ -437,12 +437,31 @@ export function pictureTexture(piece: Drawn, { aspect, image, fine = 1 }: { aspe
   const dyes = dyesOf(piece);
   const [w, h] = [Math.round(480 * Math.sqrt(aspect * 1.2)), Math.round(480 / Math.sqrt(aspect / 1.2))];
   const ctx = surface(w, h, fine);
-  if (image) ctx.drawImage(halftone(image, w * fine, h * fine, screenOf(5 * fine), dyes.dark, dyes.light), 0, 0, w, h);
+  const said = typeset(piece.entry.work.title);
+  if (image && aspect < 1.3) {
+    /* A wide picture in an upright frame: cut to fit, it lost the ends of its
+       own words. It is printed whole, the way a photograph is, with room left
+       under it, and what it is written there. */
+    const [m, pw] = [26, w - 52];
+    const ph = Math.round((pw * 9) / 16);
+    const y = Math.round((h - ph) * 0.3);
+    ctx.fillStyle = "#e9dfc9";
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(halftone(image, pw * fine, ph * fine, screenOf(4 * fine), dyes.dark, dyes.light), m, y, pw, ph);
+    ctx.fillStyle = "#2a231c";
+    let size = 40;
+    let lines: string[] = [];
+    for (; size > 18; size -= 2) {
+      ctx.font = type("spine", 700, size);
+      lines = wrapped(ctx, said, pw);
+      if (lines.length <= 3 && lines.every((l) => ctx.measureText(l).width <= pw)) break;
+    }
+    lines.slice(0, 3).forEach((l, i) => ctx.fillText(l, m, y + ph + size * (1.25 + i * 1.05)));
+  } else if (image) ctx.drawImage(halftone(image, w * fine, h * fine, screenOf(5 * fine), dyes.dark, dyes.light), 0, 0, w, h);
   else {
     ctx.fillStyle = dyes.front;
     ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = dyes["front-let"];
-    const said = typeset(piece.entry.work.title);
     let size = 76;
     let lines: string[] = [];
     for (; size > 24; size -= 2) {
@@ -764,4 +783,142 @@ export function cardTexture(text: string): THREE.Texture {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 8;
   return texture;
+}
+
+/** How many sheets are on the herbarium's one picture, side by side. */
+export const SHEETS = 5;
+
+/**
+ * Pressed plants, five to a picture: what somebody in the house used to collect
+ * before there was a television. Each is a specimen taped to a sheet that has
+ * gone the colour of tea, with a pencilled label nobody can read any more.
+ */
+export function herbariumTexture(): THREE.Texture {
+  const [w, h] = [300, 400];
+  const ctx = surface(w * SHEETS, h, 1.6);
+  const r = rand(1887);
+  const between = (a: number, b: number) => a + (b - a) * r();
+  const dried = () => `hsl(${between(38, 88)} ${between(18, 34)}% ${between(15, 29)}%)`;
+  /** one leaf, from its stalk, pointing along `a` */
+  const leaf = (x: number, y: number, a: number, long: number, wide: number) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(a);
+    ctx.fillStyle = dried();
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.bezierCurveTo(long * 0.3, -wide, long * 0.75, -wide * 0.8, long, 0);
+    ctx.bezierCurveTo(long * 0.7, wide * 0.9, long * 0.25, wide, 0, 0);
+    ctx.fill();
+    if (wide > 4) {
+      ctx.strokeStyle = "rgba(196,178,130,0.35)";
+      ctx.lineWidth = 0.6;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(long * 0.94, 0);
+      ctx.stroke();
+    }
+    ctx.restore();
+  };
+  /** a stalk from the foot of the sheet, bending: what is on it is up to the plant */
+  const stalk = (x: number, y: number, a: number, long: number, bend: number, thick: number, at: (x: number, y: number, a: number, t: number) => void) => {
+    const steps = 60;
+    let [px, py, heading] = [x, y, a];
+    ctx.strokeStyle = "#3b3220";
+    for (let i = 1; i <= steps; i++) {
+      const [qx, qy] = [px + (Math.cos(heading) * long) / steps, py + (Math.sin(heading) * long) / steps];
+      ctx.lineWidth = thick * (1 - (i / steps) * 0.7);
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(qx, qy);
+      ctx.stroke();
+      [px, py] = [qx, qy];
+      heading += bend / steps;
+      at(px, py, heading, i / steps);
+    }
+  };
+  const UP = -Math.PI / 2;
+  const plants: ((cx: number) => void)[] = [
+    // a fern
+    (cx) => stalk(cx - 18, 350, UP + 0.06, 288, 0.22, 2.4, (x, y, a, t) => {
+      if (t < 0.12 || Math.round(t * 60) % 3) return;
+      const long = 84 * Math.sin(Math.min(1, t * 1.25 + 0.16) * Math.PI) ** 0.8 * (1 - t * 0.35) + 3;
+      for (const s of [-1, 1]) stalk(x, y, a + s * 1.22, long, -s * 0.35, 0.8, (u, v, b, k) => {
+        if (Math.round(k * 60) % 5 === 0) for (const q of [-1, 1]) leaf(u, v, b + q * 1.15, 6.4 * (1 - k * 0.8), 1.35);
+      });
+    }),
+    // ash: a few big leaflets in pairs, and one at the end
+    (cx) => stalk(cx + 10, 346, UP - 0.12, 262, 0.2, 2.2, (x, y, a, t) => {
+      const n = Math.round(t * 60);
+      if (n > 16 && n % 9 === 0) for (const s of [-1, 1]) leaf(x, y, a + s * between(0.8, 1.05), between(70, 88) * (1.15 - t * 0.45), 13);
+      if (n === 60) leaf(x, y, a, 62, 12);
+    }),
+    // cow parsley, gone to seed
+    (cx) => [[-26, -0.16, 236], [20, 0.12, 262], [2, 0.3, 170]].forEach(([dx, a, long]) => stalk(cx + dx! * 0.3, 352, UP + a!, long!, a! * 0.8, 1.8, (x, y, b, t) => {
+      if (t < 1) return;
+      for (let i = -6; i <= 6; i++) stalk(x, y, b + i * 0.15, 48 - Math.abs(i) * 1.6, i * 0.03, 0.7, (u, v, c, k) => {
+        if (k === 1) for (let j = 0; j < 12; j++) leaf(u + between(-5, 5), v + between(-4, 4), c + between(-1, 1), between(2, 4.5), 1.1);
+      });
+    })),
+    // ivy, cut off a wall
+    (cx) => stalk(cx - 52, 348, UP + 0.5, 330, -0.95, 2, (x, y, a, t) => {
+      const n = Math.round(t * 60);
+      if (n % 5) return;
+      const s = n % 10 ? 1 : -1;
+      const b = a + s * between(0.7, 1.2);
+      const size = 34 * (1.05 - t * 0.6);
+      const [lx, ly] = [x + Math.cos(b) * 12, y + Math.sin(b) * 12];
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(lx, ly);
+      ctx.stroke();
+      for (const [turn, k] of [[-1.25, 0.62], [1.25, 0.62], [-0.6, 0.86], [0.6, 0.86], [0, 1.12]] as const) leaf(lx, ly, b + turn, size * k, size * 0.3);
+    }),
+    // grasses
+    (cx) => { for (let i = 0; i < 7; i++) stalk(cx + (i - 3) * 3, 356, UP + (i - 3) * 0.075, between(210, 292), (i - 3) * 0.12 + 0.08, 1.1, (x, y, a, t) => {
+      if (t > 0.66) for (const s of [-1, 1]) leaf(x, y, a + s * 0.42, 9 * (1.25 - t), 1.6);
+      else if (Math.abs(t - 0.25) < 0.01) leaf(x, y, a + (i % 2 ? 0.35 : -0.35), 120, 2.6);
+    }); },
+  ];
+  plants.forEach((plant, i) => {
+    const x0 = i * w;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x0, 0, w, h);
+    ctx.clip();
+    ctx.fillStyle = `hsl(${between(38, 43)} ${between(34, 42)}% ${between(74, 79)}%)`;
+    ctx.fillRect(x0, 0, w, h);
+    // browned from the edges in, and spotted
+    const age = ctx.createRadialGradient(x0 + w / 2, h / 2, h * 0.25, x0 + w / 2, h / 2, h * 0.66);
+    age.addColorStop(0, "rgba(120,80,30,0)");
+    age.addColorStop(1, "rgba(104,66,24,0.4)");
+    ctx.fillStyle = age;
+    ctx.fillRect(x0, 0, w, h);
+    for (let k = 0; k < 26; k++) {
+      ctx.fillStyle = `rgba(122,78,34,${between(0.05, 0.2)})`;
+      ctx.beginPath();
+      ctx.arc(x0 + r() * w, r() * h, between(0.6, 3), 0, 7);
+      ctx.fill();
+    }
+    plant(x0 + w / 2);
+    // held down with strips of gummed paper
+    ctx.fillStyle = "rgba(226,210,170,0.88)";
+    for (const y of [318, 236, 160]) {
+      ctx.save();
+      ctx.translate(x0 + w / 2 + between(-14, 10), y);
+      ctx.rotate(between(-0.3, 0.3));
+      ctx.fillRect(-13, -2.6, 26, 5.2);
+      ctx.restore();
+    }
+    ctx.strokeStyle = "rgba(60,50,40,0.6)";
+    ctx.lineWidth = 0.9;
+    for (let line = 0; line < 3; line++) {
+      ctx.beginPath();
+      for (let k = 0; k < 40 - line * 9; k++) ctx.lineTo(x0 + w - 112 + k * 2.3, 366 + line * 8 + Math.sin(k * 1.9 + line * 3) * 1.8 * Math.sin(k * 0.5 + i));
+      ctx.stroke();
+    }
+    ctx.restore();
+  });
+  tooth(ctx, 9, 31);
+  return printed(ctx);
 }

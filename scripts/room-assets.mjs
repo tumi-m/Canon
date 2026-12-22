@@ -35,7 +35,6 @@ const OUT = new URL("../public/room/", import.meta.url).pathname;
  * the kept nodes on one spot — a cup on its saucer, not beside it.
  */
 const MODELS = {
-  sofa: { from: "sofa_02", size: 1024, paint: "oxblood" },
   "lounge-chair": { from: "mid_century_lounge_chair", size: 1024 },
   "coffee-table": { from: "CoffeeTable_01", tris: 6000, size: 1024, paint: "stripped" },
   cabinet: { from: "modern_wooden_cabinet", tris: 9000, size: 1024 },
@@ -74,15 +73,15 @@ const MODELS = {
 };
 
 /** Surfaces that tile: colour, relief, and how rough, how shaded, how metal. */
-const FINE = new Set(["carpet", "linen", "plaster", "bark", "velvet"]); // repeats often, so 512 is plenty
+const FINE = new Set(["carpet", "linen", "plaster", "bark", "velvet", "leather"]); // repeats often, so 512 is plenty
 /** How much of a surface's own colour to keep. A cloth is dyed whatever the room wants; brick is brick. */
-const CHROMA = { boards: 0.5, mahogany: 0.45, walnut: 0.7, "worn-timber": 0.45, slate: 0.6, bark: 0.6, linen: 0, jacquard: 0, plaster: 0.4, "poured-wall": 0.5, carpet: 0.3, velvet: 0, veneer: 0.5, masonry: 0.6, "dressed-stone": 0.45, oak: 0.6, shotcrete: 0.12, "board-marked": 0.3, "power-floated": 0.25 };
+const CHROMA = { boards: 0.5, mahogany: 0.45, walnut: 0.7, "worn-timber": 0.45, slate: 0.6, bark: 0.6, linen: 0, leather: 0.35, jacquard: 0, plaster: 0.4, "poured-wall": 0.5, carpet: 0.3, velvet: 0, veneer: 0.5, masonry: 0.6, "dressed-stone": 0.45, oak: 0.6, shotcrete: 0.12, "board-marked": 0.3, "power-floated": 0.25 };
 /** Plaster was photographed patchy and damp. Its trowel marks are in its relief; its colour can be nearly even. */
-const EVEN = { plaster: 0.3, "dressed-stone": 0.6, masonry: 0.9, jacquard: 0.75, shotcrete: 0.7, "board-marked": 0.95, "power-floated": 1.8 };
+const EVEN = { plaster: 0.3, boards: 1.25, "dressed-stone": 0.6, masonry: 0.9, jacquard: 0.75, shotcrete: 0.7, "board-marked": 0.95, "power-floated": 1.8 };
 /** One colour all over, its figure only a difference in how the threads lie: the finish is where that shows. */
 const WOVEN = new Set(["jacquard"]);
 const SURFACES = {
-  boards: "old_wooden_floor_03",
+  boards: "wood_floor_worn",
   flagstones: "monastery_stone_floor",
   "poured-wall": "concrete_wall_008",
   "frosted-floor": "concrete_floor_worn_001",
@@ -98,6 +97,7 @@ const SURFACES = {
   bark: "bark_brown_02",
   carpet: "dirty_carpet",
   linen: "rough_linen",
+  leather: "brown_leather",
   jacquard: "quatrefoil_jacquard_fabric",
   "board-marked": "wood_textured_concrete",
   "power-floated": "painted_concrete_02",
@@ -184,8 +184,6 @@ const repaint = (is, [red, green, blue], contrast) => async (image) => {
   }
   return sharp(data, { raw: info }).png().toBuffer();
 };
-/** The sofa was scanned in black leather with a warm frame; the den's has always been red. */
-const oxblood = repaint((r, g, b, smooth) => 1 - smooth(14, 34, r - b), [100, 25, 19], (l) => 0.55 + l * 2.6);
 /** The coffee table was scanned under a coat of turquoise. This is the timber it hides. */
 const stripped = repaint((r, g, b, smooth) => smooth(-6, 22, b - r), [104, 62, 38], (l) => 0.25 + l * 0.95);
 
@@ -237,7 +235,7 @@ async function model(name, { from: id, keep, drop, parts, tris, size, paint, sta
   const seen = new Set(root.listMaterials().map((m) => m.getBaseColorTexture()));
   for (const texture of root.listTextures()) {
     let image = Buffer.from(texture.getImage());
-    if (paint && seen.has(texture)) image = await { oxblood, stripped, enamelled }[paint](image);
+    if (paint && seen.has(texture)) image = await { stripped, enamelled }[paint](image);
     const width = relief.has(texture) || seen.has(texture) ? size : size / 2;
     const quality = relief.has(texture) ? 84 : 78;
     texture.setImage(await sharp(image).resize(width, width, { fit: "inside", withoutEnlargement: true }).webp({ quality, effort: 6, smartSubsample: !seen.has(texture) }).toBuffer());
@@ -254,15 +252,62 @@ async function model(name, { from: id, keep, drop, parts, tris, size, paint, sta
 
 /* ---------- what is outside the window ---------- */
 
+/**
+ * An hour earlier: the photograph is of the middle of the night, by a village
+ * with a floodlight on its trees. The floodlight goes, the sky over the horizon
+ * keeps a little of the sunset, and a few people have their lamps on.
+ */
+function dusk({ data, info: { width: w, height: h } }) {
+  const smooth = (from, to, x) => { const t = Math.min(1, Math.max(0, (x - from) / (to - from))); return t * t * (3 - 2 * t); };
+  const horizon = 0.665 * h;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 3;
+      let [r, g, b] = [data[i], data[i + 1], data[i + 2]];
+      if (y > 0.5 * h && y < 0.78 * h && x > 0.5 * w) {
+        const lit = smooth(14, 40, r - b);
+        const shade = 0.13 * r + 0.1 * g + 6;
+        r += (shade - r) * lit;
+        g += (shade * 1.05 - g) * lit;
+        b += (shade * 0.95 - b) * lit;
+      }
+      // sky, and not the trees in front of it: they are green or black, and it is neither
+      const sky = smooth(-8, 10, b - g) * smooth(45, 80, b) * (y < horizon ? 1 : 0);
+      const low = Math.exp(-(((horizon - y) / (0.17 * h)) ** 2)) * sky;
+      r += low * 84 - sky * (1 - low) * 12;
+      g += low * 40 - sky * (1 - low) * 4;
+      b += low * 2 + sky * (1 - low) * 4;
+      data[i] = Math.min(255, Math.max(0, r));
+      data[i + 1] = Math.min(255, Math.max(0, g));
+      data[i + 2] = Math.min(255, Math.max(0, b));
+    }
+  }
+  for (const [u, v, across, down, much] of [[0.236, 0.697, 3, 4, 1], [0.243, 0.698, 3, 4, 0.8], [0.352, 0.703, 2, 3, 0.7], [0.585, 0.715, 3, 4, 1], [0.592, 0.715, 3, 4, 0.9], [0.668, 0.692, 3, 3, 0.8], [0.718, 0.703, 4, 5, 1], [0.726, 0.703, 3, 5, 0.75], [0.763, 0.696, 2, 3, 0.8]]) {
+    for (let y = -7; y < down + 7; y++) {
+      for (let x = -7; x < across + 7; x++) {
+        const i = ((Math.round(v * h) + y) * w + Math.round(u * w) + x) * 3;
+        const off = Math.hypot(Math.max(0, -x, x - across + 1), Math.max(0, -y, y - down + 1));
+        const k = much * (off ? 0.3 * Math.exp(-off / 2) : 1);
+        [255, 190, 96].forEach((c, n) => (data[i + n] += (c - data[i + n]) * k));
+      }
+    }
+  }
+  return data;
+}
+
 /** A real moonlit field, the part of its panorama a window can see: 150° across, from 60° up to 25° down. */
 async function night() {
   const id = "moonlit_golf";
   const image = await fetched((await filesOf(id)).tonemapped.url, join(work, "hdri", `${id}.jpg`));
   const { width: w, height: h } = await sharp(image, { limitInputPixels: false }).metadata();
   const moon = 0.5535; // how far round the panorama the moon is
-  await sharp(image, { limitInputPixels: false })
+  const seen = await sharp(image, { limitInputPixels: false })
     .extract({ left: Math.round((moon - 75 / 360) * w), top: Math.round((30 / 180) * h), width: Math.round((150 / 360) * w), height: Math.round((85 / 180) * h) })
     .resize(1536, 870, { fit: "fill" })
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  await sharp(dusk(seen), { raw: seen.info })
     .webp({ quality: 76, effort: 6 })
     .toFile(join(OUT, "night.webp"));
 }

@@ -25,7 +25,7 @@ import {
   stillTexture,
   wallpaperTexture,
 } from "./textures";
-import { buildHome, type HomeParts } from "./home";
+import { buildHome, dressDen, layBoards, type HomeParts } from "./home";
 import { lightSource, passesLight, type FrameSource } from "./trace";
 import { FITOUTS } from "./fitout";
 import { mirrors, satin } from "./vault";
@@ -33,7 +33,7 @@ import { axminster, coveLight } from "./cinema";
 import { AIR, buildAir, type Air } from "./atmosphere";
 import type { Quality } from "./pace";
 import { coneLamp, createRoomLight, EXPAND, flatBounce, type RoomLight } from "./light";
-import { finished, newBatch, put, rod, sheet, slab, turned } from "./joinery";
+import { finished, newBatch, put, rod, sheet, slab, turned, weld } from "./joinery";
 import { METRE, NO_SCANS, type Scans } from "./scans";
 
 /**
@@ -289,6 +289,7 @@ function buildUnit(unit: Unit, { timber, back, crate, metal }: Joinery): THREE.G
   for (const g of pieces) g.dispose();
   // one against a side wall is let into it: its back is in front of the panelling, not buried behind it
   group.add(put(sheet(w, h), back, 0, 0, unit.rot ? -10 : -depth / 2 + 4));
+  weld(group);
   return group;
 }
 
@@ -468,7 +469,8 @@ function fabricOf(venue: Venue, scans: Scans, keep: <T extends { dispose(): void
       const paper = wallpaperTexture(p.wall);
       paper.repeat.setScalar(1 / 1.7);
       return {
-        floor: cut("boards", p.floor, { rough: 0.72 }),
+        // what is under the boards, seen down the gaps between them: see layBoards
+        floor: cut("boards", dim(p.floor, 0.04)),
         wall: cut("plaster", p.wall, { pattern: paper, relief: 0.8 }),
         ceiling: cut("plaster", p.ceiling),
         timber: cut("mahogany", p.timber, { rough: 1.25 }),
@@ -541,6 +543,10 @@ export function buildStage(
   const floor = put(sheet(G.roomX * 2, deep), floorMat, 0, up(G.floorY), midZ);
   floor.rotation.x = -Math.PI / 2;
   scene.add(floor);
+  if (venue.id === "den") {
+    scene.add(layBoards(scans, p.floor, keep));
+    dressDen(scene, scans, keep);
+  }
 
   // a furnished room lays its own rugs where its furniture is
   if (venue.rug && !world.home) {
@@ -555,6 +561,7 @@ export function buildStage(
   ceiling.rotation.x = Math.PI / 2;
   scene.add(ceiling);
 
+  const walls: THREE.Mesh[] = [];
   const wallH = G.floorY - ceilY;
   const wallY = up((G.floorY + ceilY) / 2);
   // `from` is where along the wall a piece of it starts, so the paper meets its neighbour's
@@ -563,6 +570,7 @@ export function buildStage(
     wall.rotation.y = ry;
     // walls cast shadows, so light from outside comes in only where the window is
     scene.add(wall);
+    walls.push(wall);
   };
   addWall(deep, -G.roomX, midZ, Math.PI / 2);
   addWall(deep, G.roomX, midZ, -Math.PI / 2);
@@ -581,6 +589,8 @@ export function buildStage(
     addWall(G.roomX * 2, 0, G.backZ, 0);
   }
   addWall(G.roomX * 2, 0, G.frontZ, Math.PI);
+  // a room fitted out by its own file may want its walls one at a time (the store in the ice reshapes them)
+  if (venue.id === "den") weld(scene, walls);
 
   /* ---------- the light fittings ----------
      One light per lamp position whatever the building, with the fitting the
@@ -597,7 +607,7 @@ export function buildStage(
   );
   // the inside of a shade is white, and lit from a hand's breadth away
   const inside = keep(
-    new THREE.MeshStandardMaterial({ color: "#efe6d4", emissive: new THREE.Color(p.light), emissiveIntensity: 0.9, roughness: 0.5, side: THREE.DoubleSide }),
+    new THREE.MeshStandardMaterial({ color: "#efe6d4", emissive: new THREE.Color(p.light), emissiveIntensity: 0.5, roughness: 0.5, side: THREE.DoubleSide }),
   );
   inside.userData["source"] = true;
   const roof = up(ceilY);
@@ -631,7 +641,7 @@ export function buildStage(
       // the lamp by the sofa is right under this one, and drew a dark disc round it on the ceiling as wide as a table
       for (const part of [shade, bulb, cord]) part.castShadow = false;
       const at = new THREE.Vector3(lamp.x, roof + hang + 14, lamp.z);
-      const down = coneLamp({ colour: p.light, candela: 760_000, at, to: floorAt(lamp.x, lamp.z), size: 20, angle: 1.4, soft: 0.6, map: 2048 });
+      const down = coneLamp({ colour: p.light, candela: 470_000, at, to: floorAt(lamp.x, lamp.z), size: 20, angle: 1.4, soft: 0.6, map: 2048 });
       scene.add(down, down.target);
     }
   }
@@ -795,6 +805,7 @@ export function buildStage(
   const led = new THREE.Mesh(new THREE.SphereGeometry(1.8, 10, 8), keep(lightSource("#ff3b2a", 6)));
   led.position.set(SET.width / 2 - 16, -SET.height / 2 - 3, 7);
   tv.add(led);
+  weld(tv);
   const TV_Y = up(G.floorY) + SET.sideboard + SET.foot + SET.height / 2;
   /** out from the wall the set stands against */
   const facing = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), (set.rot * Math.PI) / 180);
@@ -852,6 +863,7 @@ export function buildStage(
     panel.add(put(slab(13, board.height + 6, 9, { ease: 2.4 }), timberMat, s * (board.width / 2 - 3.5), 0, 5));
     panel.add(put(slab(board.width - 6, 13, 9, { ease: 2.4 }), timberMat, 0, s * (board.height / 2 - 3.5), 4.8));
   }
+  weld(panel);
   panel.userData["hit"] = {
     kind: "sign",
     key: "__board",
@@ -942,6 +954,7 @@ export function buildStage(
         group.add(put(slab(w + thick * 2 + mat * 2, thick, 12, { ease: 2.4 }), moulding, 0, s * (h / 2 + thick / 2 + mat - 1), 1.9));
       }
       if (mat) group.add(put(new THREE.PlaneGeometry(w + mat * 2, h + mat * 2), mount, 0, 0, 3.2));
+      weld(group);
     }
     const paint = (image?: HTMLImageElement) => pictureTexture(spineOf(entry), { aspect: w / h, image, fine });
     // behind glass
@@ -969,8 +982,9 @@ export function buildStage(
       keep(new THREE.MeshStandardMaterial({ map: keep(cardTexture(entry.why)), roughness: 0.85, side: THREE.DoubleSide })),
     );
     if (hung) {
-      card.position.set(w / 2 - cardW * 0.2, -h / 2 + 4, 30);
-      card.rotation.set(-0.06, 0, -0.08);
+      // stood in the rebate, clear of whatever is on the mantel, its foot behind the gilt
+      card.position.set(w * 0.27, -h / 2 + cardW * 0.22, 9);
+      card.rotation.set(-0.05, 0, 0.035);
     } else {
       card.position.set(w * 0.36, -h / 2 - 1, 15);
       card.rotation.set(-0.12, 0.1, -0.05);

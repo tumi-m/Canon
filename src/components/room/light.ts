@@ -320,6 +320,13 @@ export const EXPAND = /* glsl */ `
 
 /** How near a lamp its light stops getting stronger. */
 const NEARNESS = 48;
+/**
+ * A lamp may say for itself how near that is (`spread`). A fire is as big as
+ * its grate: it lights the bricks beside it no more than it lights the rug.
+ * It travels in the decay, which is the only number three hands the shader
+ * that nothing else here uses: a two and a few thousandths of a hundredth.
+ */
+const SPREAD = 1_000_000;
 
 let taught = false;
 function teach() {
@@ -334,7 +341,8 @@ function teach() {
   chunks["lights_pars_begin"] = chunks["lights_pars_begin"]!.replace(
     "float distanceFalloff = 1.0 / max( pow( lightDistance, decayExponent ), 0.01 );",
     /* glsl */ `#ifdef ROOM_LIGHT
-			float distanceFalloff = 1.0 / ( lightDistance * lightDistance + ${NEARNESS * NEARNESS}.0 );
+			float roomNear = max( ${NEARNESS}.0, ( decayExponent - 2.0 ) * ${SPREAD}.0 );
+			float distanceFalloff = 1.0 / ( lightDistance * lightDistance + roomNear * roomNear );
 		#else
 			float distanceFalloff = 1.0 / max( pow( lightDistance, decayExponent ), 0.01 );
 		#endif`,
@@ -360,6 +368,8 @@ type Lamp = {
   at: THREE.Vector3;
   size: number;
   map?: number;
+  /** how near it its light stops getting stronger, where that is further than a bulb's: a fire's own size */
+  spread?: number;
   /** how far from it the first thing that could cast a shadow is: its own shade, unless it is said to be further */
   clear?: number;
 };
@@ -383,8 +393,8 @@ export function coneLamp({ colour, candela, at, size, to, angle, soft = 0.5, map
 }
 
 /** A lamp that shines every way: a fire, a bulb under a shade that lets it out all round. */
-export function bareLamp({ colour, candela, at, size, map = 1024, clear = 55 }: Lamp): THREE.PointLight {
-  const light = new THREE.PointLight(new THREE.Color(colour), candela, 5200, 2);
+export function bareLamp({ colour, candela, at, size, map = 1024, clear = 55, spread = 0 }: Lamp): THREE.PointLight {
+  const light = new THREE.PointLight(new THREE.Color(colour), candela, 5200, 2 + spread / SPREAD);
   light.position.copy(at);
   light.castShadow = true;
   light.shadow.mapSize.set(map, map);
@@ -556,7 +566,16 @@ export function createRoomLight(
         // `defines` is on every material three draws itself; its types only admit to it on shader materials
         const switched = material as THREE.MeshStandardMaterial & { defines?: Record<string, string> };
         switched.defines = { ...switched.defines, ROOM_LIGHT: "" };
-        material.onBeforeCompile = inject;
+        // a material with something of its own to say to the shader says it first, and is not taken for one that has not
+        const own = material.onBeforeCompile;
+        if (Object.hasOwn(material, "onBeforeCompile")) {
+          const said = own.toString();
+          material.customProgramCacheKey = () => said;
+          material.onBeforeCompile = (shader, r) => {
+            own.call(material, shader, r);
+            inject(shader);
+          };
+        } else material.onBeforeCompile = inject;
         for (const slot of shared) material[slot] ??= slot === "normalMap" ? blankRelief : blankPaint;
         material.envMap = reflections.texture;
         material.needsUpdate = true;

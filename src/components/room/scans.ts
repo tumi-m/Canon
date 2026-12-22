@@ -17,7 +17,6 @@ import type { VenueId } from "./venues";
  */
 
 export type ModelName =
-  | "sofa"
   | "lounge-chair"
   | "coffee-table"
   | "cabinet"
@@ -71,6 +70,7 @@ export type SurfaceName =
   | "bark"
   | "carpet"
   | "linen"
+  | "leather"
   | "jacquard"
   | "board-marked"
   | "power-floated"
@@ -95,10 +95,10 @@ export type Surface = {
 /** What each building is made of, so nothing is fetched for a room that is not in it. */
 export function wantedFor(venue: VenueId): Wanted {
   const home: readonly ModelName[] = [
-    "sofa", "lounge-chair", "coffee-table", "cabinet", "tall-clock", "gilt-frame", "plant", "succulent",
+    "lounge-chair", "coffee-table", "cabinet", "tall-clock", "gilt-frame", "plant", "succulent",
     "books", "console", "boombox", "candelabra", "cup-and-saucer", "teapot", "side-table", "chest", "ukulele", "basket",
   ];
-  const fireside: readonly SurfaceName[] = ["mahogany", "walnut", "worn-timber", "brick", "slate", "bark", "carpet", "linen"];
+  const fireside: readonly SurfaceName[] = ["mahogany", "walnut", "worn-timber", "brick", "slate", "bark", "carpet", "linen", "leather"];
   switch (venue) {
     case "den":
       return { models: home, surfaces: ["boards", "plaster", ...fireside], night: true };

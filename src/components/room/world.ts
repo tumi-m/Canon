@@ -449,7 +449,8 @@ const LIVING_ROOM: Home = {
   door: { x: 0, width: 260, height: 470 },
   rugs: [
     { x: 560, z: 70, width: 760, depth: 720 },
-    { x: -760, z: 0, width: 300, depth: 440 },
+    // clear of the hearth stone, whose edge is at -812
+    { x: -640, z: -10, width: 300, depth: 440 },
     { x: -170, z: -760, width: 500, depth: 780 },
   ],
 };
