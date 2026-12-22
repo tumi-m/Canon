@@ -41,6 +41,8 @@ export default function OwnShelf({
   const keeping = useKeeping();
   const box = useRef<HTMLDivElement>(null);
   const landed = useRef<Landing | null>(null);
+  /** the address as it was when something arrived that had none of its own yet, for as long as it is waiting for one */
+  const before = useRef<string | null>(null);
   const entries = keeping?.entries ?? [];
 
   const carry = useDrag((work, to) => {
@@ -52,12 +54,17 @@ export default function OwnShelf({
     const entry = landing && entries.find((e) => e.work.id === landing.work);
     const piece = entry && document.getElementById(anchorOf(entry));
     if (!piece) return;
+    const unnamed = piece.hasAttribute("data-unnamed");
     if (landed.current !== landing) {
       landed.current = landing;
       land(piece, landing.arrives);
+      before.current = unnamed ? window.location.hash : null;
+    } else if (before.current !== null && !unnamed) {
+      /* Now that it has one, that is where the page is, unless they have gone on to another piece since. Asked every
+         time and not just this once, it took the address back from whatever was pressed on any other shelf. */
+      if (piece.closest("li")?.hasAttribute("data-out") && window.location.hash === before.current) address(piece);
+      before.current = null;
     }
-    // it had no address when it arrived. now that it has, and if it is still the one that is out, that is where the page is
-    else if (piece.closest("li")?.hasAttribute("data-out")) address(piece);
   });
 
   if (!keeping) return null;
@@ -90,7 +97,7 @@ export default function OwnShelf({
     </button>
   );
   return (
-    <Slide box={box} onPointerDown={carry} order={`${view} ${entries.map((e) => `${e.work.id}/${e.weight}`).join(" ")}`} held={held}>
+    <Slide box={box} wall={view === "wall"} onPointerDown={carry} order={`${view} ${entries.map((e) => `${e.work.id}/${e.weight}`).join(" ")}`} held={held}>
       {view === "list" ? (
         <CanonList entries={entries} region={region} tools={tools} vacancy={place} />
       ) : (
@@ -102,8 +109,11 @@ export default function OwnShelf({
 
 /** Make the page's address a link to this piece, unless it is still being saved and has none that would mean anything to anybody. */
 function address(piece: HTMLElement) {
-  if (piece.hasAttribute("data-unnamed") || window.location.hash === `#${piece.id}`) return;
-  window.history.replaceState(window.history.state, "", `#${piece.id}`);
+  if (!piece.hasAttribute("data-unnamed")) point(`#${piece.id}`);
+}
+function point(hash: string) {
+  if (window.location.hash === hash) return;
+  window.history.replaceState(window.history.state, "", hash || window.location.pathname + window.location.search);
 }
 
 /** Take a piece out where it now is, and let it be seen to arrive there. */
@@ -140,6 +150,7 @@ const nameOf = (el: HTMLElement) => el.dataset.piece ?? el.getAttribute("href") 
  */
 class Slide extends Component<{
   box: RefObject<HTMLDivElement | null>;
+  wall: boolean;
   order: string;
   held: RefObject<HTMLElement | null>;
   onPointerDown: (press: PointerEvent<HTMLElement>) => void;
@@ -151,14 +162,22 @@ class Slide extends Component<{
   }
 
   override getSnapshotBeforeUpdate(before: Readonly<{ order: string }>) {
-    if (before.order === this.props.order) return null;
     return {
-      places: new Map(this.places().map(({ el, at }) => [nameOf(el), at])),
-      held: this.props.held.current?.getBoundingClientRect().top ?? null,
+      hash: window.location.hash,
+      moved:
+        before.order === this.props.order
+          ? null
+          : {
+              places: new Map(this.places().map(({ el, at }) => [nameOf(el), at])),
+              held: this.props.held.current?.getBoundingClientRect().top ?? null,
+            },
     };
   }
 
-  override componentDidUpdate(_: unknown, __: unknown, was: ReturnType<Slide["getSnapshotBeforeUpdate"]>) {
+  override componentDidUpdate(_: unknown, __: unknown, { hash, moved: was }: ReturnType<Slide["getSnapshotBeforeUpdate"]>) {
+    // next writes the address afresh after every save, as it was when the page came: without the piece it has been a
+    // link to since, or with another. one that has been taken off has no more use for it
+    if (this.props.wall && (!hash || document.getElementById(hash.slice(1)))) point(hash);
     if (!was) return;
     // put down, if it was being carried
     for (const el of this.props.box.current?.querySelectorAll<HTMLElement>("li[data-piece]") ?? []) el.removeAttribute("style");

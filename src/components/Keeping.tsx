@@ -224,6 +224,8 @@ export default function Keeping({
       order.current = works;
       const said = await answer(arrange());
       if (!said.ok) {
+        // something has been moved since, and that was asked for with this in it: it is not back, and if that is lost too it says so
+        if (order.current !== works) return;
         setAloud("");
         trouble(`“${entry.work.title}” is back where it was.`, said, { label: "try again", run: () => now.current.move(entry, to) });
       } else if (said.value.includes(entry.id)) {
@@ -252,12 +254,25 @@ export default function Keeping({
       show({ do: "say", work, to });
       const said = await answer(edit(entry.id, to, to.why === undefined ? undefined : entry.why));
       if (said.ok) return;
-      const was = { ...entry, why: said.now ?? entry.why };
-      setRefused((all) => new Map(all).set(work, { was, to, problem: said.problem, signedOut: said.why === "signed out" }));
+      setRefused((all) => {
+        /* The change before this one can have been lost too, and this was made to that: to words that never got to the
+           shelf. So it is a change from what was there before them both, and both are still to be made. Taken by
+           itself, it was told when it was saved again that somebody had changed it somewhere else, and the paper
+           picked the first time was left behind. */
+        const first = all.get(work);
+        const had = first?.was ?? entry;
+        return new Map(all).set(work, {
+          was: { ...had, why: said.now ?? had.why },
+          to: { ...first?.to, ...to },
+          problem: first && said.now === first.was.why ? DID_NOT : said.problem,
+          signedOut: said.why === "signed out",
+        });
+      });
       const look = () => setLanding({ work, arrives: false });
       // it is not fetched from under somebody writing in another one: that took the keyboard, and the rest of their
-      // sentence went in here
-      if (isWriting(anchorOf(entry))) trouble(`what you changed about “${entry.work.title}” is not on the shelf.`, said, { label: "show me", run: look }, work);
+      // sentence went in here. and from under the form or in the room nobody would know it had been
+      if (isAway(anchorOf(entry)))
+        trouble(`what you changed about “${entry.work.title}” is not on the shelf.`, said, { label: "show me", run: () => (setForm(null), look()) }, work);
       else look();
     });
   };
@@ -381,8 +396,9 @@ export default function Keeping({
   );
 }
 
-/** Is somebody in the middle of writing in a piece that is not this one? */
-function isWriting(besides: string): boolean {
+/** Is somebody in the form or the room, or in the middle of writing in a piece that is not this one? */
+function isAway(besides: string): boolean {
+  if (document.querySelector("dialog[open], [data-canon-room]")) return true;
   const box = document.activeElement?.closest("#canon-view :is(input, textarea, select)");
   return !!box && !document.getElementById(besides)?.contains(box);
 }

@@ -9,6 +9,16 @@ const EDGE = 90;
 
 type Mate = { el: HTMLElement; top: number; bottom: number };
 
+/** Letting go of a link is not following it. */
+function quiet() {
+  const hush = (click: MouseEvent) => {
+    click.preventDefault();
+    click.stopPropagation();
+  };
+  window.addEventListener("click", hush, { capture: true, once: true });
+  window.setTimeout(() => window.removeEventListener("click", hush, true));
+}
+
 /**
  * Carrying a piece along the list with a mouse or a finger.
  *
@@ -108,13 +118,7 @@ export function useDrag(onDrop: (work: string, to: number) => void) {
       const carried = from >= 0;
       stop();
       if (!carried) return;
-      // letting go of a link is not following it
-      const hush = (click: MouseEvent) => {
-        click.preventDefault();
-        click.stopPropagation();
-      };
-      window.addEventListener("click", hush, { capture: true, once: true });
-      window.setTimeout(() => window.removeEventListener("click", hush, true));
+      quiet();
       if (to === from) back();
       // otherwise everything is left where it is, and goes from there to where the shelf puts it
       else drop.current(li.dataset.piece ?? "", to);
@@ -124,6 +128,8 @@ export function useDrag(onDrop: (work: string, to: number) => void) {
       e.preventDefault();
       e.stopPropagation();
       cancel();
+      // the hand is still down, and can come up over the same book
+      window.addEventListener("pointerup", quiet, { once: true });
     };
 
     end.current = cancel;

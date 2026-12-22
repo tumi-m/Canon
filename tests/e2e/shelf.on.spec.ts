@@ -118,9 +118,24 @@ async function holdBack(page: Page) {
   return settle;
 }
 
+/** The same, with something different to become of each, in the order they are asked for. After those, they are saved. */
+async function inTurn(page: Page, ...fates: ("save it" | "lose it")[]) {
+  let settle = () => {};
+  const settled = new Promise<void>((resolve) => (settle = resolve));
+  await page.route("**/*", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await settled;
+    return fates.shift() === "lose it" ? route.abort("connectionfailed") : route.fallback();
+  });
+  return settle;
+}
+
 /** The middle of the book itself, in the list: a picture of the title, and not the words. */
 async function bookOf(page: Page, title: string) {
-  const box = (await piece(page, title).locator("h3 > span").last().boundingBox())!;
+  const book = piece(page, title).locator("h3 > span").last();
+  // one below the window is not under any hand
+  await book.scrollIntoViewIfNeeded();
+  const box = (await book.boundingBox())!;
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 
@@ -412,8 +427,9 @@ test.describe("somebody's own canon", () => {
   });
 
   test("a piece can be carried by its book, once it is saved", async ({ page }) => {
-    // tall enough for the whole pile to be under the hand at once
+    // tall enough for the whole pile to be under the hand at once, and nothing still sliding when it is reached for
     await page.setViewportSize({ width: 1280, height: 1400 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await visit(page, `/${me.handle}`);
     await putOn(page, "one", "two", "three");
     await visit(page, `/${me.handle}?view=list`);
@@ -425,13 +441,35 @@ test.describe("somebody's own canon", () => {
       await page.mouse.down();
       await page.mouse.move(from.x, from.y - 40, { steps: 4 });
       await page.mouse.move(from.x, to.y - 20, { steps: 8 });
-      const carried = await page.locator("[data-carried]").count();
+      const carried = await page.locator("[data-carried]").getByRole("heading").getByRole("link").allTextContents();
       await page.mouse.up();
       return carried;
     };
-    expect(await carry("three", "one")).toBe(1);
+    expect(await carry("three", "one")).toEqual(["three"]);
     await expect.poll(() => titles(page)).toEqual(["three", "one", "two"]);
     await saved(page);
+
+    // thought better of, it goes back, and letting go of the mouse over it afterwards does not open it
+    let opened = 0;
+    page.on("popup", (popup) => {
+      opened++;
+      void popup.close();
+    });
+    const at = await bookOf(page, "three");
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.mouse.move(at.x, at.y + 15, { steps: 4 });
+    await expect(page.locator("[data-carried]")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-carried]")).toHaveCount(0);
+    await page.mouse.up();
+    // as long as it could take to open
+    await page.waitForTimeout(500);
+    expect(opened).toBe(0);
+    // pressed and let go in one place, it does
+    await page.mouse.click(at.x, at.y);
+    await expect.poll(() => opened).toBe(1);
+    await expect.poll(() => titles(page)).toEqual(["three", "one", "two"]);
 
     // one that is not there yet has no place to be moved from: it used to go, and then go back without a word
     const settle = await holdBack(page);
@@ -439,11 +477,15 @@ test.describe("somebody's own canon", () => {
     await write(page, "new", undefined, { length: "3m" });
     await form(page).getByRole("button", { name: "put it on the shelf" }).click();
     await expect.poll(() => titles(page)).toEqual(["three", "one", "two", "new"]);
-    expect(await carry("new", "two")).toBe(0);
+    expect(await carry("new", "two")).toEqual([]);
     settle("save it");
     await saved(page);
     await page.reload();
     await expect.poll(() => titles(page)).toEqual(["three", "one", "two", "new"]);
+    // and now it goes, from the same place
+    await visit(page, `/${me.handle}?view=list`);
+    expect(await carry("new", "two")).toEqual(["new"]);
+    await expect.poll(async () => (await titles(page)).at(-1)).toBe("two");
   });
 
   test("putting one back, or trying again, undoes nothing that was done since", async ({ page }) => {
@@ -476,6 +518,21 @@ test.describe("somebody's own canon", () => {
     await saved(page);
     await press("try again");
     await reads("one", "three", "four", "two");
+  });
+
+  test("a move that is lost is not said to be, if the one made after it took it along", async ({ page }) => {
+    await visit(page, `/${me.handle}`);
+    await putOn(page, "one", "two", "three", "four");
+    await visit(page, `/${me.handle}?view=list`);
+    const settle = await inTurn(page, "lose it", "save it");
+    await page.getByRole("button", { name: "later: one" }).click();
+    await page.getByRole("button", { name: "earlier: four" }).click();
+    settle();
+    await saved(page);
+    await expect.poll(() => titles(page)).toEqual(["two", "one", "four", "three"]);
+    await expect(problem(page)).toHaveCount(0);
+    await page.reload();
+    await expect.poll(() => titles(page)).toEqual(["two", "one", "four", "three"]);
   });
 
   test("the order can be changed while a piece is still being saved", async ({ page }) => {
@@ -588,16 +645,49 @@ test.describe("somebody's own canon", () => {
     await putOn(page, "one");
     await visit(page, `/${me.handle}?view=list`);
     const editor = page.getByRole("form", { name: "change one" });
-    const settle = await holdBack(page);
+    const settle = await inTurn(page, "lose it", "lose it");
+    for (const why of ["first try.", "second try."]) {
+      await page.getByRole("button", { name: "change it: one" }).click();
+      await editor.getByLabel("why it is here").fill(why);
+      // another paper as well, the first time only
+      await editor.getByRole("radio", { name: "great" }).check();
+      await editor.getByRole("button", { name: "save it" }).click();
+    }
+    settle();
+    await saved(page);
+    await expect(editor.getByRole("alert")).toContainText("that did not save.");
+    await expect(editor.getByLabel("why it is here")).toHaveValue("second try.");
+    await expect(editor.getByRole("radio", { name: "great" })).toBeChecked();
+
+    // and all of it is saved the next time. nobody has changed it anywhere else, so nobody is told that they have
+    await editor.getByRole("button", { name: "save it" }).click();
+    await saved(page);
+    await expect(editor).toHaveCount(0);
+    await page.reload();
+    await expect.poll(() => titles(page, /the good shelf/)).toEqual(["one"]);
+    await expect(piece(page, "one")).toContainText("second try.");
+  });
+
+  test("a try at a why that was made to one that got lost is not taken for a change made somewhere else", async ({ page }) => {
+    await visit(page, `/${me.handle}`);
+    await putOn(page, "one");
+    await visit(page, `/${me.handle}?view=list`);
+    const editor = page.getByRole("form", { name: "change one" });
+    const settle = await inTurn(page, "lose it", "save it");
     for (const why of ["first try.", "second try."]) {
       await page.getByRole("button", { name: "change it: one" }).click();
       await editor.getByLabel("why it is here").fill(why);
       await editor.getByRole("button", { name: "save it" }).click();
     }
-    settle("lose it");
+    settle();
     await saved(page);
-    await expect(editor.getByRole("alert")).toContainText("that did not save.");
+    await expect(editor.getByRole("alert")).toHaveText("that did not save.");
     await expect(editor.getByLabel("why it is here")).toHaveValue("second try.");
+    await editor.getByRole("button", { name: "save it" }).click();
+    await saved(page);
+    await expect(editor).toHaveCount(0);
+    await page.reload();
+    await expect(piece(page, "one")).toContainText("second try.");
   });
 
   test("a save that fails does not take the keyboard from somebody writing", async ({ page }) => {
@@ -630,6 +720,102 @@ test.describe("somebody's own canon", () => {
       await expect(why("one")).toHaveValue("what one is for.");
       await page.unrouteAll();
     }
+  });
+
+  test("a change that is lost while somebody is in the form or the room is said to them there, or on the way out", async ({ page }) => {
+    // the room says it cannot be drawn here, and stands in front of the page all the same
+    await page.addInitScript(() => {
+      HTMLCanvasElement.prototype.getContext = () => null;
+    });
+    await visit(page, `/${me.handle}`);
+    await putOn(page, "one", "two");
+    await visit(page, `/${me.handle}?view=list`);
+    const why = page.getByRole("form", { name: "change one" }).getByLabel("why it is here");
+    const lost = problem(page).filter({ hasText: "what you changed about “one” is not on the shelf. that did not save." });
+    const change = async (to: string) => {
+      const settle = await holdBack(page);
+      await page.getByRole("button", { name: "change it: one" }).click();
+      await why.fill(to);
+      await page.keyboard.press("Enter");
+      return settle;
+    };
+
+    let settle = await change("what one is for.");
+    await page.getByRole("button", { name: "+ add a link" }).click();
+    await form(page).getByLabel("why it is here").focus();
+    await page.keyboard.type("half a sentence");
+    settle("lose it");
+    await expect(form(page).locator(lost)).toBeVisible();
+    await page.keyboard.type(", and the rest of it");
+    await expect(form(page).getByLabel("why it is here")).toHaveValue("half a sentence, and the rest of it");
+    await form(page).getByRole("button", { name: "show me" }).click();
+    await expect(form(page)).toHaveCount(0);
+    await expect(why).toBeFocused();
+    await expect(why).toHaveValue("what one is for.");
+    // what was in the form is there when it is opened again
+    await page.getByRole("button", { name: "+ add a link" }).click();
+    await expect(form(page).getByLabel("why it is here")).toHaveValue("half a sentence, and the rest of it");
+    await page.keyboard.press("Escape");
+    await page.unrouteAll();
+    await page.getByRole("button", { name: "save it" }).click();
+    await saved(page);
+
+    settle = await change("what one is really for.");
+    await page.getByRole("button", { name: "step into the room" }).click();
+    const out = page.getByRole("button", { name: "let yourself out" });
+    await expect(out).toBeVisible();
+    settle("lose it");
+    await saved(page);
+    await out.click();
+    await expect(lost).toBeVisible();
+    await page.getByRole("button", { name: "show me" }).click();
+    await expect(why).toBeFocused();
+    await expect(why).toHaveValue("what one is really for.");
+  });
+
+  test("the address stays with the piece last taken out, whatever is saved in the meantime", async ({ page }) => {
+    await visit(page, `/${me.handle}`);
+    await putOn(page, "one", "two");
+    await page.getByRole("button", { name: "+ add a link" }).click();
+    for (const title of ["three", "four"]) {
+      await write(page, title, undefined, { length: "50m" });
+      await form(page).getByRole("radio", { name: "great" }).check();
+      await form(page).getByRole("button", { name: title === "three" ? "and add another" : "put it on the shelf" }).click();
+      await saved(page);
+    }
+    const points = async (title: string) => {
+      const id = await page.locator("#canon-view article", { has: page.getByRole("heading", { name: title, exact: true }) }).getAttribute("id");
+      await expect.poll(() => new URL(page.url()).hash).toBe(`#${id}`);
+    };
+    const take = (title: string) => page.locator("#canon-view").getByRole("link", { name: title, exact: true }).click();
+    await points("four");
+
+    // it used to go back to the last one added, from the other shelf, as soon as anything about this one was changed
+    await take("two");
+    await points("two");
+    await page.getByRole("button", { name: "earlier: two" }).click();
+    await saved(page);
+    await points("two");
+
+    // or to the one it was when the page came
+    await page.reload();
+    await expect(page.locator("li[data-out]").first()).toBeVisible();
+    await take("three");
+    await page.getByRole("button", { name: "later: three" }).click();
+    await saved(page);
+    await points("three");
+
+    // one still being saved has none, and does not take it from another that has been pressed since
+    const settle = await holdBack(page);
+    await page.getByRole("button", { name: "+ add a link" }).click();
+    await write(page, "new", undefined, { length: "50m" });
+    await form(page).getByRole("radio", { name: "great" }).check();
+    await form(page).getByRole("button", { name: "put it on the shelf" }).click();
+    await points("three");
+    await take("one");
+    settle("save it");
+    await saved(page);
+    await points("one");
   });
 
   test("the address is a link to the piece that is out, and not to a name only this page knows", async ({ page }) => {
