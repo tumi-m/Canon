@@ -301,7 +301,9 @@ enforces.
 database. On anyone else's, or with accounts switched off, it is a *draft*
 kept in this browser only: it is on the shelves in the room and in a list on
 the page, says that it is a draft in both, and nobody else sees it. When you
-start a canon, it offers to move them in.
+start a canon, it offers to move them in, whosever page they were added on. A
+draft of something you keep already, with other words, stays a draft and says
+so.
 
 ### The television
 

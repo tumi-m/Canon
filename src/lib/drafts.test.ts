@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { entryFromLink, isDraft, kindFromUrl, newLinkSchema, parseStored } from "./drafts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { dropDrafts, entryFromLink, everyDraft, isDraft, kindFromUrl, loadDrafts, newLinkSchema, parseStored, saveDrafts } from "./drafts";
 import { WHY_MAX } from "./schema";
 
 const good = {
@@ -89,5 +89,47 @@ describe("parseStored", () => {
 
   it("treats garbage as no drafts at all", () => {
     for (const raw of [null, "", "{", "{}", "null"]) expect(parseStored(raw)).toEqual([]);
+  });
+});
+
+describe("drafts on this device", () => {
+  const draft = (id: string) => entryFromLink(newLinkSchema.parse({ ...good, title: id }), id);
+  const on = (all: readonly { on: string; work: { title: string } }[]) => all.map((d) => `${d.on}/${d.work.title}`);
+
+  beforeEach(() => {
+    const kept = new Map<string, string>();
+    vi.stubGlobal("window", {
+      localStorage: {
+        get length() {
+          return kept.size;
+        },
+        key: (i: number) => [...kept.keys()][i] ?? null,
+        getItem: (name: string) => kept.get(name) ?? null,
+        setItem: (name: string, value: string) => void kept.set(name, value),
+      },
+      dispatchEvent: () => true,
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("are all found, whoever's canon they were added on, and nothing else is", () => {
+    saveDrafts("tumelo", [draft("one"), draft("two")]);
+    saveDrafts("ada", [draft("three")]);
+    window.localStorage.setItem("canon:something-else", JSON.stringify([draft("four")]));
+    expect(on(everyDraft())).toEqual(["ada/three", "tumelo/one", "tumelo/two"]);
+    expect(on(loadDrafts("tumelo"))).toEqual(["tumelo/one", "tumelo/two"]);
+  });
+
+  it("go from where they were added, and leave the rest there", () => {
+    saveDrafts("tumelo", [draft("one"), draft("two")]);
+    saveDrafts("ada", [draft("three"), draft("four")]);
+    dropDrafts(everyDraft().filter((d) => ["one", "three"].includes(d.work.title)));
+    expect(on(everyDraft())).toEqual(["ada/four", "tumelo/two"]);
+  });
+
+  it("are none at all where the browser keeps nothing", () => {
+    vi.stubGlobal("window", {});
+    expect(everyDraft()).toEqual([]);
+    expect(saveDrafts("tumelo", [draft("one")])).toBe(false);
   });
 });

@@ -2,10 +2,10 @@
 
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Entry, Region } from "@/lib/schema";
 import { DEFAULT_VENUE, VENUES, type VenueId } from "./room/venues";
-import { useDrafts } from "./AddLink";
+import { keepDraft, useDrafts } from "./AddLink";
 import { useKeeping } from "./useKeeping";
 import controls from "./controls.module.css";
 import Doors from "./Doors";
@@ -58,12 +58,20 @@ export default function RoomLauncher({
   const keeping = useKeeping();
   const entries: readonly Entry[] = keeping?.entries ?? given;
   // what somebody has added on this device goes on the shelves too, marked as drafts
-  const { drafts, add } = useDrafts(handle);
+  const drafts = useDrafts(handle);
   // one array per change of drafts — a new one every render would rebuild the room every render
   const shelved = useMemo(() => (drafts.length ? [...entries, ...drafts] : entries), [entries, drafts]);
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [venue, setVenue] = useState<VenueId>(DEFAULT_VENUE);
+
+  // the room covers the page, so whatever the page has to say waits until they are out of it
+  const stepIn = keeping?.stepIn;
+  useEffect(() => {
+    if (!open) return;
+    stepIn?.(true);
+    return () => stepIn?.(false);
+  }, [open, stepIn]);
 
   return (
     <div className={styles.way}>
@@ -93,7 +101,7 @@ export default function RoomLauncher({
         <Room
           entries={shelved}
           onAdd={(link) => {
-            if (!keeping) return add(link);
+            if (!keeping) return keepDraft(handle, link);
             keeping.add(link);
             return true;
           }}

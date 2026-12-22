@@ -1,11 +1,13 @@
 "use client";
 
 import { Component, useLayoutEffect, useRef, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { anchorOf } from "@/lib/keeping";
 import type { Region } from "@/lib/schema";
 import type { Kept } from "@/lib/shelf";
 import CanonList from "./CanonList";
 import EmptyShelf from "./EmptyShelf";
 import Lines from "./Lines";
+import { takeOut } from "./Pull";
 import Shelves from "./Shelves";
 import Tools from "./Tools";
 import { useDrag } from "./useDrag";
@@ -47,11 +49,15 @@ export default function OwnShelf({
   });
 
   useLayoutEffect(() => {
-    if (!landing || landed.current === landing) return;
-    const piece = document.getElementById(landing.work);
+    const entry = landing && entries.find((e) => e.work.id === landing.work);
+    const piece = entry && document.getElementById(anchorOf(entry));
     if (!piece) return;
-    landed.current = landing;
-    land(piece, landing.arrives);
+    if (landed.current !== landing) {
+      landed.current = landing;
+      land(piece, landing.arrives);
+    }
+    // it had no address when it arrived. now that it has, and if it is still the one that is out, that is where the page is
+    else if (piece.closest("li")?.hasAttribute("data-out")) address(piece);
   });
 
   if (!keeping) return null;
@@ -94,16 +100,23 @@ export default function OwnShelf({
   );
 }
 
+/** Make the page's address a link to this piece, unless it is still being saved and has none that would mean anything to anybody. */
+function address(piece: HTMLElement) {
+  if (piece.hasAttribute("data-unnamed") || window.location.hash === `#${piece.id}`) return;
+  window.history.replaceState(window.history.state, "", `#${piece.id}`);
+}
+
 /** Take a piece out where it now is, and let it be seen to arrive there. */
 function land(piece: HTMLElement, arrives: boolean) {
-  // on the wall it is the one that is out; Pull goes by the address
+  // on the wall it is the one that is out, whether or not there is an address for it yet
   if (piece.closest("ol")?.querySelector(":scope > li > a")) {
-    window.history.replaceState(window.history.state, "", `#${piece.id}`);
-    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    takeOut(piece);
+    address(piece);
   }
-  // it came back with something still to be written: that is what to look at, wherever the piece is
+  // it came back with something still to be written: that is what to look at, wherever the piece is. but not if they
+  // are writing already, which it would take the keyboard from in the middle of a word
   const unsaid = piece.querySelector<HTMLElement>("form textarea");
-  if (unsaid) return unsaid.focus();
+  if (unsaid) return document.activeElement?.matches("input, textarea, select") ? undefined : unsaid.focus();
   const li = piece.closest("li");
   const shown = [...(li?.querySelectorAll<HTMLElement>(":scope > a") ?? [])].find((a) => a.offsetHeight) ?? piece;
   // under the form there is nobody looking

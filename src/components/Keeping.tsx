@@ -4,11 +4,11 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useOptimistic, useRef, useState, useTransition, type ReactNode } from "react";
 import { edit, keep, moveIn, open as openTo, remove, reorder, type Outcome } from "@/app/[handle]/actions";
-import { loadDrafts, newLinkSchema, saveDrafts } from "@/lib/drafts";
-import { after, arriving, asKept, isPending, linkFrom, moved, placeOf } from "@/lib/keeping";
+import { dropDrafts, newLinkSchema, type Draft } from "@/lib/drafts";
+import { after, anchorOf, arriving, asKept, isPending, linkFrom, moved, movedIn, placeOf, returned, sayMoved, type Held } from "@/lib/keeping";
 import { addressIn } from "@/lib/links";
 import { inWords } from "@/lib/runtime";
-import { linkSchema, type Entry } from "@/lib/schema";
+import { linkSchema } from "@/lib/schema";
 import type { Kept, Link } from "@/lib/shelf";
 import { AddLinkForm, keepDraft } from "./AddLink";
 import type { Landing } from "./OwnShelf";
@@ -43,6 +43,8 @@ type News = {
   /** what to do about it */
   act?: { label: string; run: () => void };
   signIn?: boolean;
+  /** the piece whose change did not save: once that is settled there is nothing left to say */
+  about?: string;
 };
 
 /**
@@ -73,14 +75,15 @@ export default function Keeping({
   const router = useRouter();
   const [saving, start] = useTransition();
   /* A piece keeps the name it arrived under for as long as the page is open: it
-     should not lose its place because the database gave it another. */
+     should not lose its place because the database gave it another. What the
+     database calls it is what goes in an address, so that is kept as well. */
   const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map());
   const base = useMemo(
-    () =>
+    (): readonly Held[] =>
       names.size
         ? kept.map((e) => {
             const name = names.get(e.work.url);
-            return name ? { ...e, work: { ...e.work, id: name } } : e;
+            return name ? { ...e, anchor: e.work.id, work: { ...e.work, id: name } } : e;
           })
         : kept,
     [kept, names],
@@ -92,23 +95,28 @@ export default function Keeping({
   const [aloud, setAloud] = useState("");
   const [refused, setRefused] = useState<ReadonlyMap<string, Refused>>(new Map());
   const [landing, setLanding] = useState<Landing | null>(null);
+  const [inside, stepIn] = useState(false);
   const held = useRef<HTMLElement | null>(null);
   const count = useRef(0);
   const next = () => (count.current += 1);
+  /** what is being put on the shelf, by the name it has here, and the id it will have there: null if it never gets there */
+  const coming = useRef(new Map<string, Promise<string | null>>());
+  /** the order last asked for, by those names. every change to it is made to this one, so whichever is saved last is saved whole */
+  const order = useRef<readonly string[]>([]);
 
   const tell = (words: string, rest: Omit<Partial<News>, "key" | "words"> = {}) =>
     setNews({ key: next(), tone: "said", words, ...rest });
   /** `what` happened, because of `no`. and here is the way out of it */
-  const trouble = (what: string, no: Extract<Answer<unknown>, { ok: false }>, act?: News["act"]) =>
+  const trouble = (what: string, no: Extract<Answer<unknown>, { ok: false }>, act?: News["act"], about?: string) =>
     setNews({
       key: next(),
       tone: "problem",
       words: `${what} ${no.problem}`.trim(),
       ...(act ? { act } : {}),
+      ...(about ? { about } : {}),
       signIn: no.why === "signed out",
     });
   const begin = (from: Begun = {}) => setForm({ ...from, key: next() });
-  const idOf = (work: string) => entries.find((e) => e.work.id === work)?.id;
 
   /** It could not be put on the shelf, so it goes on this device; and if not even that, back in the form. */
   const setAside = (link: Link, no: Extract<Answer<unknown>, { ok: false }>) => {
@@ -123,7 +131,7 @@ export default function Keeping({
   };
 
   /** Pieces on their way, each under the name it is going to keep. */
-  const arrive = (links: readonly Link[]): Kept[] => {
+  const arrive = (links: readonly Link[]): Held[] => {
     const named = new Map(names);
     const all = links.map((link) => {
       const entry = arriving(link, next());
@@ -139,14 +147,37 @@ export default function Keeping({
   /* In each of these, what is said straight away is said before the transition
      starts: anything set inside one waits for the server like everything else. */
 
+  /** Ask for a piece to be put on, and remember that it has been: its order can be asked for before there is an id to ask by. */
+  const put = (work: string, link: Link) => {
+    const asked = answer(keep(link));
+    coming.current.set(work, asked.then((said) => (said.ok ? said.value.id : null)));
+    return asked;
+  };
+
+  /**
+   * Ask for the order last settled on. A piece still being saved has no id to
+   * be put in order by, and used to be left out of it: it went back to the end
+   * without a word after the page had said where it was. So it is waited for.
+   */
+  const arrange = async () => {
+    const ids = await Promise.all(
+      order.current.map((work) => {
+        const id = now.current.entries.find((e) => e.work.id === work)?.id;
+        return id && !isPending({ id }) ? id : (coming.current.get(work) ?? null);
+      }),
+    );
+    return reorder(ids.filter((id) => id !== null));
+  };
+
   const add = (link: Link) => {
     const [entry] = arrive([link]);
     if (!entry) return;
-    setNews(null);
+    // unless it is news from in the room, where nobody has been able to read it yet
+    if (!inside) setNews(null);
     setLanding({ work: entry.work.id, arrives: true });
     start(async () => {
       show({ do: "add", entry });
-      const said = await answer(keep(link));
+      const said = await put(entry.work.id, link);
       if (!said.ok) return setAside(link, said);
       const differs = asKept(link, said.value);
       if (differs) tell(differs);
@@ -155,28 +186,29 @@ export default function Keeping({
 
   const takeOff = (entry: Kept) => {
     const work = entry.work.id;
-    const order = entries.map((e) => e.work.id);
-    tell(`“${entry.work.title}” is off the shelf.`, { act: { label: "put it back", run: () => putBack(entry, order) } });
+    tell(`“${entry.work.title}” is off the shelf.`, { act: { label: "put it back", run: () => now.current.putBack(entry, entries) } });
     start(async () => {
       show({ do: "take off", work });
       const said = await answer(remove(entry.id));
-      if (!said.ok) trouble(`“${entry.work.title}” is still on the shelf.`, said, { label: "try again", run: () => takeOff(entry) });
+      if (!said.ok) trouble(`“${entry.work.title}” is still on the shelf.`, said, { label: "try again", run: () => now.current.takeOff(entry) });
     });
   };
 
-  const putBack = (entry: Kept, order: readonly string[]) => {
+  /** `then` is the shelf as it was when it came off */
+  const putBack = (entry: Kept, then: readonly Kept[]) => {
     const work = entry.work.id;
     const link = newLinkSchema.parse(linkFrom(entry));
+    const works = returned(entries, entry, then);
     setNews(null);
     setLanding({ work, arrives: true });
     start(async () => {
       // it will be a new entry for the same work. until there is one there is nothing to change about it
       show({ do: "add", entry: { ...entry, id: arriving(link, next()).id } });
-      show({ do: "order", works: order });
-      const back = await answer(keep(link));
+      show({ do: "order", works });
+      order.current = works;
+      const back = await put(work, link);
       if (!back.ok) return setAside(link, back);
-      const ids = order.flatMap((name) => (name === work ? back.value.id : (idOf(name) ?? [])));
-      const said = await answer(reorder(ids));
+      const said = await answer(arrange());
       if (!said.ok) trouble(`“${entry.work.title}” is back, but at the end of its shelf.`, said);
     });
   };
@@ -184,18 +216,16 @@ export default function Keeping({
   const move = (entry: Kept, to: number, pressed?: HTMLElement) => {
     const works = moved(entries, entry.work.id, to);
     if (works.every((work, i) => work === entries[i]?.work.id)) return;
-    const ids = works.flatMap((work) => {
-      const id = idOf(work);
-      return id && !isPending({ id }) ? id : [];
-    });
     held.current = pressed ?? null;
-    setAloud(`“${entry.work.title}” is now number ${inWords(to + 1)} of ${inWords(placeOf(entries, entry.work.id)?.of ?? 0)}.`);
+    const place = placeOf(after(entries, { do: "order", works }), entry.work.id);
+    if (place) setAloud(`“${entry.work.title}” is now number ${inWords(place.at + 1)} of ${inWords(place.of)}.`);
     start(async () => {
       show({ do: "order", works });
-      const said = await answer(reorder(ids));
+      order.current = works;
+      const said = await answer(arrange());
       if (!said.ok) {
         setAloud("");
-        trouble(`“${entry.work.title}” is back where it was.`, said, { label: "try again", run: () => move(entry, to) });
+        trouble(`“${entry.work.title}” is back where it was.`, said, { label: "try again", run: () => now.current.move(entry, to) });
       } else if (said.value.includes(entry.id)) {
         // taken off in another tab. the rest of what this page knows is as old as that, and has come back with the answer
         setAloud("");
@@ -204,12 +234,14 @@ export default function Keeping({
     });
   };
 
-  const forgive = (work: string) =>
+  const forgive = (work: string) => {
     setRefused((was) => {
       const left = new Map(was);
       left.delete(work);
       return left;
     });
+    setNews((now) => (now?.about === work ? null : now));
+  };
 
   const say: Keep["say"] = (entry, to) => {
     const work = entry.work.id;
@@ -222,7 +254,11 @@ export default function Keeping({
       if (said.ok) return;
       const was = { ...entry, why: said.now ?? entry.why };
       setRefused((all) => new Map(all).set(work, { was, to, problem: said.problem, signedOut: said.why === "signed out" }));
-      setLanding({ work, arrives: false });
+      const look = () => setLanding({ work, arrives: false });
+      // it is not fetched from under somebody writing in another one: that took the keyboard, and the rest of their
+      // sentence went in here
+      if (isWriting(anchorOf(entry))) trouble(`what you changed about “${entry.work.title}” is not on the shelf.`, said, { label: "show me", run: look }, work);
+      else look();
     });
   };
   // it was changed in one tab and taken off in another: the words have nowhere to go back to, so they are shown
@@ -240,29 +276,27 @@ export default function Keeping({
     new Promise((resolve) => {
       const one = drafts.length === 1;
       const problems = new Map<string, string>();
-      const ready: { draft: Entry; link: Link }[] = [];
+      const ready: { draft: Draft; link: Link }[] = [];
       for (const draft of drafts.slice(0, 200)) {
         const link = newLinkSchema.safeParse(linkFrom(draft));
         if (link.success) ready.push({ draft, link: link.data });
         else problems.set(draft.work.id, link.error.issues[0]?.message ?? "this one cannot be read.");
       }
-      const coming = arrive(ready.map((r) => r.link));
+      const links = ready.map((r) => r.link);
+      const all = arrive(links);
       start(async () => {
-        for (const entry of coming) show({ do: "add", entry });
-        const said = await answer(moveIn(ready.map((r) => r.link)));
+        for (const entry of all) show({ do: "add", entry });
+        const asked = answer(moveIn(links));
+        for (const [i, { work }] of all.entries())
+          coming.current.set(work.id, asked.then((said) => (said.ok ? (said.value.find(({ index }) => index === i)?.kept?.id ?? null) : null)));
+        const said = await asked;
         if (said.ok) {
-          const made = new Set(said.value.map(({ index }) => ready[index]?.draft.work.id));
-          for (const { draft } of ready) if (!made.has(draft.work.id)) problems.set(draft.work.id, "this one would not go on the shelf.");
-          saveDrafts(handle, loadDrafts(handle).filter((d) => !made.has(d.work.id)));
-          const differ = said.value.flatMap(({ index, kept }) => (kept && ready[index] ? (asKept(ready[index].link, kept) ?? []) : []));
-          if (made.size)
-            tell(
-              made.size === 1 && differ[0]
-                ? differ[0]
-                : `${made.size === 1 ? "it is" : made.size === 2 ? "both are" : `all ${inWords(made.size)} are`} on the shelf.${
-                    differ.length ? ` ${inWords(differ.length)} of them ${differ.length === 1 ? "has" : "have"} the name or the length somebody first gave it here, not yours.` : ""
-                  }`,
-            );
+          const { made, stays, differs } = movedIn(links, said.value);
+          for (const [i, words] of stays) if (ready[i]) problems.set(ready[i].draft.work.id, words);
+          // each from under the handle it was added on, and only what is really on the shelf
+          dropDrafts(made.flatMap((i) => ready[i]?.draft ?? []));
+          const words = sayMoved(made.length, drafts.length, differs);
+          if (words) tell(words);
         } else {
           /* The page stays as it is: asked for again, it would come back as a stranger's if they have been signed
              out, or not at all if there is no network. If some made it before it stopped, moving them in again
@@ -273,7 +307,13 @@ export default function Keeping({
       });
     });
 
-  const value: Keep = { handle, entries, open, letIn, begin, add, say, move, takeOff, bringIn, refused, forgive };
+  const value: Keep = { handle, entries, open, letIn, begin, add, say, move, takeOff, bringIn, stepIn, refused, forgive };
+
+  /* A slip is pressed seconds after it was made, and what it does is done to the
+     shelf as it is by then. Done to the one it was made with, "put it back" and
+     "try again" undid whatever had been moved in between. */
+  const now = useRef({ entries, move, takeOff, putBack });
+  now.current = { entries, move, takeOff, putBack };
 
   // it looks done before it is, so somebody leaving in between is asked to wait
   useEffect(() => {
@@ -333,11 +373,18 @@ export default function Keeping({
           news={slip}
         />
       ) : null}
+      {/* nor can anything on the page from in the room, so it is said on the way out: its nine seconds start then */}
       <div className={styles.tray} aria-live="polite">
-        {form ? null : slip}
+        {form || inside ? null : slip}
       </div>
     </KeepingContext.Provider>
   );
+}
+
+/** Is somebody in the middle of writing in a piece that is not this one? */
+function isWriting(besides: string): boolean {
+  const box = document.activeElement?.closest("#canon-view :is(input, textarea, select)");
+  return !!box && !document.getElementById(besides)?.contains(box);
 }
 
 /** Long enough to read it and change your mind. */

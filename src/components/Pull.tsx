@@ -13,6 +13,13 @@ const pointsAt = (hash: string) => {
 };
 const still = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+/** This piece off its shelf, and everything else on it. */
+export function takeOut(story: HTMLElement) {
+  const list = story.closest("ol");
+  for (const li of list?.children ?? []) li.toggleAttribute("data-out", li.contains(story));
+  list?.toggleAttribute("data-live", true);
+}
+
 /**
  * The hand that takes a piece off the shelf.
  *
@@ -38,11 +45,8 @@ export default function Pull({ children, ...rest }: ComponentPropsWithoutRef<"ol
   /** the page is showing `id` from now on. false if it is not on this shelf */
   const mark = useCallback(
     (id: string | null) => {
-      const all = pieces();
-      const next = all.find((p) => p.story.id === id);
-      if (!next) return null;
-      for (const p of all) p.li.toggleAttribute("data-out", p === next);
-      list.current?.toggleAttribute("data-live", true);
+      const next = pieces().find((p) => p.story.id === id);
+      if (next) takeOut(next.story);
       return next;
     },
     [pieces],
@@ -57,8 +61,9 @@ export default function Pull({ children, ...rest }: ComponentPropsWithoutRef<"ol
       const before = held?.getBoundingClientRect().top ?? 0;
       const next = mark(id);
       if (!next) return;
-      // so the address is a link to this piece, without the jump a real one makes
-      window.history.replaceState(window.history.state, "", `#${id}`);
+      // so the address is a link to this piece, without the jump a real one makes. one its owner has only just added
+      // has no name yet that would find it again, and the address is left alone
+      if (!next.story.hasAttribute("data-unnamed")) window.history.replaceState(window.history.state, "", `#${id}`);
       const moved = (held?.getBoundingClientRect().top ?? 0) - before;
       if (Math.abs(moved) > 1) window.scrollBy({ top: moved, behavior: "instant" });
 

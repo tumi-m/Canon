@@ -1,16 +1,22 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Accepts } from "@/lib/drafts";
 import { newLinkSchema } from "@/lib/drafts";
 import { changedFrom, isPending, placeOf, type Changed, type Said } from "@/lib/keeping";
 import type { Kept } from "@/lib/shelf";
 import { Strip, WhichPaper, WhyField } from "./Paper";
-import { useKeeping } from "./useKeeping";
+import { useKeeping, type Refused } from "./useKeeping";
 import controls from "./controls.module.css";
 import styles from "./Tools.module.css";
 
-/** Changes somebody closed the editor on without saving, by entry: there again when it is opened again. Never more than in memory. */
+/**
+ * Changes that have not been saved, by entry: there again when the editor is
+ * opened again. Kept as they are made and not as it closes, because it goes
+ * without being closed as well: the other view is asked for, or its shelf is
+ * set on another board, and there can be another in its place before it has
+ * gone. Never more than in memory.
+ */
 const unfinished = new Map<string, Changed>();
 
 /**
@@ -40,16 +46,15 @@ export default function Tools({ entry, grip = false }: { entry: Kept; grip?: boo
     };
     return (
       <Editor
-        // what was written comes back with it if it did not save
-        key={refused ? "again" : "first"}
-        entry={refused?.was ?? entry}
-        from={refused?.to ?? unfinished.get(entry.id) ?? {}}
-        problem={refused?.problem}
+        entry={entry}
+        refused={refused}
+        // what was written comes back if it did not save, and whatever was written since goes over that
+        from={{ ...refused?.to, ...unfinished.get(entry.id) }}
         signIn={refused?.signedOut ? `/signin?next=/${keeping.handle}` : undefined}
-        onClose={(to) => {
+        onClose={close}
+        onChange={(to) => {
           if (isNothing(to)) unfinished.delete(entry.id);
           else unfinished.set(entry.id, to);
-          close();
         }}
         onSave={(was, to) => {
           unfinished.delete(entry.id);
@@ -116,31 +121,54 @@ const isNothing = (to: Changed) => Object.keys(to).length === 0;
 function Editor({
   entry,
   from,
-  problem,
+  refused,
   signIn,
   onSave,
   onClose,
+  onChange,
 }: {
   entry: Kept;
   /** what they had already changed about it */
   from: Changed;
-  problem?: string | undefined;
+  /** the last change to it, if that did not save */
+  refused?: Refused | undefined;
   signIn?: string | undefined;
   /** the piece as it was when they began, and what is different */
   onSave: (was: Kept, to: Changed) => void;
-  /** without saving it, and with what was in it */
-  onClose: (left: Changed) => void;
+  onClose: () => void;
+  /** what is different so far */
+  onChange: (to: Changed) => void;
 }) {
   // the page may find out more about it while this is open. what they changed, they changed from this
-  const [was] = useState(entry);
+  const [was, setWas] = useState(refused?.was ?? entry);
   const [why, setWhy] = useState(from.why ?? was.why);
   const [shelf, setShelf] = useState<Accepts>({ weight: from.weight ?? was.weight, highlighted: from.highlighted ?? was.highlighted });
-  const [wrong, setWrong] = useState(problem);
+  const [wrong, setWrong] = useState(refused?.problem);
   // they closed it on this once already. what did not save is a different matter, and says so itself
-  const [again, setAgain] = useState(!problem && !isNothing(from));
+  const [again, setAgain] = useState(!refused && !isNothing(from));
   const box = useRef<HTMLFormElement>(null);
   const write = () => box.current?.querySelector("textarea")?.focus();
   const changed = (said: Pick<Said, "why">) => changedFrom(was, { ...shelf, ...said });
+
+  /* The change before this one was still being saved when this was opened, and
+     has come back. What is in the box stays, and only what it is a change from
+     is put right. Starting the editor afresh for this wrote the first try over
+     the second. */
+  const [heard, setHeard] = useState(refused);
+  if (refused && refused !== heard) {
+    setHeard(refused);
+    setWas(refused.was);
+    setWrong(refused.problem);
+    setAgain(false);
+    // unless it is only what the last refusal put there, and nobody has touched it since
+    if (heard && isNothing(changedFrom({ ...heard.was, ...heard.to }, { ...shelf, why }))) {
+      const said = { ...refused.was, ...refused.to };
+      setWhy(said.why);
+      setShelf({ weight: said.weight, highlighted: said.highlighted });
+    }
+  }
+
+  useEffect(() => onChange(changed({ why })));
 
   return (
     <form
@@ -160,14 +188,16 @@ function Editor({
       onKeyDown={(e) => {
         if (e.key !== "Escape") return;
         e.stopPropagation();
-        onClose(changed({ why }));
+        onClose();
       }}
     >
       <Strip weight={shelf.weight} className={styles.band}>
         <WhyField
           label="why it is here"
           value={why}
-          autoFocus
+          // they opened it, so they are about to write in it. it opens by itself when a change did not save, and by then
+          // they may be writing somewhere else
+          autoFocus={!refused}
           problem={wrong}
           onChange={(next) => {
             setWhy(next);
@@ -205,7 +235,7 @@ function Editor({
         <button type="submit" className={controls.press}>
           save it
         </button>
-        <button type="button" className={controls.plain} onClick={() => onClose(changed({ why }))}>
+        <button type="button" className={controls.plain} onClick={onClose}>
           never mind
         </button>
       </div>

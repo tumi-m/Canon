@@ -5,7 +5,8 @@ import { usePathname } from "next/navigation";
 import { useSyncExternalStore } from "react";
 import { accountsEnabled, isSession } from "@/lib/supabase/env";
 
-const hasSession = () => isSession(document.cookie.split(/;\s*/).map((pair) => pair.split("=")[0] ?? ""));
+/** Is there a session cookie here? Not whether it is any good: that is for the server to say. */
+export const hasSession = () => isSession(document.cookie.split(/;\s*/).map((pair) => pair.split("=")[0] ?? ""));
 const unchanging = () => () => {};
 
 /**

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { anchorOf, isUnnamed } from "@/lib/keeping";
 import type { Entry, Region } from "@/lib/schema";
 import { formatMinutes, inWords, sayLife, sayTotal } from "@/lib/runtime";
 import { atRest, hoursIn, layOut, MEASURE, NOMINAL, TALL, type Placed } from "@/lib/spine";
@@ -125,8 +126,8 @@ export default function Shelf<E extends Entry>({
               })}
             >
               <Stood piece={piece} pile={pile} />
-              <article id={piece.id} className={styles.story}>
-                <Cover piece={piece} heading={Title} href={`#${piece.id}`} thick={piece.thick} />
+              <article id={anchorOf(piece.entry)} data-unnamed={isUnnamed(piece.entry) ? "" : undefined} className={styles.story}>
+                <Cover piece={piece} heading={Title} href={`#${anchorOf(piece.entry)}`} thick={piece.thick} />
                 <div className={styles.under}>
                   <Where work={piece.entry.work} region={region} />
                   {tools?.(piece.entry)}
@@ -197,7 +198,7 @@ function Stood({ piece, pile }: { piece: Placed; pile: number }) {
   const thin = span * pile < THIN;
   return (
     <a
-      href={`#${piece.id}`}
+      href={`#${anchorOf(piece.entry)}`}
       className={`${styles.slot} ${thin ? styles.thin : ""} ${piece.minutes === null ? styles.untimed : ""}`}
       tabIndex={-1}
       aria-hidden="true"

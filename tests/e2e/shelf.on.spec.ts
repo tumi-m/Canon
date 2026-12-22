@@ -101,6 +101,29 @@ async function cutOff(page: Page) {
   return () => page.unroute("**/*", block);
 }
 
+/** Somebody's own page, once it can be pressed: it is there to be seen a moment before that. */
+async function visit(page: Page, path: string) {
+  await page.goto(path);
+  await page.waitForFunction(() => Object.keys(document.querySelector("#canon-view button") ?? {}).some((key) => key.startsWith("__react")));
+}
+
+/** Anything that would be saved waits, until the function that comes back says what becomes of it. */
+async function holdBack(page: Page) {
+  let settle: (how: "save it" | "lose it") => void = () => {};
+  const how = new Promise<"save it" | "lose it">((resolve) => (settle = resolve));
+  await page.route("**/*", async (route) => {
+    if (route.request().method() === "POST" && (await how) === "lose it") return route.abort("connectionfailed");
+    return route.fallback();
+  });
+  return settle;
+}
+
+/** The middle of the book itself, in the list: a picture of the title, and not the words. */
+async function bookOf(page: Page, title: string) {
+  const box = (await piece(page, title).locator("h3 > span").last().boundingBox())!;
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
 test.describe("somebody's own canon", () => {
   let me: Somebody;
   test.beforeEach(async ({ context, baseURL }) => {
@@ -388,6 +411,312 @@ test.describe("somebody's own canon", () => {
     await expect.poll(() => titles(page)).toEqual(["one", "three"]);
   });
 
+  test("a piece can be carried by its book, once it is saved", async ({ page }) => {
+    // tall enough for the whole pile to be under the hand at once
+    await page.setViewportSize({ width: 1280, height: 1400 });
+    await visit(page, `/${me.handle}`);
+    await putOn(page, "one", "two", "three");
+    await visit(page, `/${me.handle}?view=list`);
+    await expect.poll(() => titles(page)).toEqual(["one", "two", "three"]);
+    const carry = async (title: string, over: string) => {
+      const from = await bookOf(page, title);
+      const to = (await piece(page, over).boundingBox())!;
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(from.x, from.y - 40, { steps: 4 });
+      await page.mouse.move(from.x, to.y - 20, { steps: 8 });
+      const carried = await page.locator("[data-carried]").count();
+      await page.mouse.up();
+      return carried;
+    };
+    expect(await carry("three", "one")).toBe(1);
+    await expect.poll(() => titles(page)).toEqual(["three", "one", "two"]);
+    await saved(page);
+
+    // one that is not there yet has no place to be moved from: it used to go, and then go back without a word
+    const settle = await holdBack(page);
+    await page.getByRole("button", { name: "+ add a link" }).click();
+    await write(page, "new", undefined, { length: "3m" });
+    await form(page).getByRole("button", { name: "put it on the shelf" }).click();
+    await expect.poll(() => titles(page)).toEqual(["three", "one", "two", "new"]);
+    expect(await carry("new", "two")).toBe(0);
+    settle("save it");
+    await saved(page);
+    await page.reload();
+    await expect.poll(() => titles(page)).toEqual(["three", "one", "two", "new"]);
+  });
+
+  test("putting one back, or trying again, undoes nothing that was done since", async ({ page }) => {
+    await visit(page, `/${me.handle}`);
+    await putOn(page, "one", "two", "three", "four");
+    await visit(page, `/${me.handle}?view=list`);
+    await expect.poll(() => titles(page)).toEqual(["one", "two", "three", "four"]);
+    const press = (name: string) => page.getByRole("button", { name }).click();
+    const reads = async (...order: string[]) => {
+      await saved(page);
+      await expect.poll(() => titles(page)).toEqual(order);
+      await page.reload();
+      await expect.poll(() => titles(page)).toEqual(order);
+    };
+
+    await press("take it off: one");
+    await press("later: two");
+    await expect.poll(() => titles(page)).toEqual(["three", "two", "four"]);
+    await saved(page);
+    await press("put it back");
+    await reads("three", "one", "two", "four");
+
+    // this one does not save, and another does before it is tried again
+    const back = await cutOff(page);
+    await press("later: three");
+    await expect(problem(page)).toContainText("“three” is back where it was.");
+    await back();
+    await press("earlier: four");
+    await expect.poll(() => titles(page)).toEqual(["three", "one", "four", "two"]);
+    await saved(page);
+    await press("try again");
+    await reads("one", "three", "four", "two");
+  });
+
+  test("the order can be changed while a piece is still being saved", async ({ page }) => {
+    await visit(page, `/${me.handle}`);
+    await putOn(page, "one", "two", "three");
+    await visit(page, `/${me.handle}?view=list`);
+    await expect.poll(() => titles(page)).toEqual(["one", "two", "three"]);
+    const settle = await holdBack(page);
+    await page.getByRole("button", { name: "+ add a link" }).click();
+    await write(page, "new");
+    await form(page).getByRole("button", { name: "put it on the shelf" }).click();
+    await page.getByRole("button", { name: "later: three" }).click();
+    await expect(page.getByText("“three” is now number four of four.")).toBeAttached();
+    // and one taken off and put back, in the middle of all that
+    await page.getByRole("button", { name: "take it off: one" }).click();
+    await page.getByRole("button", { name: "put it back" }).click();
+    await expect.poll(() => titles(page)).toEqual(["one", "two", "new", "three"]);
+    settle("save it");
+    await saved(page);
+    await expect(problem(page)).toHaveCount(0);
+    await expect.poll(() => titles(page)).toEqual(["one", "two", "new", "three"]);
+    await page.reload();
+    await expect.poll(() => titles(page)).toEqual(["one", "two", "new", "three"]);
+  });
+
+  test("a why being rewritten is there again, however its editor came to be closed", async ({ page }) => {
+    await visit(page, `/${me.handle}`);
+    await putOn(page, "one", "two");
+    await page.getByRole("button", { name: "+ add a link" }).click();
+    await write(page, "three", undefined, { length: "20m" });
+    await form(page).getByRole("radio", { name: "great" }).check();
+    await form(page).getByRole("button", { name: "put it on the shelf" }).click();
+    await saved(page);
+    const change = page.getByRole("button", { name: "change it: three" });
+    const editor = page.getByRole("form", { name: "change three" });
+    const why = editor.getByLabel("why it is here");
+    const isBack = async (words: string) => {
+      await expect(editor).toHaveCount(0);
+      await change.click();
+      await expect(why).toHaveValue(words);
+      await expect(editor.getByText("this is what you had started to change.")).toBeVisible();
+    };
+
+    // the other view is asked for
+    await visit(page, `/${me.handle}?view=list`);
+    await change.click();
+    await why.fill("a better line.");
+    await page.getByRole("link", { name: "the wall" }).click();
+    await expect(page).not.toHaveURL(/view=list/);
+    await shelf(page, /the good shelf/).getByRole("link", { name: "three" }).click();
+    await isBack("a better line.");
+
+    // its shelf has to be set on another board, to make room for something added to it
+    await why.fill("a better line still.");
+    await page.getByRole("button", { name: "+ add a link" }).click();
+    await write(page, "four", undefined, { length: "9h" });
+    await form(page).getByRole("radio", { name: "great" }).check();
+    await form(page).getByRole("button", { name: "put it on the shelf" }).click();
+    await saved(page);
+    // the new one is the one that is out, on the new board as well
+    const out = shelf(page, /the good shelf/).locator("li[data-out] article");
+    await expect(out.getByRole("heading", { name: "four" })).toBeVisible();
+    expect(new URL(page.url()).hash).toBe(`#${await out.getAttribute("id")}`);
+    await shelf(page, /the good shelf/).getByRole("link", { name: "three" }).click();
+    await isBack("a better line still.");
+
+    // and saved, it is not something they had only started
+    await editor.getByRole("button", { name: "save it" }).click();
+    await saved(page);
+    await change.click();
+    await expect(why).toHaveValue("a better line still.");
+    await expect(editor.getByText("this is what you had started to change.")).toHaveCount(0);
+  });
+
+  test("a second try at a why is not written over by the first one coming back", async ({ page }) => {
+    await visit(page, `/${me.handle}`);
+    await putOn(page, "one");
+    await visit(page, `/${me.handle}?view=list`);
+    const change = page.getByRole("button", { name: "change it: one" });
+    const editor = page.getByRole("form", { name: "change one" });
+    const why = editor.getByLabel("why it is here");
+    const settle = await holdBack(page);
+    await change.click();
+    await why.fill("first try.");
+    await editor.getByRole("button", { name: "save it" }).click();
+    await change.click();
+    await why.fill("second, much better, try.");
+    settle("lose it");
+    await expect(editor.getByRole("alert")).toContainText("that did not save.");
+    await expect(why).toHaveValue("second, much better, try.");
+    await expect(why).toBeFocused();
+
+    // what is written over a change that did not save is kept as well, whichever way the shelf is looked at
+    await why.fill("a third, better still.");
+    await page.getByRole("link", { name: "the wall" }).click();
+    await expect(page).not.toHaveURL(/view=list/);
+    await expect(why).toHaveValue("a third, better still.");
+
+    // it is a change from what is on the shelf, and not from a first try that never got there
+    await page.unrouteAll();
+    await editor.getByRole("button", { name: "save it" }).click();
+    await expect(editor).toHaveCount(0);
+    await saved(page);
+    await page.reload();
+    await expect(page.getByText("a third, better still.").filter({ visible: true }).first()).toBeVisible();
+  });
+
+  test("when two tries at a why are lost one after the other, it is the last that is in the box", async ({ page }) => {
+    await visit(page, `/${me.handle}`);
+    await putOn(page, "one");
+    await visit(page, `/${me.handle}?view=list`);
+    const editor = page.getByRole("form", { name: "change one" });
+    const settle = await holdBack(page);
+    for (const why of ["first try.", "second try."]) {
+      await page.getByRole("button", { name: "change it: one" }).click();
+      await editor.getByLabel("why it is here").fill(why);
+      await editor.getByRole("button", { name: "save it" }).click();
+    }
+    settle("lose it");
+    await saved(page);
+    await expect(editor.getByRole("alert")).toContainText("that did not save.");
+    await expect(editor.getByLabel("why it is here")).toHaveValue("second try.");
+  });
+
+  test("a save that fails does not take the keyboard from somebody writing", async ({ page }) => {
+    await visit(page, `/${me.handle}`);
+    await putOn(page, "one", "two");
+    for (const view of ["list", "wall"]) {
+      await visit(page, `/${me.handle}?view=${view}`);
+      const why = (title: string) => page.getByRole("form", { name: `change ${title}` }).getByLabel("why it is here");
+      const start = async (title: string) => {
+        if (view === "wall") await shelf(page, CHANGED).getByRole("link", { name: title, exact: true }).click();
+        await page.getByRole("button", { name: `change it: ${title}` }).click();
+        await why(title).fill("");
+      };
+      const settle = await holdBack(page);
+      await start("one");
+      await page.keyboard.type("what one is for.");
+      await page.keyboard.press("Enter");
+      await start("two");
+      await page.keyboard.type("half a sentence");
+      settle("lose it");
+      // on the wall, where one piece is out at a time, this is there and cannot be seen
+      await expect(page.locator('form[aria-label="change one"] [role=alert]')).toBeAttached();
+      await page.keyboard.type(", and the rest of it");
+      await expect(why("two")).toHaveValue("half a sentence, and the rest of it");
+      await expect(problem(page).filter({ hasText: "what you changed about “one” is not on the shelf." })).toBeVisible();
+
+      // and when they are ready to look at it, it is as they left it
+      await page.getByRole("button", { name: "show me" }).click();
+      await expect(why("one")).toBeFocused();
+      await expect(why("one")).toHaveValue("what one is for.");
+      await page.unrouteAll();
+    }
+  });
+
+  test("the address is a link to the piece that is out, and not to a name only this page knows", async ({ page }) => {
+    await visit(page, `/${me.handle}`);
+    await putOn(page, "one", "two");
+    await visit(page, `/${me.handle}`);
+    await shelf(page, CHANGED).getByRole("link", { name: "one", exact: true }).click();
+    const one = new URL(page.url()).hash;
+    expect(one).toMatch(/^#[0-9a-f-]{36}$/);
+
+    const settle = await holdBack(page);
+    await page.getByRole("button", { name: "+ add a link" }).click();
+    await write(page, "new", undefined, { length: "50m" });
+    await form(page).getByRole("button", { name: "put it on the shelf" }).click();
+    const out = page.locator("li[data-out] article");
+    await expect(out.getByRole("heading", { name: "new" })).toBeVisible();
+    // there is no link to it yet, and pressing it does not make one up
+    await shelf(page, CHANGED).getByRole("link", { name: "new", exact: true }).click();
+    expect(new URL(page.url()).hash).toBe(one);
+
+    settle("save it");
+    await saved(page);
+    await expect(page).toHaveURL(/#[0-9a-f-]{36}$/);
+    expect(new URL(page.url()).hash).not.toBe(one);
+    await expect(out.getByRole("heading", { name: "new" })).toBeVisible();
+    expect(new URL(page.url()).hash).toBe(`#${await out.getAttribute("id")}`);
+    await page.reload();
+    await expect(out.getByRole("heading", { name: "new" })).toBeVisible();
+  });
+
+  test("a title in hebrew or arabic reads its own way on the spine as well", async ({ page }) => {
+    await visit(page, `/${me.handle}`);
+    await page.getByRole("button", { name: "+ add a link" }).click();
+    for (const [i, title] of ["שלום עולם!", "مرحبا، يا عالم!"].entries()) {
+      // one wide enough to have its why on it, and one too thin for its title, which stands beside it
+      await write(page, title, title, { length: i ? "3m" : "9h" });
+      await form(page).getByLabel("the link").fill(`https://example.invalid/rtl-${i}`);
+      await form(page).getByRole("button", { name: i ? "put it on the shelf" : "and add another" }).click();
+      await saved(page);
+    }
+    for (const [view, width] of [["wall", 1280], ["wall", 390], ["list", 1280]] as const) {
+      await page.setViewportSize({ width, height: 844 });
+      await visit(page, `/${me.handle}?view=${view}`);
+      await expect(shelf(page, CHANGED)).toBeVisible();
+      // the words are only in the css, so it is the css that has to go by them. the figures on the slip are figures
+      const print = page.locator("#canon-view [data-t]").filter({ visible: true });
+      const ways = await print.evaluateAll((all) =>
+        all.flatMap((el) => (/[\u0590-\u06ff]/.test(el.getAttribute("data-t") ?? "") ? [getComputedStyle(el).unicodeBidi] : [])),
+      );
+      expect(ways.length, `${view}, ${width} wide`).toBeGreaterThan(view === "wall" ? 1 : 0);
+      expect(new Set(ways), `${view}, ${width} wide`).toEqual(new Set(["plaintext"]));
+    }
+  });
+
+  test("what a save has to say is not said behind the room", async ({ page, context, baseURL }) => {
+    // the room says it cannot be drawn here, and stands in front of the page all the same
+    await page.addInitScript(() => {
+      HTMLCanvasElement.prototype.getContext = () => null;
+    });
+    const shared = `timed in the room ${me.handle}`;
+    await visit(page, `/${me.handle}`);
+    await page.getByRole("button", { name: "+ add a link" }).click();
+    await write(page, shared, undefined, { length: "1h 30m" });
+    await form(page).getByRole("button", { name: "put it on the shelf" }).click();
+    await saved(page);
+
+    const other = somebody();
+    await context.clearCookies();
+    await signIn(context, other, baseURL);
+    await visit(page, `/${other.handle}`);
+    await putOn(page, "one");
+    const settle = await holdBack(page);
+    await page.getByRole("button", { name: "+ add a link" }).click();
+    await write(page, shared, undefined, { length: "2h" });
+    await form(page).getByRole("button", { name: "put it on the shelf" }).click();
+    await page.getByRole("button", { name: "step into the room" }).click();
+    const out = page.getByRole("button", { name: "let yourself out" });
+    await expect(out).toBeVisible();
+    settle("save it");
+    await saved(page);
+    // longer than it would have stayed up
+    await page.waitForTimeout(11_000);
+    await out.click();
+    await expect(page.locator("[data-canon-room]")).toHaveCount(0);
+    await expect(page.getByText("1h 30m long and not 2h. that cannot be changed yet.")).toBeVisible();
+  });
+
   test("closed, a stranger is told so and nothing more; open, they can read it and touch none of it", async ({ page, browser, baseURL }) => {
     await page.goto(`/${me.handle}`);
     await putOn(page, "a private thing");
@@ -426,11 +755,10 @@ test.describe("somebody's own canon", () => {
     await elsewhere.close();
   });
 
-  test("what was kept on this device moves in, and is not left behind as well", async ({ page, context }) => {
-    // signed out in another tab, and carrying on in this one
+  test("what was added before there was an account moves in, from whosever page it was added on", async ({ page, context }) => {
     const session = await context.cookies();
-    await page.goto(`/${me.handle}`);
     await context.clearCookies();
+    await page.goto("/tumelo");
     const device = shelf(page, /on this device/);
     for (const [i, title] of ["an old favourite", "another one"].entries()) {
       await page.getByRole("button", { name: "+ add a link" }).click();
@@ -439,7 +767,11 @@ test.describe("somebody's own canon", () => {
       await expect(device.getByText("draft", { exact: true })).toHaveCount(i + 1);
     }
 
-    // it cannot be moved in yet either. they are told so, and it is still their page
+    await context.addCookies(session);
+    await visit(page, `/${me.handle}`);
+    await expect(device.getByText("draft", { exact: true })).toHaveCount(2);
+    // signed out in another tab, it cannot be moved in yet. they are told so, and it is still their page
+    await context.clearCookies();
     await device.getByRole("button", { name: "move them in" }).click();
     await expect(problem(page)).toContainText("they are still on this device. you have been signed out.");
     await expect(problem(page).getByRole("link", { name: /sign in/ })).toBeVisible();
@@ -450,9 +782,100 @@ test.describe("somebody's own canon", () => {
     await device.getByRole("button", { name: "move them in" }).click();
     await saved(page);
     await expect(device).toHaveCount(0);
-    await page.goto(`/${me.handle}?view=list`);
+    // the button went with them, and the keyboard went on to the shelf
+    await expect(page.locator("#canon-view").getByRole("link", { name: "an old favourite", exact: true })).toBeFocused();
+    await visit(page, `/${me.handle}?view=list`);
     await expect.poll(() => titles(page)).toEqual(["an old favourite", "another one"]);
     await expect(device).toHaveCount(0);
+    // and they are not left behind as well
+    await page.goto("/tumelo");
+    await expect(device).toContainText("something of your own to add?");
+  });
+
+  test("a draft of something already on the shelf is kept if it says something else", async ({ page, context }) => {
+    await visit(page, `/${me.handle}`);
+    await putOn(page, "one");
+    const session = await context.cookies();
+    await context.clearCookies();
+    await page.goto("/tumelo");
+    const evening = "the line i wrote on the train, which took all evening.";
+    const device = shelf(page, /on this device/);
+    const drafts = [["one", evening], ["one", "because of one."], ["two", "first line."], ["two", "second line."]] as const;
+    for (const [title, why] of drafts) {
+      await page.getByRole("button", { name: "+ add a link" }).click();
+      await write(page, title, why);
+      await form(page).getByRole("button", { name: "put it on the shelf" }).click();
+    }
+    await expect(device.getByText("draft", { exact: true })).toHaveCount(4);
+
+    await context.addCookies(session);
+    await visit(page, `/${me.handle}?view=list`);
+    await device.getByRole("button", { name: "move them in" }).click();
+    await saved(page);
+    await expect(page.getByText("two of them are on the shelf.")).toBeVisible();
+    await expect.poll(() => titles(page)).toEqual(["one", "two"]);
+    const left = device.getByRole("listitem");
+    await expect(left).toHaveCount(2);
+    await expect(left.filter({ hasText: evening })).toContainText("that one is on your shelf already, with other words: “because of one.”");
+    await expect(left.filter({ hasText: "second line." })).toContainText("with other words: “first line.”");
+    await page.reload();
+    await expect(left).toHaveCount(2);
+
+    // taken away by hand, one after the other, the keyboard goes on to the next and then to the shelf
+    await device.getByRole("button", { name: "remove one" }).click();
+    await expect(device.getByRole("button", { name: "remove two" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(device).toHaveCount(0);
+    await expect(page.locator("#canon-view").getByRole("link", { name: "one", exact: true })).toBeFocused();
+  });
+
+  test("a link is only sent to be looked up for somebody it can be looked up for", async ({ page, context }) => {
+    const sent: string[] = [];
+    page.on("request", (r) => void (r.method() === "POST" && sent.push(r.postData() ?? "")));
+    const secret = "https://docs.example.invalid/private/token-abc123";
+    const paste = async (link: string) => {
+      await page.getByRole("button", { name: "+ add a link" }).click();
+      await form(page).getByLabel("the link").fill(link);
+      await form(page).getByLabel("what it is called").focus();
+    };
+    // signed in, it is asked what it is called
+    await visit(page, `/${me.handle}`);
+    await paste(secret);
+    await expect.poll(() => sent.join()).toContain("token-abc123");
+
+    sent.length = 0;
+    await context.clearCookies();
+    await page.goto("/tumelo");
+    await paste(secret);
+    // a video is asked about for anybody, and by the time that has been the other would have
+    await form(page).getByLabel("the link").fill(VIDEO);
+    await expect(form(page).getByText(`found it: ${CALLED}`)).toBeVisible();
+    expect(sent.join()).not.toContain("token-abc123");
+  });
+
+  test("opening a refused piece again does not throw away the one being written", async ({ page, context }) => {
+    await visit(page, `/${me.handle}`);
+    const other = await context.newPage();
+    await visit(other, `/${me.handle}`);
+    await putOn(other, "dup");
+    await page.getByRole("button", { name: "+ add a link" }).click();
+    await write(page, "dup", "what dup is for.");
+    await form(page).getByRole("button", { name: "and add another" }).click();
+    await write(page, "next", "a line that took all evening.");
+    await page.getByRole("button", { name: "open it again" }).click();
+    const called = form(page).getByLabel("what it is called");
+    const why = form(page).getByLabel("why it is here");
+    await expect(called).toHaveValue("dup");
+    await page.keyboard.press("Escape");
+
+    // the last one first, and the other still behind it
+    await page.getByRole("button", { name: "+ add a link" }).click();
+    await expect(called).toHaveValue("dup");
+    await form(page).getByRole("button", { name: "start again" }).click();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "+ add a link" }).click();
+    await expect(called).toHaveValue("next");
+    await expect(why).toHaveValue("a line that took all evening.");
   });
 
   test("one that cannot be moved in is left where it is, and does not hold up the ones behind it", async ({ page }) => {

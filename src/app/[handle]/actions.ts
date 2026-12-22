@@ -5,8 +5,9 @@ import { z } from "zod";
 import { newLinkSchema, type NewLink } from "@/lib/drafts";
 import { lookUp, type LinkDetails } from "@/lib/lookup";
 import { currentAccount } from "@/lib/profiles";
+import { isOn } from "@/lib/keeping";
 import { entrySchema } from "@/lib/schema";
-import { AlreadyThere, arrange, change, changeSchema, openTo, putOn, SaidSince, takeOff, type Client, type Kept } from "@/lib/shelf";
+import { AlreadyThere, arrange, change, changeSchema, openTo, putOn, readShelf, SaidSince, takeOff, type Client, type Kept } from "@/lib/shelf";
 import { serverSupabase } from "@/lib/supabase/server";
 
 /**
@@ -116,7 +117,8 @@ export async function open(everyone: boolean): Promise<Outcome> {
 /**
  * Bring in what was kept on this device before there was an account. Each one
  * stands alone: a piece that is refused does not hold up the rest, and which
- * ones made it comes back, so only those are cleared from the device.
+ * ones made it comes back, with what the shelf says about each, so only what is
+ * on it word for word is cleared from the device.
  */
 export async function moveIn(links: NewLink[]): Promise<Outcome<{ index: number; kept: Kept | null }[]>> {
   const parsed = z.array(z.unknown()).max(200).safeParse(links);
@@ -131,13 +133,21 @@ export async function moveIn(links: NewLink[]): Promise<Outcome<{ index: number;
     try {
       moved.push({ index, kept: await putOn(who.client, who.id, piece.data) });
     } catch (error) {
+      const lost = (why: unknown) =>
+        console.error(`piece ${index + 1} of ${parsed.data.length} would not move in to /${who.handle}:`, why);
       if (!(error instanceof AlreadyThere)) {
         // thrown from here it took every piece after this one down with it, and nobody could tell which it was
-        console.error(`piece ${index + 1} of ${parsed.data.length} would not move in to /${who.handle}:`, error);
+        lost(error);
         continue;
       }
-      // it is on the shelf already, which is where it was going
-      moved.push({ index, kept: null });
+      // it is on the shelf already, which is where it was going. what it says there may not be what this one says,
+      // and only the shelf knows: the page can be old, and an earlier one of these may have put it on
+      try {
+        const there = isOn((await readShelf(who.client, who.id))?.entries ?? [], piece.data.url);
+        moved.push({ index, kept: there ?? null });
+      } catch (unread) {
+        lost(unread);
+      }
     }
   }
   revalidatePath(`/${who.handle}`);

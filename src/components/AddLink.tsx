@@ -1,22 +1,27 @@
 "use client";
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { details } from "@/app/[handle]/actions";
 import {
   DRAFTS_EVENT,
+  DRAFTS_UNDER,
+  dropDrafts,
   entryFromLink,
+  everyDraft,
   kindFromUrl,
   loadDrafts,
   newLinkSchema,
   saveDrafts,
   type Accepts,
+  type Draft,
   type NewLink,
 } from "@/lib/drafts";
 import { isOn } from "@/lib/keeping";
 import { addressIn } from "@/lib/links";
-import { KIND_LABEL, kindSchema, type Entry, type Kind } from "@/lib/schema";
+import { KIND_LABEL, kindSchema, type Kind } from "@/lib/schema";
 import { accountsEnabled } from "@/lib/supabase/env";
 import { videoIdFrom } from "@/lib/youtube";
+import { hasSession } from "./AccountLink";
 import { shelfNameOf, Strip, WhichPaper, WhyField } from "./Paper";
 import { DEFAULT_SHELF_NAMES } from "./room/world";
 import { useKeeping } from "./useKeeping";
@@ -24,18 +29,18 @@ import controls from "./controls.module.css";
 import styles from "./AddLink.module.css";
 
 /**
- * The drafts for one canon, kept in step across every view on the page — the
- * panel, the room, and any other tab — through one event and the storage
- * event browsers already fire between tabs.
+ * The drafts for one canon, or with no handle for all of them, kept in step
+ * across every view on the page — the panel, the room, and any other tab —
+ * through one event and the storage event browsers already fire between tabs.
  */
-export function useDrafts(handle: string) {
-  const [drafts, setDrafts] = useState<Entry[]>([]);
+export function useDrafts(handle?: string): Draft[] {
+  const [drafts, setDrafts] = useState<Draft[]>([]);
 
   useEffect(() => {
-    const read = () => setDrafts(loadDrafts(handle));
+    const read = () => setDrafts(handle === undefined ? everyDraft() : loadDrafts(handle));
     read();
     const onStorage = (e: StorageEvent) => {
-      if (!e.key || e.key.endsWith(handle)) read();
+      if (!e.key || (handle === undefined ? e.key.startsWith(DRAFTS_UNDER) : e.key === DRAFTS_UNDER + handle)) read();
     };
     window.addEventListener(DRAFTS_EVENT, read);
     window.addEventListener("storage", onStorage);
@@ -45,14 +50,7 @@ export function useDrafts(handle: string) {
     };
   }, [handle]);
 
-  const add = useCallback((link: ReturnType<typeof newLinkSchema.parse>) => keepDraft(handle, link), [handle]);
-
-  const remove = useCallback(
-    (id: string) => saveDrafts(handle, loadDrafts(handle).filter((d) => d.work.id !== id)),
-    [handle],
-  );
-
-  return { drafts, add, remove };
+  return drafts;
 }
 
 /** One more draft on this device. False if this browser would not keep it. */
@@ -70,11 +68,13 @@ type Field = "url" | "title" | "why" | "runtime" | "form";
 type Unfinished = { link: Partial<NewLink>; theirs: { title: boolean; runtime: boolean; kind: boolean } };
 
 /**
- * The last of those. A why can take all evening and escape is one key, so
- * the form comes back with it in. In memory and no further: it is nobody
- * else's business, and a draft is what is kept.
+ * Those, the last one last. A why can take all evening and escape is one key,
+ * so the form comes back with it in. One place to keep them was not enough: a
+ * piece that was refused can be opened again over one that is half written,
+ * and closing the second threw the first away. In memory and no further: it is
+ * nobody else's business, and a draft is what is kept.
  */
-let unfinished: Unfinished | null = null;
+const unfinished: Unfinished[] = [];
 
 /** The kinds somebody might have to say. That a video is one, its address says. */
 const KINDS = kindSchema.options.filter((kind) => kind !== "youtube");
@@ -119,8 +119,9 @@ export function AddLinkForm({
   const id = useId();
   const keeping = useKeeping();
   // something to put in it comes before something that was left in it
-  const [left, setLeft] = useState(() => (from ? null : unfinished));
-  const older = useRef(left ? null : unfinished);
+  const [left, setLeft] = useState(() => (from ? null : (unfinished.at(-1) ?? null)));
+  /** which of those is the one in this form, and so not waiting any more */
+  const mine = useRef(left);
   const written = from ?? left?.link;
   const [url, setUrl] = useState(written?.url ?? "");
   const [title, setTitle] = useState(written?.title ?? "");
@@ -163,6 +164,9 @@ export function AddLinkForm({
     if (!theirs.current.runtime) setRuntime("");
     if (!theirs.current.kind) setKind(null);
     if (!newLinkSchema.shape.url.safeParse(link).success) return;
+    // a video anybody can ask about. any other page is only looked up for somebody signed in, and from anybody else
+    // it was sent to be told nothing: what they are adding is their own business until they add it
+    if (!videoIdFrom(link) && !(accountsEnabled() && hasSession())) return;
     setAsking(true);
     // it is allowed not to know, and says nothing if it does not: the boxes are there to be typed in
     const said = await details(link).catch(() => null);
@@ -188,6 +192,8 @@ export function AddLinkForm({
       : null;
 
   useEffect(() => {
+    const waiting = mine.current ? unfinished.indexOf(mine.current) : -1;
+    if (waiting >= 0) unfinished.splice(waiting, 1);
     // a link it came with is asked about at once, and the why is what is left to write
     if (written?.url) void askNow.current(written.url);
     const say = form.current?.querySelector("textarea");
@@ -197,9 +203,9 @@ export function AddLinkForm({
     return () => {
       window.clearTimeout(soon.current);
       asked.current = null;
-      // however it was closed. with nothing to lose, whatever was waiting before it goes on waiting
-      // eslint-disable-next-line react-hooks/exhaustive-deps -- not a node: what it holds by the time this closes is the point
-      unfinished = losing.current ?? older.current;
+      // however it was closed, and whatever was opened over it. anything older goes on waiting behind it
+      mine.current = losing.current;
+      if (mine.current) unfinished.push(mine.current);
     };
     // only as it opens
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -494,17 +500,26 @@ function Sheet({ tone, onClose, children }: { tone: "paper" | "room"; onClose: (
 /** Drafts, each one plainly a draft and each one removable. */
 function Drafts({
   drafts,
-  remove,
   problems,
+  last,
 }: {
-  drafts: readonly Entry[];
-  remove: (id: string) => void;
+  drafts: readonly Draft[];
   problems?: ReadonlyMap<string, string>;
+  /** where the keyboard goes when there are none left */
+  last?: RefObject<HTMLElement | null>;
 }) {
+  const list = useRef<HTMLUListElement>(null);
+  const remove = (draft: Draft, pressed: HTMLElement) => {
+    // the button goes with the draft. the keyboard is moved on to the next one first, or it is left nowhere on the page
+    const all = [...(list.current?.querySelectorAll("button") ?? [])];
+    const at = all.findIndex((button) => button === pressed);
+    (all[at + 1] ?? all[at - 1] ?? last?.current)?.focus();
+    dropDrafts([draft]);
+  };
   return (
-    <ul className={styles.drafts}>
+    <ul ref={list} className={styles.drafts}>
       {drafts.map((d) => (
-        <li key={d.work.id} className={styles.draft}>
+        <li key={`${d.on} ${d.work.id}`} className={styles.draft}>
           <span className={styles.badge}>draft</span>
           <div className={styles.draftSaid}>
             <a href={d.work.url} target="_blank" rel="noopener noreferrer" className={styles.draftTitle} dir="auto">
@@ -513,10 +528,14 @@ function Drafts({
             <p className={styles.draftWhy} dir="auto">
               {d.why}
             </p>
-            {problems?.get(d.work.id) ? <p className={controls.problem}>{problems.get(d.work.id)}</p> : null}
+            {problems?.get(d.work.id) ? (
+              <p className={controls.problem} role="alert" dir="auto">
+                {problems.get(d.work.id)}
+              </p>
+            ) : null}
           </div>
           <span className={styles.draftShelf}>{shelfNameOf(d)}</span>
-          <button className={`${controls.plain} ${styles.remove}`} onClick={() => remove(d.work.id)} aria-label={`remove ${d.work.title}`}>
+          <button className={`${controls.plain} ${styles.remove}`} onClick={(e) => remove(d, e.currentTarget)} aria-label={`remove ${d.work.title}`}>
             remove
           </button>
         </li>
@@ -532,35 +551,34 @@ function Drafts({
  * there is nothing to add to, so only what was added before is there.
  */
 export function DraftShelf({ handle, shut = false }: { handle: string; shut?: boolean }) {
-  const { drafts, add, remove } = useDrafts(handle);
+  const drafts = useDrafts(handle);
   const [open, setOpen] = useState(false);
+  const adds = useRef<HTMLButtonElement>(null);
   if (shut && !drafts.length) return null;
 
-  const button = shut ? null : (
-    <button className={`${controls.press} ${styles.adds}`} onClick={() => setOpen(true)}>
-      <span className={controls.plus}>+</span> add a link
-    </button>
-  );
   return (
-    <section className={`${styles.device} ${drafts.length ? "" : styles.invite}`} aria-label="on this device">
-      {drafts.length ? (
-        <div className={styles.panel}>
-          <div className={styles.panelHead}>
+    <section className={styles.device} aria-label="on this device">
+      <div className={drafts.length ? styles.panel : undefined}>
+        <div className={drafts.length ? styles.panelHead : styles.invite}>
+          {drafts.length ? (
             <h2 className={styles.panelTitle}>on this device</h2>
-            {button}
-          </div>
-          <Drafts drafts={drafts} remove={remove} />
+          ) : (
+            <p>something of your own to add? it goes on the shelves in the room, and only this browser keeps it.</p>
+          )}
+          {/* one button, whether or not there are drafts: the form gives the keyboard back to whatever opened it, and
+              the first draft used to put another in its place */}
+          {shut ? null : (
+            <button ref={adds} className={`${controls.press} ${styles.adds}`} onClick={() => setOpen(true)}>
+              <span className={controls.plus}>+</span> add a link
+            </button>
+          )}
+          <noscript>
+            <p>adding something takes javascript.</p>
+          </noscript>
         </div>
-      ) : (
-        <>
-          <p>something of your own to add? it goes on the shelves in the room, and only this browser will know.</p>
-          {button}
-        </>
-      )}
-      <noscript>
-        <p>adding something takes javascript.</p>
-      </noscript>
-      {open ? <AddLinkForm onSave={add} onClose={() => setOpen(false)} /> : null}
+        {drafts.length ? <Drafts drafts={drafts} last={adds} /> : null}
+      </div>
+      {open ? <AddLinkForm onSave={(link) => keepDraft(handle, link)} onClose={() => setOpen(false)} /> : null}
     </section>
   );
 }
@@ -568,12 +586,24 @@ export function DraftShelf({ handle, shut = false }: { handle: string; shut?: bo
 /**
  * On your own page, and only when there are some: what was added on this
  * device before you had an account, or would not save, and the way in for it.
+ * That is on whosever canon you were looking at when you added it, so it is
+ * all of them that are asked for.
  */
 export function DraftsToMove() {
   const keeping = useKeeping();
-  const { drafts, remove } = useDrafts(keeping?.handle ?? "");
+  const drafts = useDrafts();
   const [moving, setMoving] = useState(false);
   const [problems, setProblems] = useState<ReadonlyMap<string, string>>(new Map());
+
+  // all of this goes with the last of them, and the keyboard was on it: on to what comes next, which is the shelf they went to
+  const any = drafts.length > 0;
+  const had = useRef(false);
+  useEffect(() => {
+    if (had.current && !any && document.activeElement === document.body)
+      document.querySelector<HTMLElement>("#canon-view :is(h3 a, h4 a, button)")?.focus({ preventScroll: true });
+    had.current = any;
+  }, [any]);
+
   if (!keeping || !drafts.length) return null;
   const one = drafts.length === 1;
 
@@ -594,7 +624,7 @@ export function DraftsToMove() {
           {moving ? "moving…" : one ? "move it in" : "move them in"}
         </button>
       </div>
-      <Drafts drafts={drafts} remove={remove} problems={problems} />
+      <Drafts drafts={drafts} problems={problems} />
     </section>
   );
 }

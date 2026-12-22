@@ -151,8 +151,10 @@ it does not, `accountCanon` shows no page at it.
    the test that says a real person's canon will fit.
 12. **Drafts are still there on purpose.** On somebody else's canon, or with
    accounts off, what you add stays in this browser (`canon:drafts:<handle>`)
-   and says so. On your own canon it is saved. A device's drafts are offered
-   to a new canon once. Do not let a draft look saved.
+   and says so. On your own canon it is saved. Whatever is on the device,
+   from whosever page, is offered on your own page for as long as it is there,
+   and each one is cleared from under the handle it was added on only when the
+   shelf has it word for word. Do not let a draft look saved.
 13. **Commit before you stop.** A whole session's renderer rewrite was once
    lost uncommitted when the cloud container was reclaimed, and had to be
    rebuilt from the transcript. Push at every green point.

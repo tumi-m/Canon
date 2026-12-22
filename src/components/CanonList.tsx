@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { anchorOf } from "@/lib/keeping";
 import type { Entry, Region } from "@/lib/schema";
 import { formatMinutes, inWords, sayTotal } from "@/lib/runtime";
 import { draw, listScaleFor, spanOf, yardstick } from "@/lib/spine";
@@ -94,7 +95,7 @@ function Item({
   const time = piece.minutes === null ? "nobody has timed it" : formatMinutes(piece.minutes);
   return (
     <article
-      id={piece.id}
+      id={anchorOf(piece.entry)}
       className={`${styles.item} ${clothOf(piece)} ${written ? styles.written : ""} ${brick ? styles.brick : ""}`}
       data-weight={piece.weight}
       style={vars({ "--thick": Math.round(thick * 100) / 100, "--long": LENGTH * lengthOf(piece), "--why": brick ? loud(said, thick) : undefined })}

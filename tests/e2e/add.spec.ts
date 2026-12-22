@@ -30,6 +30,40 @@ test.describe("adding to a canon", () => {
     await expect(drafts.getByRole("link", { name: "a new favourite" })).toHaveCount(0);
   });
 
+  test("keeps what is typed in this browser, a link as well as a why", async ({ page }) => {
+    const sent: string[] = [];
+    page.on("request", (r) => void (r.method() === "POST" && sent.push(r.postData() ?? "")));
+    await page.goto("/tumelo");
+    await expect(page.getByRole("region", { name: /on this device/ })).toContainText("only this browser keeps it.");
+    await page.getByRole("button", { name: "+ add a link" }).click();
+    const link = page.getByRole("dialog", { name: "add something to the shelves" }).getByLabel("the link");
+    await link.fill("https://docs.example.com/private/token-abc123");
+    await link.blur();
+    // a video can be asked about whoever is asking, and by the time it has been, the other one would have
+    await link.fill("https://www.youtube.com/watch?v=THjekE5p2aw");
+    await expect.poll(() => sent.join()).toContain("THjekE5p2aw");
+    expect(sent.join()).not.toContain("token-abc123");
+  });
+
+  test("never leaves the keyboard nowhere, with the first draft or the last", async ({ page }) => {
+    await page.goto("/tumelo?view=list");
+    const adds = page.getByRole("button", { name: "+ add a link" });
+    const titles = ["d1", "d2", "d3"];
+    for (const title of titles) {
+      await adds.click();
+      await (await fill(page, title)).getByRole("button", { name: "put it on the shelf" }).click();
+      await expect(page.getByRole("button", { name: `remove ${title}` })).toBeVisible();
+      await expect(adds).toBeFocused();
+    }
+    const remove = (title: string) => page.getByRole("button", { name: `remove ${title}` });
+    await remove("d1").press("Enter");
+    await expect(remove("d2")).toBeFocused();
+    await remove("d3").press("Enter");
+    await expect(remove("d2")).toBeFocused();
+    await remove("d2").press("Enter");
+    await expect(adds).toBeFocused();
+  });
+
   test("refuses a link that is not a web link, and says why", async ({ page }) => {
     await page.goto("/tumelo");
     await page.getByRole("button", { name: "+ add a link" }).click();

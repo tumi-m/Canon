@@ -1,6 +1,6 @@
 import { kindOf, type NewLink } from "./drafts";
 import { canonicalUrl } from "./links";
-import { formatMinutes, toMinutes } from "./runtime";
+import { formatMinutes, inWords, toMinutes } from "./runtime";
 import { KIND_LABEL, type Entry, type Weight } from "./schema";
 import type { Kept, Link } from "./shelf";
 import { videoIdFrom } from "./youtube";
@@ -50,7 +50,7 @@ export const changedFrom = (was: Said, to: Said): Changed => ({
 });
 
 /** Is this on the shelf already, however the link to it is written? */
-export function isOn(entries: readonly Entry[], url: string): Entry | undefined {
+export function isOn<E extends Entry>(entries: readonly E[], url: string): E | undefined {
   let wanted: string;
   try {
     wanted = canonicalUrl(url);
@@ -64,8 +64,20 @@ export function isOn(entries: readonly Entry[], url: string): Entry | undefined 
 const PENDING = "new-";
 export const isPending = (entry: Pick<Kept, "id">): boolean => entry.id.startsWith(PENDING);
 
+/**
+ * A piece on its owner's page. One added a moment ago goes on being known by
+ * the name it arrived under, which nobody else has ever heard of, so what it
+ * goes by in an address is kept beside it: null until the database has said.
+ */
+export type Held = Kept & { readonly anchor?: string | null };
+type Anchored = { readonly work: Pick<Entry["work"], "id">; readonly anchor?: string | null };
+/** What an address points at it by. */
+export const anchorOf = ({ work, anchor }: Anchored): string => anchor ?? work.id;
+/** Is that no use to anybody yet? Written down now, it would be a link to some other piece, or to none. */
+export const isUnnamed = ({ anchor }: Anchored): boolean => anchor === null;
+
 /** A piece on its way to the shelf, as it will look once it is there. */
-export function arriving(link: Link, n: number): Kept {
+export function arriving(link: Link, n: number): Held {
   const url = canonicalUrl(link.url);
   const youtubeId = videoIdFrom(url);
   return {
@@ -81,6 +93,7 @@ export function arriving(link: Link, n: number): Kept {
     why: link.why,
     weight: link.weight,
     highlighted: link.highlighted,
+    anchor: null,
   };
 }
 
@@ -124,6 +137,27 @@ export function moved(entries: readonly Entry[], work: string, to: number): stri
 }
 
 /**
+ * The whole canon in order, once a piece that was taken off is back on it.
+ *
+ * `then` is how the shelf was when it came off. It goes back beside whatever
+ * was beside it, wherever that is by now: the others may have been moved in
+ * the meantime, and putting one piece back is not undoing that.
+ */
+export function returned(entries: readonly Entry[], piece: Entry, then: readonly Entry[]): string[] {
+  const { id } = piece.work;
+  const all = entries.flatMap((e) => (e.work.id === id ? [] : e.work.id));
+  const was = then.map((e) => e.work.id);
+  const at = was.indexOf(id);
+  // nothing else has changed, so neither has its place, among the other shelves as well as on its own
+  if (all.join(" ") === was.filter((work) => work !== id).join(" ")) return was;
+  const here = (e: Entry) => e.weight === piece.weight && all.includes(e.work.id);
+  const before = then.slice(0, at).reverse().find(here);
+  const next = then.slice(at + 1).find(here);
+  const to = before ? all.indexOf(before.work.id) + 1 : next ? all.indexOf(next.work.id) : all.length;
+  return [...all.slice(0, to), id, ...all.slice(to)];
+}
+
+/**
  * The catalogue is shared, and whoever put a piece in it first said what it
  * is. What of that is not what this person just said, in words, or null if
  * they agree: a length somebody typed is never swapped for another in silence.
@@ -137,4 +171,45 @@ export function asKept(link: Link, { work }: Pick<Kept, "work">): string | null 
     link.kind && work.kind !== kindOf(link) ? `down as ${KIND_LABEL[work.kind]}` : null,
   ].filter((words) => words !== null);
   return differs.length ? `it is on the shelf as somebody first added it here: ${differs.join(", ")}. that cannot be changed yet.` : null;
+}
+
+/**
+ * What came of moving some drafts in, by where each was in what was sent:
+ * which can go from the device now, and what to say about the ones that stay.
+ *
+ * A draft goes only when what was written in it is on the shelf. Something
+ * that was there already is still there with the why it had, so a draft that
+ * said something else about it used to be thrown away, and the person told
+ * that it had been kept.
+ */
+export function movedIn(
+  links: readonly Link[],
+  came: readonly { readonly index: number; readonly kept: Kept | null }[],
+): { made: number[]; stays: Map<number, string>; differs: string[] } {
+  const stays = new Map(links.map((_, i) => [i, "this one would not go on the shelf."]));
+  const made: number[] = [];
+  const differs: string[] = [];
+  for (const { index, kept } of came) {
+    const link = links[index];
+    if (!link || !kept) continue;
+    if (kept.why !== link.why) {
+      stays.set(index, `that one is on your shelf already, with other words: “${kept.why}”`);
+      continue;
+    }
+    stays.delete(index);
+    made.push(index);
+    const words = asKept(link, kept);
+    if (words) differs.push(words);
+  }
+  return { made, stays, differs };
+}
+
+/** And what to say about all of it, when `made` of the `of` there were are on the shelf. Nothing, if none are. */
+export function sayMoved(made: number, of: number, differs: readonly string[]): string | null {
+  if (!made) return null;
+  if (of === 1 && differs[0]) return differs[0];
+  const which = made < of ? `${inWords(made)} of them ${made === 1 ? "is" : "are"}` : of === 1 ? "it is" : of === 2 ? "both are" : `all ${inWords(of)} are`;
+  if (!differs.length) return `${which} on the shelf.`;
+  const some = made === 1 ? "it has" : `${inWords(differs.length)} of them ${differs.length === 1 ? "has" : "have"}`;
+  return `${which} on the shelf. ${some} the name or the length somebody first gave it here, not yours.`;
 }

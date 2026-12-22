@@ -3,8 +3,7 @@
 import { createContext, useContext } from "react";
 import type { Changed } from "@/lib/keeping";
 import type { Kept, Link } from "@/lib/shelf";
-import type { NewLink } from "@/lib/drafts";
-import type { Entry } from "@/lib/schema";
+import type { Draft, NewLink } from "@/lib/drafts";
 
 /** Something to put in the form before it is opened: a link that was pasted, or one that would not save and why. */
 export type Begun = { readonly link?: Partial<NewLink>; readonly problem?: string };
@@ -29,7 +28,9 @@ export type Keeping = {
   readonly move: (entry: Kept, to: number, held?: HTMLElement) => void;
   readonly takeOff: (entry: Kept) => void;
   /** puts drafts on the shelf. comes back with what was wrong with the ones that are still drafts */
-  readonly bringIn: (drafts: readonly Entry[]) => Promise<ReadonlyMap<string, string>>;
+  readonly bringIn: (drafts: readonly Draft[]) => Promise<ReadonlyMap<string, string>>;
+  /** whoever is looking has gone into the room, or come out of it. nothing on the page can be seen from in there */
+  readonly stepIn: (inside: boolean) => void;
   /** changes to a piece that did not save, with what was written, by work */
   readonly refused: ReadonlyMap<string, Refused>;
   readonly forgive: (work: string) => void;

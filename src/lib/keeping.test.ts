@@ -1,6 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { newLinkSchema } from "./drafts";
-import { after, arriving, asKept, changedFrom, isOn, isPending, linkFrom, moved, placeOf, type Change } from "./keeping";
+import {
+  after,
+  anchorOf,
+  arriving,
+  asKept,
+  changedFrom,
+  isOn,
+  isPending,
+  isUnnamed,
+  linkFrom,
+  moved,
+  movedIn,
+  placeOf,
+  returned,
+  sayMoved,
+  type Change,
+  type Held,
+} from "./keeping";
 import type { Weight } from "./schema";
 import type { Kept } from "./shelf";
 
@@ -83,6 +100,82 @@ describe("moving a piece", () => {
   it("knows where on its shelf a piece is", () => {
     expect(placeOf(shelf, "d")).toEqual({ at: 1, of: 3 });
     expect(placeOf(shelf, "nobody")).toBeNull();
+  });
+});
+
+describe("putting back a piece that was taken off", () => {
+  const off = (work: string) => shelf.filter((e) => e.work.id !== work);
+  const back = (now: readonly Kept[], work: string) => returned(now, shelf.find((e) => e.work.id === work)!, shelf).join("");
+
+  it("is exactly where it was, if nothing else has moved", () => {
+    for (const { work } of shelf) expect(back(off(work.id), work.id), work.id).toBe("abcde");
+  });
+
+  it("leaves alone whatever was moved in the meantime", () => {
+    // e was brought to the front while b was off: b used to come back and send it to the end again
+    const now = after(off("b"), { do: "order", works: ["e", "a", "c", "d"] });
+    expect(back(now, "b")).toBe("eacbd");
+    // it follows the one it came after
+    const then = after(off("d"), { do: "order", works: ["a", "c", "e", "b"] });
+    expect(back(then, "d")).toBe("acebd");
+  });
+
+  it("goes by its own shelf, whatever has been done on another", () => {
+    // c is red and b is not: b has gone to the end of its own shelf, past e, and c still belongs straight after a
+    const now = after(off("c"), { do: "order", works: ["a", "d", "e", "b"] });
+    expect(back(now, "c")).toBe("acdeb");
+  });
+
+  it("does not need what was beside it to be there still, or anything at all", () => {
+    expect(back(off("b").filter((e) => e.work.id !== "d"), "b")).toBe("acbe");
+    expect(back([], "b")).toBe("b");
+    // and one that has been added since stays where it is
+    expect(back([...off("e"), piece("z")], "e")).toBe("abcdez");
+  });
+});
+
+describe("moving drafts in", () => {
+  const said = (url: string, why: string) => newLinkSchema.parse({ url: `https://example.com/${url}`, title: url, why, weight: 3 });
+  const keeps = (index: number, url: string, why: string) => ({ index, kept: { ...arriving(said(url, why), 9), id: `entry-${index}` } });
+
+  it("clears a draft only when what was written in it is on the shelf", () => {
+    // the second was there already with other words, and the third is a second try at the first
+    const links = [said("one", "first line"), said("two", "all evening"), said("one", "second line"), said("four", "it is")];
+    const came = [keeps(0, "one", "first line"), keeps(1, "two", "short why"), keeps(2, "one", "first line")];
+    const { made, stays } = movedIn(links, came);
+    expect(made).toEqual([0]);
+    expect(stays.get(1)).toBe("that one is on your shelf already, with other words: “short why”");
+    expect(stays.get(2)).toContain("“first line”");
+    expect(stays.get(3)).toBe("this one would not go on the shelf.");
+    expect(sayMoved(made.length, links.length, [])).toBe("one of them is on the shelf.");
+  });
+
+  it("clears one that was there already, word for word", () => {
+    expect(movedIn([said("one", "it is")], [keeps(0, "one", "it is")])).toEqual({ made: [0], stays: new Map(), differs: [] });
+  });
+
+  it("keeps one the shelf would not say anything about", () => {
+    expect(movedIn([said("one", "it is")], [{ index: 0, kept: null }]).made).toEqual([]);
+  });
+
+  it("says how many, and whose name they are under", () => {
+    expect(sayMoved(0, 3, [])).toBeNull();
+    expect(sayMoved(1, 1, [])).toBe("it is on the shelf.");
+    expect(sayMoved(2, 2, [])).toBe("both are on the shelf.");
+    expect(sayMoved(3, 3, ["x"])).toBe("all three are on the shelf. one of them has the name or the length somebody first gave it here, not yours.");
+    expect(sayMoved(1, 1, ["it is there as something else."])).toBe("it is there as something else.");
+    expect(sayMoved(1, 2, ["x"])).toBe("one of them is on the shelf. it has the name or the length somebody first gave it here, not yours.");
+  });
+});
+
+describe("what an address points at a piece by", () => {
+  it("is never the name a new one goes by until it is saved", () => {
+    const coming: Held = arriving(link, 1);
+    expect(isUnnamed(coming)).toBe(true);
+    const saved: Held = { ...coming, id: "entry-z", anchor: "z" };
+    expect([isUnnamed(saved), anchorOf(saved)]).toEqual([false, "z"]);
+    // and for everything that was here when the page came, its own
+    expect([isUnnamed(shelf[0]!), anchorOf(shelf[0]!)]).toEqual([false, "a"]);
   });
 });
 

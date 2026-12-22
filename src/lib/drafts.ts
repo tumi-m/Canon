@@ -110,26 +110,55 @@ export function parseStored(raw: string | null): Entry[] {
   });
 }
 
-const key = (handle: string) => `canon:drafts:${handle}`;
+/** Where the drafts for one canon are kept, and what every such place starts with. */
+export const DRAFTS_UNDER = "canon:drafts:";
+const key = (handle: string) => `${DRAFTS_UNDER}${handle}`;
 /** fired on this page whenever the drafts change, so every view can follow */
 export const DRAFTS_EVENT = "canon:drafts";
 
-export function loadDrafts(handle: string): Entry[] {
+/** A draft, and whose canon it was added on, which is where it has to be cleared from. */
+export type Draft = Entry & { readonly on: string };
+
+export function loadDrafts(handle: string): Draft[] {
   try {
-    return parseStored(window.localStorage.getItem(key(handle)));
+    return parseStored(window.localStorage.getItem(key(handle))).map((entry) => ({ ...entry, on: handle }));
   } catch {
     // private mode, storage blocked, or no window: there are simply no drafts
     return [];
   }
 }
 
+/**
+ * Everything added on this device, whosever canon it was added on. Before
+ * there is an account there is no page of one's own to add to, so the drafts
+ * somebody arrives with are all under other people's handles.
+ */
+export function everyDraft(): Draft[] {
+  try {
+    const { localStorage } = window;
+    const all = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i) ?? "");
+    // in an order of their own: the browser gives them in any it likes
+    return all.filter((name) => name.startsWith(DRAFTS_UNDER)).sort().flatMap((name) => loadDrafts(name.slice(DRAFTS_UNDER.length)));
+  } catch {
+    return [];
+  }
+}
+
 export function saveDrafts(handle: string, drafts: readonly Entry[]): boolean {
   try {
-    window.localStorage.setItem(key(handle), JSON.stringify(drafts));
+    window.localStorage.setItem(key(handle), JSON.stringify(drafts.map((draft) => entrySchema.parse(draft))));
     window.dispatchEvent(new CustomEvent(DRAFTS_EVENT, { detail: handle }));
     return true;
   } catch {
     return false;
+  }
+}
+
+/** Take these off the device, each from where it was, and leave everything else there. */
+export function dropDrafts(gone: readonly Draft[]): void {
+  for (const on of new Set(gone.map((draft) => draft.on))) {
+    const ids = new Set(gone.flatMap((draft) => (draft.on === on ? draft.work.id : [])));
+    saveDrafts(on, loadDrafts(on).filter((draft) => !ids.has(draft.work.id)));
   }
 }
 
