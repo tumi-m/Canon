@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Entry } from "@/lib/schema";
-import { alongWay, buildWorld, clearAt, collide, G, lensFor, nearestUnit, reach, routeTo, sectionsFor, viewpointFor, type Face } from "./world";
+import { alongWay, buildWorld, clearAt, collide, fits, G, hash, lensFor, nearestUnit, OUT, placeAt, reach, routeTo, sectionsFor, sidle, standAt, viewpointFor, type Face, type World } from "./world";
+import { loadArrangement, NOTHING_MOVED, type Arrangement, type Place, type Stood } from "@/lib/arrange";
 import { getCanon } from "@/lib/canon";
 import { VENUES, venueById } from "./venues";
 
@@ -649,4 +650,685 @@ describe("the cinema", () => {
     expect(at.x).toBeGreaterThan(front.x + front.depth / 2);
     expect(at.x).toBeLessThan(world.set.x - world.set.depth / 2);
   });
+});
+
+/* ---------- moving things about ---------- */
+
+/** a canon of this many, an equal share on every shelf, each with an address of its own */
+const canonOf = (n: number): Entry[] =>
+  Array.from({ length: n }, (_, i) => ({
+    work: { id: `w${i}`, kind: "youtube" as const, title: `piece ${i}`, url: urlOf(i), runtime: "1m" },
+    why: "because",
+    weight: ([3, 2, 1, 3] as const)[i % 4]!,
+    highlighted: i % 4 === 3,
+  }));
+/** the same rolls of the dice every time, for what is done at random */
+function rolls(seed: number): () => number {
+  let at = seed >>> 0;
+  return () => (at = (Math.imul(at, 1664525) + 1013904223) >>> 0) / 4294967296;
+}
+const urlOf = (i: number) => `https://example.com/${i}`;
+const venueWorld = (id: string, canon: readonly Entry[], arrangement?: Arrangement) => {
+  const v = venueById(id);
+  return buildWorld(canon, v.shelves, v.furnished, v.standing, v.plan, arrangement);
+};
+const moved = (furniture: Record<string, Stood>, pieces: Record<string, Place> = {}): Arrangement => ({ furniture, pieces });
+/**
+ * Where you can really walk to from where you come in, a shuffle at a time.
+ *
+ * It has nothing to do with how world.ts answers the same question: no wider
+ * berth, no runs, no shortcuts, only one place after another that is not in
+ * the furniture, looked at again half way there. Twenty at a step does for
+ * nearly everything; a place it cannot find that way is looked for again five
+ * at a step, before anybody is accused of anything. In a hurry it does without
+ * that, where another place would do as well.
+ */
+function walk(world: World): (x: number, z: number, hurry?: boolean) => boolean {
+  const { boxes, bounds, start } = world;
+  const free = (x: number, z: number) => clearAt(x, z, boxes, bounds);
+  const flood = (step: number) => {
+    const wide = Math.ceil(2100 / step);
+    const been = new Uint8Array((2 * wide + 1) ** 2);
+    const id = (i: number, j: number) => (i + wide) * (2 * wide + 1) + j + wide;
+    const at = (i: number, j: number) => [start.x + i * step, start.z + j * step] as const;
+    const next: [number, number][] = free(start.x, start.z) ? [[0, 0]] : [];
+    if (next.length) been[id(0, 0)] = 1;
+    while (next.length) {
+      const [i, j] = next.pop()!;
+      for (const [a, b] of [[i + 1, j], [i - 1, j], [i, j + 1], [i, j - 1]] as const) {
+        if (been[id(a, b)] || !free(...at(a, b)) || !free(...at((a + i) / 2, (b + j) / 2))) continue;
+        been[id(a, b)] = 1;
+        next.push([a, b]);
+      }
+    }
+    return (x: number, z: number) => {
+      const [i, j] = [Math.round((x - start.x) / step), Math.round((z - start.z) / step)];
+      for (let a = i - 2; a <= i + 2; a++) {
+        for (let b = j - 2; b <= j + 2; b++) {
+          if (!been[id(a, b)]) continue;
+          const [px, pz] = at(a, b);
+          if ([0.2, 0.4, 0.6, 0.8].every((t) => free(x + (px - x) * t, z + (pz - z) * t))) return true;
+        }
+      }
+      return false;
+    };
+  };
+  const strides = flood(20);
+  let shuffles: ReturnType<typeof flood> | undefined;
+  return (x, z, hurry = false) => free(x, z) && (strides(x, z) || (!hurry && (shuffles ??= flood(5))(x, z)));
+}
+const thingIn = (world: World, key: string) => world.things.find((t) => t.key === key)!;
+const facesOf = (world: World): (Face & { label: string })[] => [...world.units, ...(world.hearth ? [world.hearth] : []), world.screen, world.capsule, world.board];
+
+describe("a room nobody has touched", () => {
+  /* The five buildings as they were the day things could first be moved, and
+     what each came out as then with nothing, one piece, sixteen and a hundred
+     and forty-four in it. They are written out here, and not read from
+     venues.ts, so that a building can go on being furnished without anybody
+     having to come and change what "exactly" was. (The den's furniture is in
+     world.ts itself: move that, and the den's four go with it.) */
+  const THEN = {
+    den: [["the ones that changed me", "played to death", "the good shelf", "odds and ends"], true, [], { start: { x: -20, z: 285, yaw: 1, pitch: -4 }, lamps: [{ key: "pendant-a", x: -300, y: -232, z: -820 }, { key: "pendant-b", x: 610, y: -232, z: 60 }] }],
+    library: [["the canon", "annotated", "the collection", "marginalia"], true, [], { ceiling: -900, spots: { changed: { x: -190, maxWidth: 1000 }, good: { x: 1020, z: -760, maxWidth: 640 }, odds: { furniture: "shelf", x: -1020, y: -50, z: -60, rot: 90, tilt: 0, maxWidth: 480 }, played: { x: 222, y: 152, z: -462 } }, set: { x: 960, z: 70 }, capsule: { fx: 745, fz: -1436, rot: -7 }, board: { fz: 606 }, lamps: [{ key: "hoop-a", x: -110, y: -350, z: -800 }, { key: "hoop-b", x: 90, y: -350, z: 60 }], home: { furniture: [{ key: "fireplace", x: -950, z: -760, rot: 90, width: 460, depth: 200 }, { key: "armchair", x: -640, z: -1050, rot: -30, width: 190, depth: 190 }, { key: "reading-table", x: 215, z: -560, rot: 90, width: 640, depth: 250 }, { key: "globe", x: 480, z: -1190, rot: 0, width: 110, depth: 110 }, { key: "lectern", x: -770, z: -330, rot: 48, width: 100, depth: 90 }, { key: "clock", x: -330, z: 710, rot: 180, width: 132, depth: 92 }, { key: "carved-chair", x: 330, z: 680, rot: 180, width: 130, depth: 130 }, { key: "bust", x: 960, z: 680, rot: -135, width: 90, depth: 90 }], window: { x: 745, y: -245, width: 330, height: 630 }, door: { x: 0, width: 230, height: 430 }, rugs: [{ x: 60, z: -560, width: 800, depth: 1240 }] }, start: { x: -44, z: 490, yaw: -3, pitch: -1 } }],
+    vault: [["sealed", "held", "deposited", "loose"], false, [{ key: "desk", x: 425, z: -318, rot: 0, width: 398, depth: 262 }], {}],
+    seedbank: [["the seed stock", "duplicated", "catalogued", "samples"], false, [{ key: "rack-left", x: -988, z: 90, rot: 90, width: 620, depth: 124 }, { key: "rack-front", x: 690, z: 696, rot: 180, width: 680, depth: 124 }, { key: "rack-back", x: 814, z: -1496, rot: 0, width: 446, depth: 124 }, { key: "pallet", x: 440, z: -430, rot: -14, width: 226, depth: 150 }, { key: "hand-truck", x: -470, z: 688, rot: 172, width: 108, depth: 126 }], {}],
+    cinema: [["the programme", "held over", "the back catalogue", "shorts"], false, [{ key: "row-a", x: 368, z: 70, rot: 90, width: 466, depth: 118 }, { key: "row-b", x: 176, z: 70, rot: 90, width: 466, depth: 118 }, { key: "projection", x: -990, z: 70, rot: 90, width: 420, depth: 120 }, { key: "bench", x: 725, z: -1470, rot: 0, width: 250, depth: 92 }, { key: "palm-back", x: 958, z: -1464, rot: 0, width: 130, depth: 130 }, { key: "palm-front", x: 958, z: 664, rot: 0, width: 130, depth: 130 }, { key: "rope", x: 400, z: 676, rot: 0, width: 440, depth: 44 }], {}],
+  } satisfies Record<string, [string[], boolean, Parameters<typeof buildWorld>[3], Parameters<typeof buildWorld>[4]]>;
+  const CAME_OUT = {
+    den: { 0: "oa9ff2", 1: "10qjx2u", 16: "1ek1avh", 144: "1r4bwfk" },
+    library: { 0: "1rm1dy9", 1: "1b0npre", 16: "1r9i3ha", 144: "100hi0l" },
+    vault: { 0: "iigyyz", 1: "1yxc0he", 16: "14nthkl", 144: "1bbxtgo" },
+    seedbank: { 0: "o4dhfm", 1: "1cy8qgr", 16: "1dpj58e", 144: "50klkj" },
+    cinema: { 0: "1ewy5tt", 1: "qafuek", 16: "m9r4lz", 144: "1x0ucrs" },
+  };
+
+  const asItWas = ({ things, movable, arrangement, already, ...rest }: World) => {
+    void [things, movable, arrangement, already];
+    return rest;
+  };
+  const print = (world: World) => hash(JSON.stringify(asItWas(world), (_, v) => (typeof v === "number" ? Math.round(v * 1e6) / 1e6 + 0 : v))).toString(36);
+
+  it.each(Object.keys(THEN) as (keyof typeof THEN)[])("is exactly the room it always was: %s", (id) => {
+    const [shelves, furnished, standing, plan] = THEN[id];
+    for (const n of [0, 1, 16, 144] as const) expect(print(buildWorld(canonOf(n), shelves, furnished, standing, plan)), `${n} pieces`).toBe(CAME_OUT[id][n]);
+  });
+
+  it("is the same room whether it is told that nothing has moved or told nothing", () => {
+    for (const v of VENUES) {
+      for (const n of [0, 1, 16, 144]) {
+        const world = venueWorld(v.id, canonOf(n));
+        expect(venueWorld(v.id, canonOf(n), NOTHING_MOVED)).toEqual(world);
+        expect(world.arrangement).toBe(NOTHING_MOVED);
+        // nor does putting a thing down exactly where it was count as moving it
+        const still = moved(Object.fromEntries(world.movable.map(({ key, x, z, rot }) => [key, { x, z, rot }])));
+        expect(venueWorld(v.id, canonOf(n), still)).toEqual(world);
+      }
+    }
+  });
+
+  it("knows what every box in it is a box round", () => {
+    for (const v of VENUES) {
+      const world = venueWorld(v.id, canonOf(144));
+      expect(world.things.flatMap((t) => t.boxes)).toEqual(world.boxes);
+      for (const t of world.things) for (const b of t.boxes) expect(t.x > b.x0 && t.x < b.x1 && t.z > b.z0 && t.z < b.z1, `${v.id}: ${t.key}`).toBe(true);
+    }
+  });
+});
+
+describe("what can be moved", () => {
+  it("is everything that is not built in, by a name you would call it", () => {
+    const called = (id: string) => venueWorld(id, canonOf(16)).movable.map((m) => m.label);
+    expect(called("den")).toEqual([
+      "the crate", "the armchair", "the sofa", "the coffee table", "the lamp table", "the tall clock", "the wireless and its table", "the plant", "the plant", "the capsule", "the rug", "the rug", "the rug",
+    ]);
+    expect(called("library")).toEqual(["the armchair", "the reading table", "the globe", "the lectern", "the tall clock", "the carved chair", "the bust", "the capsule", "the rug"]);
+    for (const v of VENUES) {
+      const { movable, units, hearth } = venueWorld(v.id, canonOf(16));
+      const keys = movable.map((m) => m.key);
+      expect(new Set(keys).size).toBe(keys.length);
+      for (const fixed of ["board", "set", hearth?.key, ...units.filter((u) => u.furniture === "shelf").map((u) => u.key)]) expect(keys, v.id).not.toContain(fixed);
+    }
+  });
+
+  it("goes where it is put, turned the way it is turned, in every list it is in", () => {
+    const crate = { x: 760, z: -860, rot: -70 };
+    const capsule = { x: -440, z: -590, rot: 45 };
+    const sofa = { x: 320, z: -740, rot: 0 };
+    const world = venueWorld("den", canonOf(16), moved({ sofa, capsule, crate, "rug-2": { x: 300, z: -900, rot: 12 } }));
+    expect(world.home!.furniture.find((f) => f.key === "sofa")).toMatchObject(sofa);
+    expect(world.capsule).toMatchObject({ fx: capsule.x, fz: capsule.z, rot: capsule.rot });
+    expect(world.home!.rugs[2]).toMatchObject({ x: 300, z: -900, rot: 12 });
+    const unit = world.units.find((u) => u.furniture === "crate")!;
+    expect(unit).toMatchObject({ fx: crate.x, fz: crate.z, rot: crate.rot });
+    expect(unit.sleeves.length).toBeGreaterThan(0);
+    for (const s of unit.sleeves) expect(Math.hypot(s.x - crate.x, s.z - crate.z)).toBeLessThan(unit.width / 2);
+    for (const key of ["sofa", "capsule", "crate", "rug-2"]) expect(world.movable.find((m) => m.key === key)).toBe(thingIn(world, key));
+    // and you walk round it there, and no longer where it was
+    for (const at of [sofa, crate, capsule]) expect(clearAt(at.x, at.z, world.boxes, world.bounds)).toBe(false);
+    expect(clearAt(330, 70, venueWorld("den", canonOf(16)).boxes, world.bounds)).toBe(false);
+    expect(clearAt(330, 70, world.boxes, world.bounds)).toBe(true);
+  });
+
+  it("can be walked right up to when it stands cornerwise", () => {
+    // one square box round a turned sofa is three times the size of the sofa
+    const world = venueWorld("den", canonOf(16), moved({ sofa: { x: 220, z: -820, rot: 45 } }));
+    const sofa = thingIn(world, "sofa");
+    expect(world.arrangement.furniture).toHaveProperty("sofa");
+    const across = Math.SQRT1_2;
+    const behind = (out: number, along: number) => [sofa.x - (sofa.depth / 2 + out) * across + along * across, sofa.z - (sofa.depth / 2 + out) * across - along * across] as const;
+    for (const along of [-160, 0, 160]) {
+      expect(clearAt(...behind(20, along), world.boxes, world.bounds)).toBe(false);
+      expect(clearAt(...behind(260, along), world.boxes, world.bounds)).toBe(true);
+    }
+  });
+});
+
+describe("a table that is moved", () => {
+  /** where things on it are, measured from it */
+  const laid = (world: World, key: string) => {
+    const t = thingIn(world, key);
+    const from = (x: number, z: number, rot: number) => {
+      const a = (t.rot * Math.PI) / 180;
+      const [dx, dz] = [x - t.x, z - t.z];
+      return [dx * Math.cos(a) - dz * Math.sin(a), dx * Math.sin(a) + dz * Math.cos(a), rot - t.rot];
+    };
+    const pile = world.units.find((u) => u.furniture === "table")!;
+    return [from(pile.fx, pile.fz, pile.rot), ...pile.sleeves.map((s) => from(s.x, s.z, 0).slice(0, 2)), ...world.loci.filter((l) => l.on === key).map((l) => from(l.x, l.z, l.rot))].flat();
+  };
+
+  it.each([["den", "coffee-table", { x: -60, z: -620, rot: 20 }], ["library", "reading-table", { x: 60, z: -640, rot: 65 }]] as const)("takes its pile with it: %s", (id, key, to) => {
+    const canon = canonOf(144);
+    const [was, now] = [venueWorld(id, canon), venueWorld(id, canon, moved({ [key]: to }))];
+    expect(now.arrangement.furniture).toEqual({ [key]: to });
+    const [before, after] = [laid(was, key), laid(now, key)];
+    expect(before.length).toBeGreaterThan(70);
+    before.forEach((n, i) => expect(after[i]).toBeCloseTo(n, 4));
+    // and the scene is told what to hang on it
+    const pile = now.units.find((u) => u.furniture === "table")!;
+    expect(thingIn(now, key).carries).toEqual([pile.key]);
+    expect(now.units.filter((u) => u !== pile)).toEqual(was.units.filter((u) => u.key !== pile.key));
+  });
+
+  it("takes a piece somebody stood on it as well, and gives it back where it was", () => {
+    const canon = canonOf(16);
+    const eye = { x: 560, y: 0, z: 520 };
+    const put = placeAt(venueWorld("den", canon), { x: 640, y: -171, z: 175 }, { x: 0, y: 1, z: 0 }, eye, 2);
+    if (!put.ok) throw new Error(put.why);
+    expect(put.place).toMatchObject({ on: "coffee-table", mount: "stand", y: 171 });
+    const pieces = { [urlOf(2)]: put.place };
+    const [was, now] = [venueWorld("den", canon, moved({}, pieces)), venueWorld("den", canon, moved({ "coffee-table": { x: -60, z: -620, rot: 20 } }, pieces))];
+    expect(was.loci.at(-1)).toMatchObject({ entry: 2, on: "coffee-table", y: 171 - OUT.stand.height / 2, put: true });
+    // near where it was pointed at, and turned to whoever put it there
+    expect(Math.hypot(was.loci.at(-1)!.x - 640, was.loci.at(-1)!.z - 175)).toBeLessThan(45);
+    laid(was, "coffee-table").forEach((n, i) => expect(laid(now, "coffee-table")[i]).toBeCloseTo(n, 4));
+    expect(now.loci.at(-1)!.x).not.toBeCloseTo(was.loci.at(-1)!.x, 0);
+  });
+});
+
+describe("a piece with a place of its own", () => {
+  const canon = canonOf(16);
+  const world = venueWorld("den", canon);
+  const onWall: Place = { x: 1046, y: -60, z: 560, rot: -90, mount: "wall" };
+  const onFloor: Place = { x: -300, y: G.floorY, z: -300, rot: 30, mount: "stand" };
+  const everywhere = (w: World, entry: number) => [...w.units.flatMap((u) => u.sleeves.filter((s) => s.entry === entry).map((s) => s.key)), ...w.loci.filter((l) => l.entry === entry).map((l) => l.key)];
+
+  it("is there, and nowhere else", () => {
+    // the third is in the pile and in the bookcase, and the first is over the mantel
+    for (const entry of [3, 0, 1, 2]) {
+      expect(everywhere(world, entry).length).toBeGreaterThan(0);
+      for (const place of [onWall, onFloor]) {
+        const now = venueWorld("den", canon, moved({}, { [urlOf(entry)]: place }));
+        expect(everywhere(now, entry)).toEqual([`put-${entry}`]);
+        expect(now.loci.find((l) => l.entry === entry)).toMatchObject({ x: place.x, z: place.z, rot: place.rot, mount: place.mount, place: "where you put it", put: true, ...OUT_SIZE[place.mount] });
+        for (let other = 0; other < 16; other++) if (other !== entry) expect(everywhere(now, other)).toEqual(everywhere(world, other));
+      }
+    }
+  });
+  const OUT_SIZE = { wall: { width: OUT.wall.width, height: OUT.wall.height }, stand: { width: OUT.stand.width, height: OUT.stand.height } };
+
+  it("leaves a gap, and the shelf as it was: nothing closes up, and nothing else moves", () => {
+    const good = world.units.find((u) => u.accepts.weight === 2)!;
+    const all = Object.fromEntries(good.sleeves.map((s, i) => [urlOf(s.entry), { ...onFloor, x: -200 + i * 160, z: -700, rot: 0 }]));
+    const now = venueWorld("den", canon, moved({}, all));
+    const bare = now.units.find((u) => u.key === good.key)!;
+    expect(Object.keys(now.arrangement.pieces)).toHaveLength(good.sleeves.length);
+    expect({ ...bare, sleeves: good.sleeves }).toEqual(good);
+    expect(bare.sleeves).toEqual([]);
+    const first = { [urlOf(0)]: onFloor };
+    // take the picture down from over the mantel and the wall is bare: nobody else is hung there for you
+    expect(venueWorld("den", canon, moved({}, first)).loci.map((l) => l.key)).toEqual(["mantel-left", "mantel-right", "put-0"]);
+  });
+
+  it("is walked round if it is on the floor, and not if it is not", () => {
+    const stood = venueWorld("den", canon, moved({}, { [urlOf(0)]: onFloor }));
+    expect(clearAt(onFloor.x, onFloor.z, stood.boxes, stood.bounds)).toBe(false);
+    expect(venueWorld("den", canon, moved({}, { [urlOf(0)]: onWall })).boxes).toEqual(world.boxes);
+  });
+
+  it("is the same piece once it has been kept, though the draft of it had the link as it was pasted", () => {
+    const at = (url: string) => canonOf(3).map((e, i) => (i === 2 ? { ...e, work: { ...e.work, url } } : e));
+    const pasted = "https://youtu.be/dQw4w9WgXcQ?si=share";
+    for (const url of [pasted, "https://www.youtube.com/watch?v=dQw4w9WgXcQ"]) {
+      expect(venueWorld("den", at(url), moved({}, { [pasted]: onFloor })).loci.at(-1)).toMatchObject({ entry: 2, put: true });
+    }
+  });
+
+  it("is only one of two that have the same address", () => {
+    const twins = canonOf(6).map((e) => ({ ...e, work: { ...e.work, url: urlOf(0) } }));
+    const now = venueWorld("den", twins, moved({}, { [urlOf(0)]: onFloor }));
+    expect(now.loci.filter((l) => l.put)).toHaveLength(1);
+    for (let i = 0; i < 6; i++) expect(everywhere(now, i).length).toBeGreaterThan(0);
+  });
+
+  it("makes the same room whichever of them was put down first", () => {
+    // it is asked about with the one in your hands last, and built with it wherever it was in the list
+    const places = [[0, -300, -300], [5, 200, -700], [2, -150, -900]].map(([i, x, z]) => [urlOf(i!), { ...onFloor, x: x!, z: z! }] as const);
+    const [one, other] = [places, [...places].reverse()].map((list) => venueWorld("den", canon, moved({}, Object.fromEntries(list))));
+    expect(Object.keys(one!.arrangement.pieces)).toHaveLength(3);
+    expect(other!.boxes).toEqual(one!.boxes);
+  });
+
+  it("that is not in the canon today is nowhere, and has its place kept for it", () => {
+    const now = venueWorld("den", canon, moved({}, { "https://example.com/gone": onFloor }));
+    expect({ ...now, arrangement: NOTHING_MOVED }).toEqual(world);
+    expect(now.arrangement.pieces).toEqual({ "https://example.com/gone": onFloor });
+  });
+});
+
+describe("whether a thing will go there", () => {
+  const den = venueWorld("den", canonOf(16));
+  const why = (world: World, key: string, to: Stood, you?: { x: number; z: number }) => {
+    const answer = fits(world, key, to, you);
+    return answer.ok ? "yes" : answer.why;
+  };
+
+  it("says so in words you could put on the screen", () => {
+    expect(why(den, "sofa", { x: 240, z: -640, rot: 0 })).toBe("yes");
+    expect(why(den, "rug-2", { x: 560, z: 70, rot: 30 })).toBe("yes"); // under the coffee table, which is what a rug is for
+    expect(why(den, "sofa", { x: 1000, z: -300, rot: 0 })).toBe("there is a wall there");
+    expect(why(den, "rug-2", { x: 1000, z: -300, rot: 0 })).toBe("there is a wall there");
+    expect(why(den, "armchair", { x: 640, z: 70, rot: 0 })).toBe("the coffee table is there");
+    expect(why(den, "armchair", { x: 0, z: -1440, rot: 0 })).toBe("there is a bookcase there");
+    expect(why(den, "armchair", { x: -1003, z: -640, rot: 0 })).toBe("there is a wall there");
+    expect(why(den, "armchair", { x: -940, z: -640, rot: 90 })).toBe("the wireless and its table are there");
+    expect(why(den, "armchair", { x: 0, z: 650, rot: 180 })).toBe("that is across the door");
+    expect(why(den, "armchair", { x: 180, z: 440, rot: 180 })).toBe("that is where you come in");
+    expect(why(den, "sofa", { x: -60, z: -80, rot: 0 })).toBe("nobody could get to the ones that changed me");
+    expect(why(den, "clock", { x: 640, z: -760, rot: 90 })).toBe("it would hide the good shelf");
+    expect(why(den, "fireplace", { x: 0, z: 0, rot: 0 })).toBe("that does not move");
+    expect(why(den, "a hat", { x: 0, z: 0, rot: 0 })).toBe("that does not move");
+    for (const nowhere of [{ x: NaN, z: 0, rot: 0 }, { x: 0, z: Infinity, rot: 0 }, { x: 0, z: 0, rot: NaN }]) expect(why(den, "sofa", nowhere)).toBe("that is nowhere in the room");
+  });
+
+  it("does not put a piece you have stood on the floor under the sofa", () => {
+    const put = venueWorld("den", canonOf(16), moved({}, { [urlOf(1)]: { x: 240, y: 290, z: -640, rot: 0, mount: "stand" } }));
+    expect(why(put, "sofa", { x: 240, z: -640, rot: 0 })).toBe("there is a piece there");
+  });
+
+  it("minds what is standing on a thing as well as the thing", () => {
+    // the coffee table goes under a picture; the case at the back of the coffee table does not
+    const under = { x: 600, z: G.frontZ - 92, rot: 180 };
+    const picture: Place = { x: 725, y: G.floorY - 165 - OUT.wall.height / 2, z: G.frontZ - 4, rot: 180, mount: "wall" };
+    const stood: Place = { x: -125, y: G.floorY - 119, z: -68, rot: 0, mount: "stand", on: "coffee-table" };
+    const hung = venueWorld("den", canonOf(16), moved({}, { [urlOf(0)]: picture }));
+    const both = venueWorld("den", canonOf(16), moved({}, { [urlOf(0)]: picture, [urlOf(2)]: stood }));
+    expect(Object.keys(both.arrangement.pieces)).toHaveLength(2);
+    expect(why(hung, "coffee-table", under)).toBe("yes");
+    expect(why(both, "coffee-table", under)).toBe("there is a piece there");
+  });
+
+  it("does not cut the room in two, though you could see the bookcase over the top of it", () => {
+    // the capsule laid from the crate to the lamp table: the whole of the back of the room is behind it
+    expect(why(den, "capsule", { x: -60, z: -560, rot: 0 })).toBe("nobody could get to the ones that changed me");
+  });
+
+  it("does not shut you in, if it is told where you are", () => {
+    // the clock in the gap between the door and the sofa, with you the other side of it by the set
+    const [across, you] = [{ x: 0, z: 500, rot: 90 }, { x: 700, z: 350 }];
+    expect(why(den, "clock", across)).toBe("yes");
+    expect(why(den, "clock", across, { x: -300, z: 300 })).toBe("yes");
+    expect(why(den, "clock", across, you)).toBe("that would shut you in");
+    expect(walk(den)(you.x, you.z)).toBe(true);
+    expect(walk(venueWorld("den", canonOf(16), moved({ clock: across })))(you.x, you.z)).toBe(false);
+  });
+
+  it("goes to the wall when it is near one, with its back to it", () => {
+    const thing = thingIn(den, "console");
+    expect(sidle(den, "console", { x: 1050 - thing.depth / 2 - 50, z: 400, rot: 12 })).toEqual({ x: 1050 - thing.depth / 2 - 2, z: 400, rot: -90 });
+    expect(sidle(den, "console", { x: 300, z: 760 - 70, rot: 12 })).toMatchObject({ x: 300, rot: 180 });
+    // no nearer the corner than it is long, and not at all if it is out in the room
+    expect(sidle(den, "console", { x: 1030, z: 700, rot: 0 }).z + thing.width / 2).toBeLessThanOrEqual(760);
+    const out = { x: 0, z: -300, rot: 33 };
+    expect(sidle(den, "console", out)).toBe(out);
+    // the library's walls are books
+    const library = venueWorld("library", canonOf(16));
+    const clock = thingIn(library, "clock");
+    const back = sidle(library, "clock", { x: -900, z: 100, rot: 0 });
+    expect(back).toMatchObject({ x: -1050 + 106 + clock.depth / 2 + 2, rot: 90 });
+    expect(fits(library, "clock", back)).toEqual({ ok: true });
+    expect(sidle(den, "rug-2", { x: -760, z: -300, rot: 4 })).toEqual({ x: -760, z: -300, rot: 4 });
+  });
+});
+
+describe("pointing at somewhere to put a piece", () => {
+  const canon = canonOf(16);
+  const den = venueWorld("den", canon);
+  const eye = { x: -20, y: 0, z: 285 };
+  /** the scene's axes: up is up */
+  const put = (world: World, at: [number, number, number], normal: [number, number, number], from = eye, moving = 2) =>
+    placeAt(world, { x: at[0], y: at[1], z: at[2] }, { x: normal[0], y: normal[1], z: normal[2] }, from, moving);
+  const placed = (...args: Parameters<typeof put>) => {
+    const answer = put(...args);
+    if (!answer.ok) throw new Error(answer.why);
+    return answer.place;
+  };
+  const refused = (...args: Parameters<typeof put>) => {
+    const answer = put(...args);
+    return answer.ok ? "yes" : answer.why;
+  };
+  const FLOOR = -G.floorY;
+
+  it("stands it on the floor, turned to whoever put it there", () => {
+    const place = placed(den, [-300, FLOOR, -300], [0, 1, 0]);
+    expect(place).toEqual({ x: -300, y: G.floorY, z: -300, rot: expect.closeTo((Math.atan2(280, 585) * 180) / Math.PI, 1), mount: "stand" });
+    // and where the answer says is where the room puts it
+    const locus = venueWorld("den", canon, moved({}, { [urlOf(2)]: place })).loci.at(-1)!;
+    expect(locus).toMatchObject({ entry: 2, x: -300, z: -300, y: G.floorY - OUT.stand.height / 2, mount: "stand", width: 110, height: 150 });
+    // pointed at right in the corner, it comes in as far as it must
+    const corner = placed(den, [1049, FLOOR, 755], [0, 1, 0]);
+    const { dx, dz } = reach(OUT.stand.width, OUT.stand.depth, corner.rot);
+    expect(corner.x + dx).toBeLessThan(1050);
+    expect(corner.z + dz).toBeLessThan(760);
+  });
+
+  it("stands it on a table, a mantel or the capsule, and measures it from there", () => {
+    const { x, z } = thingIn(den, "coffee-table");
+    expect(placed(den, [x, 119 + FLOOR, z + 105], [0, 1, 0])).toMatchObject({ on: "coffee-table", mount: "stand", y: G.floorY - 119 });
+    const mantel = placed(den, [-895, 225 + FLOOR, 0], [0, 1, 0]);
+    expect(mantel).toMatchObject({ on: "fireplace", mount: "stand", y: G.floorY - 225 });
+    // there is not the depth on a mantel to turn it to you
+    expect(Math.abs(mantel.rot)).toBeLessThan(45);
+    expect(placed(den, [den.capsule.fx, den.capsule.height + FLOOR, den.capsule.fz], [0, 1, 0])).toMatchObject({ on: "capsule" });
+    // off the end of the table is brought back on to it
+    const end = placed(den, [x, 119 + FLOOR, z + 164], [0, 1, 0]);
+    expect(Math.abs(end.x) + OUT.stand.depth / 2).toBeLessThanOrEqual(330 / 2);
+  });
+
+  it("hangs it on a wall at the height pointed at, square to it", () => {
+    expect(placed(den, [1050, 60, 600], [-1, 0, 0])).toEqual({ x: 1046, y: -60, z: 600, rot: -90, mount: "wall" });
+    expect(placed(den, [-1050, 60, -400], [1, 0, 0])).toMatchObject({ x: -1046, z: -400, rot: 90 });
+    expect(placed(den, [-500, 100, 760], [0, 0, -1])).toMatchObject({ x: -500, z: 756, rot: 180 });
+    // too near the floor or the ceiling is brought to where a picture would be
+    expect(placed(den, [1050, FLOOR + 10, 600], [-1, 0, 0]).y).toBe(G.floorY - 165 - OUT.wall.height / 2);
+    expect(placed(den, [1050, 298, 600], [-1, 0, 0]).y).toBe(G.ceilY + 30 + OUT.wall.height / 2);
+    // the chimney breast is a wall like any other, once the picture is down from it
+    const { hearth } = den;
+    const over = [hearth!.fx, 60, hearth!.fz] as [number, number, number];
+    expect(refused(den, over, [1, 0, 0])).toBe("there is a piece there already");
+    expect(placed(den, over, [1, 0, 0], eye, 0)).toMatchObject({ mount: "wall", rot: 90 });
+  });
+
+  it("will not, and says why", () => {
+    expect(refused(den, [-300, 299, -300], [0, -1, 0])).toBe("nothing would stay up there");
+    expect(refused(den, [330, 150 + FLOOR, 70], [0, 0.7, 0.7])).toBe("it would slide off that");
+    expect(refused(den, [330, 100 + FLOOR, 70], [0, 1, 0])).toBe("it would not stand up on the sofa");
+    expect(refused(den, [960, 214 + FLOOR, 200], [0, 1, 0])).toBe("it would be in front of the picture");
+    expect(refused(den, [640, 119 + FLOOR, 70], [0, 1, 0])).toBe("the pile is there");
+    expect(refused(den, [640, 40 + FLOOR, 160], [0, 1, 0])).toBe("there is no room for it under there");
+    expect(refused(den, [0, FLOOR, 660], [0, 1, 0])).toBe("that is across the door");
+    expect(refused(den, [eye.x, FLOOR, eye.z - 60], [0, 1, 0])).toBe("that is where you come in");
+    expect(refused(den, [-300, FLOOR, -260], [0, 1, 0], { x: -300, y: 0, z: -200 })).toBe("you are standing there");
+    const { window: win } = den.home!;
+    expect(refused(den, [win.x + 60, -win.y, G.backZ], [0, 0, 1])).toBe("the window is there");
+    expect(refused(den, [60, 60, G.frontZ], [0, 0, -1])).toBe("the door is there");
+    expect(refused(den, [0, 60, G.backZ], [0, 0, 1])).toBe("there is a bookcase there");
+    expect(refused(den, [1050, -60, 70], [-1, 0, 0])).toBe("the set is there");
+    expect(refused(den, [560, 0, -1395], [0, 0, 1])).toMatch(/^there is no (wall there to hang it on|hanging it on )/);
+    expect(refused(den, [NaN, 0, 0], [0, 1, 0])).toBe("that is nowhere in the room");
+    expect(refused(den, [0, 0, 0], [NaN, 1, 0])).toBe("that is nowhere in the room");
+  });
+
+  it("does not trip over the piece in your hands", () => {
+    const at = [-300, FLOOR, -300] as [number, number, number];
+    const first = placed(den, at, [0, 1, 0]);
+    const now = venueWorld("den", canon, moved({}, { [urlOf(2)]: first }));
+    expect(refused(now, at, [0, 1, 0], eye, 5)).toBe("there is a piece there already");
+    expect(placed(now, [-310, FLOOR, -300], [0, 1, 0])).toMatchObject({ x: -310 });
+  });
+
+  it("knows a tall building from a low one, and a building with no fire from one with", () => {
+    const library = venueWorld("library", canon);
+    const high = placed(library, [-500, 500, 760], [0, 0, -1], { x: -44, y: 0, z: 400 });
+    expect(high.y).toBe(-500);
+    expect(refused(library, [-1050, 60, 320], [1, 0, 0])).toBe("there is a wall of books there");
+    for (const v of VENUES) {
+      const world = venueWorld(v.id, canon);
+      const from = { x: world.start.x, y: 0, z: world.start.z };
+      let hung = 0;
+      for (let z = -1500; z < 700; z += 50) for (const side of [-1, 1]) if (put(world, [side * G.roomX, 60, z], [-side, 0, 0], from).ok) hung++;
+      expect(hung, v.id).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe("an arrangement read back", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const readBack = (handle: string, venue: string, kept: unknown): Arrangement => {
+    const text = typeof kept === "string" ? kept : JSON.stringify(kept);
+    vi.stubGlobal("window", { localStorage: { getItem: () => text, setItem() {}, removeItem() {} } });
+    return loadArrangement(handle, venue);
+  };
+
+  it("full of rubbish opens the room as it should be", () => {
+    const rubbish: unknown[] = [
+      "", "{", "null", "[]", "7", { furniture: 4, pieces: "x" },
+      { furniture: { sofa: null, armchair: { x: "0", z: 0, rot: 0 }, clock: { x: 0 }, capsule: [] }, pieces: { [urlOf(1)]: { x: 0, y: 290, z: -300, rot: 0, mount: "ceiling" }, [urlOf(2)]: 3 } },
+      '{"furniture":{"sofa":{"x":1e999,"z":0,"rot":0},"crate":{"x":0,"z":-1e999,"rot":0}},"pieces":{"https://example.com/1":{"x":0,"y":1e999,"z":0,"rot":0,"mount":"wall"}}}',
+      { furniture: { sofa: { x: 90000, z: 0, rot: 0 }, "rug-0": { x: 1040, z: 0, rot: 0 } }, pieces: { [urlOf(1)]: { x: 0, y: 290, z: 40000, rot: 0, mount: "stand" }, [urlOf(2)]: { x: 0, y: -60, z: 0, rot: 0, mount: "wall" }, [urlOf(3)]: { x: 0, y: 0, z: -300, rot: 0, mount: "stand" } } },
+      { furniture: { board: { x: 0, z: 0, rot: 0 }, set: { x: 0, z: -300, rot: 0 }, fireplace: { x: 300, z: -500, rot: 0 }, "rack-left": { x: 0, z: -300, rot: 0 } }, pieces: { [urlOf(4)]: { x: 0, y: 40, z: 0, rot: 0, mount: "stand", on: "side-table" } } },
+    ];
+    for (const v of VENUES) {
+      const home = venueWorld(v.id, canonOf(16));
+      rubbish.forEach((kept, i) => {
+        const world = venueWorld(v.id, canonOf(16), readBack("wren", v.id, kept));
+        // a key this building has none of is remembered; nothing in the room is any different for it
+        expect({ ...world, arrangement: NOTHING_MOVED }, `${v.id} ${i}`).toEqual(home);
+      });
+    }
+  });
+
+  it("that says not-a-number straight to the room does not get far either", () => {
+    const home = venueWorld("den", canonOf(16));
+    const bad = moved({ sofa: { x: NaN, z: 0, rot: 0 }, crate: { x: 0, z: 0, rot: Infinity } }, { [urlOf(1)]: { x: 0, y: NaN, z: 0, rot: 0, mount: "stand" }, [urlOf(2)]: { x: NaN, y: 0, z: 0, rot: 0, mount: "wall" } });
+    expect(venueWorld("den", canonOf(16), bad)).toEqual(home);
+  });
+
+  it("with two things in one spot has the first there, and the second where it came", () => {
+    const spot = { x: 240, z: -640, rot: 0 };
+    const world = venueWorld("den", canonOf(16), moved({ sofa: spot, armchair: spot }));
+    expect(world.arrangement.furniture).toEqual({ sofa: spot });
+    expect(thingIn(world, "armchair")).toEqual(thingIn(venueWorld("den", canonOf(16)), "armchair"));
+    const place: Place = { x: -300, y: G.floorY, z: -300, rot: 0, mount: "stand" };
+    const two = venueWorld("den", canonOf(16), moved({}, { [urlOf(2)]: place, [urlOf(5)]: place }));
+    expect(two.arrangement.pieces).toEqual({ [urlOf(2)]: place });
+    expect(two.units.flatMap((u) => u.sleeves).some((s) => s.entry === 5)).toBe(true);
+  });
+
+  it("lets two things have changed places, though each is in the way of the other", () => {
+    const den = venueWorld("den", canonOf(16));
+    const [a, b] = [thingIn(den, "plant-sofa"), thingIn(den, "side-table")];
+    const swapped = { "plant-sofa": { x: b.x, z: b.z, rot: 0 }, "side-table": { x: a.x, z: a.z, rot: 0 } };
+    expect(fits(den, "plant-sofa", swapped["plant-sofa"]).ok).toBe(false);
+    expect(venueWorld("den", canonOf(16), moved(swapped)).arrangement.furniture).toEqual(swapped);
+  });
+
+  it("undoes only what it must: what walls the bookcase off, and not the rest", () => {
+    const across = { x: -60, z: -80, rot: 0 };
+    const clock = { x: 560, z: -1500, rot: 0 };
+    const world = venueWorld("den", canonOf(16), moved({ clock, sofa: across }));
+    expect(fits(venueWorld("den", canonOf(16)), "sofa", across)).toEqual({ ok: false, why: "nobody could get to the ones that changed me" });
+    expect(Object.keys(world.arrangement.furniture)).toEqual(["clock"]);
+    // a fence of pieces across the room is let down as far as you can get past it
+    const fence = Object.fromEntries(Array.from({ length: 16 }, (_, i) => [urlOf(i), { x: -980 + i * 130, y: G.floorY, z: -330, rot: 0, mount: "stand" as const }]));
+    const fenced = venueWorld("den", canonOf(16), moved({}, fence));
+    expect(Object.keys(fenced.arrangement.pieces).length).toBeGreaterThan(3);
+    expect(allThere(fenced)).toEqual([]);
+    // and the ones that went back are on their shelves
+    for (let i = 0; i < 16; i++) expect(fenced.units.some((u) => u.sleeves.some((s) => s.entry === i)) || fenced.loci.some((l) => l.entry === i), `piece ${i}`).toBe(true);
+  });
+
+  it("gives back the arrangement it honoured, which it then honours whole", () => {
+    const world = venueWorld("den", canonOf(16), moved({ sofa: { x: 240, z: -640, rot: 0 }, armchair: { x: 240, z: -640, rot: 0 }, "a-hat": { x: 0, z: 0, rot: 0 } }));
+    const again = venueWorld("den", canonOf(16), world.arrangement);
+    expect(again).toEqual(world);
+    expect(again.arrangement.furniture).toEqual({ sofa: { x: 240, z: -640, rot: 0 }, "a-hat": { x: 0, z: 0, rot: 0 } });
+  });
+});
+
+/**
+ * Everything you came for that you cannot walk up to, by the slow way round.
+ * On a screen of any shape you can get to where you would look at it from; on
+ * the shapes people have, that is not the far end of the room either.
+ */
+function allThere(world: World, odd = 1): string[] {
+  const there = walk(world);
+  const trouble: string[] = [];
+  for (const face of facesOf(world)) {
+    // right up to it, and not only to where it can be seen from over the top of something
+    const [sin, cos] = [Math.sin((face.rot * Math.PI) / 180), Math.cos((face.rot * Math.PI) / 180)];
+    const front = (x: number, z: number, hurry: boolean) => Math.hypot(x, z) <= 450 && (face.furniture === "table" || x * sin + z * cos > 0) && there(face.fx + x, face.fz + z, hurry);
+    // nearly always the first few it tries; looked for between them before it is given up on
+    const close = [30, 5].some((step) => {
+      for (let x = -450; x <= 450; x += step) for (let z = -450; z <= 450; z += step) if (front(x, z, step > 5)) return true;
+      return false;
+    });
+    if (!close) trouble.push(`right up to ${face.label}`);
+    for (const aspect of [16 / 9, 4 / 3, 3 / 4, 390 / 844, odd]) {
+      const at = viewpointFor(face, world, aspect);
+      if (!there(at.x, at.z)) trouble.push(`${face.label} at ${aspect.toFixed(2)}`);
+      else if (aspect !== odd && Math.hypot(at.x - face.fx, at.z - face.fz) > 1250) trouble.push(`${face.label} is miles off at ${aspect.toFixed(2)}`);
+    }
+  }
+  return trouble;
+}
+
+/* Somebody with all evening and no sense, moving things about at random. As
+   many of them as the machine has time for: this many every time the tests are
+   run, and as many more as ROOMS says. */
+const ROOMS = Number(process.env["ROOMS"] ?? 4);
+
+describe("a room arranged by somebody with no sense at all", () => {
+  it.each(VENUES.map((v) => v.id))("never shuts anybody in, or anything off: %s", async (id) => {
+    const rnd = rolls(hash(id) + Number(process.env["SEED"] ?? 0));
+    const some = <T,>(list: readonly T[]) => list[Math.floor(rnd() * list.length)]!;
+    let [asked, allowed] = [0, 0];
+    for (let r = 0; r < ROOMS; r++) {
+      // a breath between rooms: a long evening of this and the test runner thinks it has died
+      await new Promise((resolve) => setTimeout(resolve));
+      const n = some([0, 1, 5, 16, 60, 144]);
+      const canon = canonOf(n);
+      let world = venueWorld(id, canon);
+      let there = walk(world);
+      let you = { x: world.start.x, z: world.start.z };
+      for (let turn = 0; turn < 120; turn++) {
+        // walked about in between
+        for (let i = 0; i < 6; i++) {
+          const to = { x: -950 + rnd() * 1900, z: -1460 + rnd() * 2120 };
+          if (there(to.x, to.z, true)) you = to;
+        }
+        let next: Arrangement;
+        asked++;
+        if (n && rnd() < 0.4) {
+          const entry = Math.floor(rnd() * Math.min(n, 40));
+          const put = placeAt(world, { x: -1045 + rnd() * 2090, y: -G.floorY, z: -1550 + rnd() * 2300 }, { x: 0, y: 1, z: 0 }, { ...you, y: 0 }, entry);
+          if (!put.ok) continue;
+          next = { ...world.arrangement, pieces: { ...world.arrangement.pieces, [urlOf(entry)]: put.place } };
+        } else {
+          const { key } = some(world.movable);
+          // half the time right in front of something, where it does most harm
+          const face = some(facesOf(world));
+          const t = (face.rot * Math.PI) / 180;
+          const [out, along] = [60 + rnd() * 350, (rnd() - 0.5) * face.width];
+          const rot = rnd() < 0.5 ? Math.floor(rnd() * 4) * 90 : Math.round(rnd() * 360);
+          const spot =
+            rnd() < 0.5
+              ? { x: face.fx + Math.sin(t) * out + Math.cos(t) * along, z: face.fz + Math.cos(t) * out - Math.sin(t) * along, rot }
+              : { x: -1040 + rnd() * 2080, z: -1550 + rnd() * 2300, rot };
+          const to = rnd() < 0.3 ? sidle(world, key, spot) : spot;
+          if (!fits(world, key, to, you).ok) continue;
+          next = { ...world.arrangement, furniture: { ...world.arrangement.furniture, [key]: to } };
+        }
+        allowed++;
+        world = venueWorld(id, canon, next);
+        there = walk(world);
+        const what = `${id}, ${n} pieces: ${JSON.stringify(next)}`;
+        // what it let you do is what it does
+        expect(world.arrangement, what).toEqual(next);
+        expect(allThere(world, 0.45 + rnd() * 1.9), what).toEqual([]);
+        // everything is somewhere, once if it was put there
+        for (const name of Object.keys(next.pieces)) {
+          const entry = canon.findIndex((e) => e.work.url === name);
+          expect(world.loci.filter((l) => l.entry === entry)).toHaveLength(1);
+          expect(world.units.some((u) => u.sleeves.some((s) => s.entry === entry))).toBe(false);
+        }
+        // you are where you were, or have been moved off the thing that is there now, and can still get to the door
+        const [x, z] = standAt(you.x, you.z, world.boxes, world.bounds, world.start);
+        expect(there(x, z), `${what} from ${you.x}, ${you.z}`).toBe(true);
+        if (clearAt(you.x, you.z, world.boxes, world.bounds)) expect([x, z]).toEqual([you.x, you.z]);
+        else you = { x, z };
+      }
+    }
+    expect(allowed, `of ${asked}`).toBeGreaterThan(ROOMS * 20);
+  }, 60_000 + ROOMS * 5_000);
+});
+
+describe("where you are stood after something has been put down on you", () => {
+  it("is somewhere you can get out of", () => {
+    // a corner closed off by two long boxes: the nearest clear floor is inside it
+    const bounds = { xMin: -955, xMax: 955, zMin: -1465, zMax: 665 };
+    const boxes = [{ x0: 500, x1: 560, z0: -1560, z1: -900 }, { x0: 500, x1: 1050, z0: -960, z1: -900 }];
+    const start = { x: 0, z: 520 };
+    const inside = standAt(640, -1200, boxes, bounds);
+    expect(inside[0]).toBeGreaterThan(560);
+    const out = standAt(640, -1200, boxes, bounds, start);
+    expect(clearAt(out[0], out[1], boxes, bounds)).toBe(true);
+    expect(out[0] < 500 || out[1] > -900).toBe(true);
+    // and where you are if there is nothing the matter with it
+    expect(standAt(0, 0, boxes, bounds, start)).toEqual([0, 0]);
+  });
+});
+
+describe("carrying something about", () => {
+  /** milliseconds for one: the middle of a great many, since a machine doing something else now and then is not what is being asked */
+  const each = (times: number[]) => [...times].sort((a, b) => a - b)[Math.floor(times.length / 2)]!;
+
+  it("asks whether it fits quickly enough to ask on every frame of the fullest room", () => {
+    const rnd = rolls(9);
+    for (const v of VENUES) {
+      const canon = canonOf(144);
+      // and forty of them stood about on the floor, which is more than anybody has floor for
+      let world = venueWorld(v.id, canon);
+      for (let tries = 0; tries < 400 && Object.keys(world.arrangement.pieces).length < 40; tries++) {
+        const entry = Object.keys(world.arrangement.pieces).length;
+        const put = placeAt(world, { x: -1040 + rnd() * 2080, y: -G.floorY, z: -1550 + rnd() * 2300 }, { x: 0, y: 1, z: 0 }, { ...world.start, y: 0 }, entry);
+        if (put.ok) world = venueWorld(v.id, canon, { ...world.arrangement, pieces: { ...world.arrangement.pieces, [urlOf(entry)]: put.place } });
+      }
+      expect(Object.keys(world.arrangement.pieces).length, v.id).toBeGreaterThan(25);
+      for (const room of [venueWorld(v.id, canon), world]) {
+        // only the ones it has to go the whole way round the room to answer
+        const long: number[] = [];
+        for (let i = 0; i < 4000 && long.length < 150; i++) {
+          const { key } = room.movable[Math.floor(rnd() * room.movable.length)]!;
+          const to = { x: -1000 + rnd() * 2000, z: -1500 + rnd() * 2200, rot: Math.floor(rnd() * 24) * 15 };
+          const from = performance.now();
+          const answer = fits(room, key, to);
+          const took = performance.now() - from;
+          if (answer.ok || /^nobody|^it would hide/.test(answer.why)) long.push(took);
+        }
+        expect(long.length, v.id).toBeGreaterThan(5);
+        // half a millisecond or so where this was written; sixteen is a frame, and there is the frame to draw as well
+        expect(each(long), v.id).toBeLessThan(5);
+      }
+    }
+  }, 60_000);
 });

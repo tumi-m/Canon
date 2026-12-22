@@ -1,3 +1,4 @@
+import { NOTHING_MOVED, pieceKey, type Arrangement, type Place, type Stood } from "@/lib/arrange";
 import type { Entry, Weight } from "@/lib/schema";
 
 /**
@@ -228,8 +229,8 @@ export type Home = {
   readonly window: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
   /** the door in the front wall you came in by */
   readonly door: { readonly x: number; readonly width: number; readonly height: number };
-  /** where the rugs lie */
-  readonly rugs: readonly { x: number; z: number; width: number; depth: number }[];
+  /** where the rugs lie, and how one that has been moved is turned */
+  readonly rugs: readonly { x: number; z: number; width: number; depth: number; rot?: number }[];
 };
 
 /**
@@ -252,7 +253,37 @@ export type Locus = {
   readonly mount: "wall" | "stand";
   /** the place it belongs to, for the badge */
   readonly place: string;
+  /** somebody put it here: the case on a stand, or in a slim frame, and not one of the gilt ones the room came with */
+  readonly put?: true;
+  /** the thing it stands on, by its key, if that is not the floor. x, y, z and rot are still the room's */
+  readonly on?: string;
 };
+
+/** The part of a thing that is level, how high off the floor, and where it is from the thing's own middle. */
+export type Top = { readonly high: number; readonly x: number; readonly z: number; readonly width: number; readonly depth: number };
+
+/** Anything standing in the room: its footprint, turned by rot, and how far up it goes. */
+export type Thing = Stood & {
+  readonly key: string;
+  readonly label: string;
+  readonly width: number;
+  readonly depth: number;
+  readonly height: number;
+  /** how far off the floor it starts, for what hangs */
+  readonly from?: number;
+  /** it lies on the floor, and things stand on it */
+  readonly flat?: true;
+  /** part of the building, or bolted to it */
+  readonly built?: true;
+  /** where a piece can be stood on it, if one can */
+  readonly top?: Top;
+  /** the shelves (by unit key) and the pieces (by locus key) that go where it goes */
+  readonly carries: readonly string[];
+  /** what of it you walk into */
+  readonly boxes: readonly Box[];
+};
+/** Something you can pick up and stand somewhere else. */
+export type Movable = Thing & { readonly built?: undefined };
 
 export type World = {
   readonly sections: readonly Section[];
@@ -278,7 +309,27 @@ export type World = {
   readonly start: Pose;
   /** the roof, where this building's is not G.ceilY */
   readonly ceiling?: number;
+  /** everything on the floor and what is built in, where it is now */
+  readonly things: readonly Thing[];
+  /** the ones of those you can move */
+  readonly movable: readonly Movable[];
+  /**
+   * As much of the arrangement as there was room for. Make the next one out of
+   * this and not out of what was read back: a thing that was refused its place
+   * would otherwise go there by itself the day the way was clear.
+   */
+  readonly arrangement: Arrangement;
+  /**
+   * What cannot be got to or seen as the room stands, by key. Nothing, in any
+   * building as it comes. But a shelf that has had forty more pieces put on it
+   * is looked at from further off, and there may be a chair there by now: that
+   * is not a reason to refuse everything else in the room a new place.
+   */
+  readonly already: ReadonlyMap<string, Shut["how"]>;
 };
+
+/** The room before anybody touched it. */
+type AsItCame = Omit<World, "things" | "movable" | "arrangement" | "already">;
 
 export function hash(input: string): number {
   let h = 2166136261;
@@ -469,16 +520,14 @@ export function reach(width: number, depth: number, rot: number): { dx: number; 
   return { dx: (width / 2) * c + (depth / 2) * s, dz: (width / 2) * s + (depth / 2) * c };
 }
 
-export function buildWorld(
+/** The room as it comes: buildWorld, further down, is this with everything where it has been put since. */
+function asItCame(
   entries: readonly Entry[],
-  shelfNames?: readonly string[],
-  /** a home with furniture in it, or one of the buildings nobody lives in */
-  furnished = true,
-  /** what else stands on the floor in those: rows of seats, a rack */
-  standing: readonly Standing[] = [],
-  /** where this building puts things, where that is not where the den puts them */
-  plan: Plan = {},
-): World {
+  shelfNames: readonly string[] | undefined,
+  furnished: boolean,
+  standing: readonly Standing[],
+  plan: Plan,
+): AsItCame {
   const sections = sectionsFor(entries, shelfNames);
   const units: Unit[] = [];
   const boxes: Box[] = [];
@@ -701,16 +750,20 @@ export function clearAt(x: number, z: number, boxes: readonly Box[], bounds: Wor
 /**
  * The nearest place to stand. Sliding out of the furniture is nearly always
  * enough; between two pieces too close to stand between, each only pushes you
- * into the other, and the nearest place is somewhere outside both.
+ * into the other, and the nearest place is somewhere outside both. Told where
+ * you came in, it is also somewhere you can get back there from: a sofa put
+ * down across a corner with you in it leaves you on the outside of it.
  */
-export function standAt(x: number, z: number, boxes: readonly Box[], bounds: World["bounds"]): [number, number] {
+export function standAt(x: number, z: number, boxes: readonly Box[], bounds: World["bounds"], start?: { x: number; z: number }): [number, number] {
   const slid = collide(x, z, boxes, bounds);
-  if (clearAt(slid[0], slid[1], boxes, bounds)) return slid;
+  const open = { boxes, bounds, start: start! };
+  const free = (px: number, pz: number) => clearAt(px, pz, boxes, bounds) && (!start || groundOf(open)(px, pz) || groundOf(open, "squeezed")(px, pz));
+  if (free(slid[0], slid[1])) return slid;
   for (let out = 20; out < 2000; out += 20) {
     for (let i = 0; i < 16; i++) {
       const turn = (i * Math.PI) / 8;
       const [px, pz] = [x + Math.cos(turn) * out, z + Math.sin(turn) * out];
-      if (clearAt(px, pz, boxes, bounds)) return [px, pz];
+      if (free(px, pz)) return [px, pz];
     }
   }
   return slid;
@@ -855,7 +908,8 @@ const ARM = 830;
  */
 export function viewpointFor(
   unit: Face,
-  world: Pick<World, "boxes" | "bounds">,
+  /** given where you come in as well, it never stands you in a gap there is no way into: nor, once there, out of */
+  world: Pick<World, "boxes" | "bounds"> & Partial<Pick<World, "start">>,
   /** the view's width over its height */
   aspect = 16 / 9,
   /** the camera's vertical field of view, in degrees */
@@ -875,16 +929,18 @@ export function viewpointFor(
   // a crate is shallow and you look down into it; a bookcase is deep
   const back = fit + (unit.furniture === "crate" ? 40 : 75);
   const spot = (out: number) => [unit.fx + Math.sin(theta) * out, unit.fz + Math.cos(theta) * out] as const;
-  const free = (out: number) => clearAt(...spot(out), world.boxes, world.bounds);
+  const ground = world.start && groundOf({ ...world, start: world.start });
+  const stands = (x: number, z: number) => clearAt(x, z, world.boxes, world.bounds) && (!ground || ground(x, z));
+  const free = (out: number) => stands(...spot(out));
   // nearer, as long as it all still fits: in front of the seats beats looking over them
   const least = whole * 0.94; // a face is counted with a little air round it
   let near = back;
   while (near > least && !free(near)) near -= 4;
   let [x, z] = near > least ? spot(near) : collide(...spot(back), world.boxes, world.bounds);
-  for (let out = back; !clearAt(x, z, world.boxes, world.bounds); out += 20) {
+  for (let out = back; !stands(x, z); out += 20) {
     // nowhere along the line of it: then the nearest place there is
     if (out > back + 1600) {
-      [x, z] = standAt(...spot(back), world.boxes, world.bounds);
+      [x, z] = standAt(...spot(back), world.boxes, world.bounds, world.start);
       break;
     }
     [x, z] = spot(out);
@@ -895,4 +951,840 @@ export function viewpointFor(
   // +y is down in this model, and a positive pitch looks up
   const pitch = (Math.atan2(-unit.fy, Math.hypot(dx, dz)) * 180) / Math.PI;
   return { x, z, yaw, pitch: Math.max(-42, Math.min(42, pitch)) };
+}
+
+/* ====================================================================
+   Moving things about
+
+   Everything above is the room as it comes. From here on is what somebody
+   has done to it since: what can be moved, whether it can stand where they
+   want it, and where a piece goes that is not on its shelf. The rule under
+   all of it is that a room can be arranged badly but not broken. From where
+   you come in you can always walk to every shelf, the set, the capsule and
+   the noticeboard, and see them when you get there.
+   ==================================================================== */
+
+type Point = { readonly x: number; readonly z: number };
+/** A footprint: across its front, back to front, and the way that front is turned. */
+type Rect = Stood & { readonly width: number; readonly depth: number };
+
+const turnOf = (rot: number) => {
+  const t = (rot * Math.PI) / 180;
+  return [Math.cos(t), Math.sin(t)] as const;
+};
+/** A place measured from the middle of a thing, in the room. */
+function outOf(thing: Stood, x: number, z: number): Point {
+  const [cos, sin] = turnOf(thing.rot);
+  return { x: thing.x + x * cos + z * sin, z: thing.z - x * sin + z * cos };
+}
+/** And the other way about. */
+function into(thing: Stood, x: number, z: number): Point {
+  const [cos, sin] = turnOf(thing.rot);
+  const [dx, dz] = [x - thing.x, z - thing.z];
+  return { x: dx * cos - dz * sin, z: dx * sin + dz * cos };
+}
+
+/** Is one standing in the other? Pushed up against it is not in it. */
+function overlaps(a: Rect, b: Rect): boolean {
+  const [dx, dz] = [b.x - a.x, b.z - a.z];
+  if (Math.hypot(dx, dz) >= (Math.hypot(a.width, a.depth) + Math.hypot(b.width, b.depth)) / 2) return false;
+  const [[ac, as], [bc, bs]] = [turnOf(a.rot), turnOf(b.rot)];
+  for (const [x, z] of [[ac, -as], [as, ac], [bc, -bs], [bs, bc]] as const) {
+    const half =
+      Math.abs(ac * x - as * z) * a.width + Math.abs(as * x + ac * z) * a.depth + Math.abs(bc * x - bs * z) * b.width + Math.abs(bs * x + bc * z) * b.depth;
+    if (Math.abs(dx * x + dz * z) > half / 2 - 1) return false;
+  }
+  return true;
+}
+
+/** Is all of it inside the four walls? Not a number is nowhere, and so not inside anything. */
+function indoors(r: Rect): boolean {
+  const { dx, dz } = reach(r.width, r.depth, r.rot);
+  return r.x - dx >= -G.roomX - 0.5 && r.x + dx <= G.roomX + 0.5 && r.z - dz >= G.backZ - 0.5 && r.z + dz <= G.frontZ + 0.5;
+}
+
+/* ---------- where you can walk ---------- */
+
+/**
+ * Everywhere you can walk to from where you come in, asked of a place.
+ *
+ * The floor in squares fifteen across, and a flood from the door. A square is
+ * a good deal smaller than the least of the furniture with you beside it, so
+ * two corners that are both clear have a clear step between them, and nothing
+ * is ever called reachable that is not. The other way about it is strict: you
+ * go through with a hand's breadth to spare, because a gap that is only just
+ * as wide as you are is one you could spend all evening trying to line up with.
+ */
+const CAREFUL = { pace: 15, spare: 6 } as const;
+/** The same by somebody who squeezes: to tell whether you, who are standing there, could have got there. */
+const SQUEEZED = { pace: 5, spare: 0 } as const;
+type Ground = (x: number, z: number) => boolean;
+const grounds = { careful: new WeakMap<readonly Box[], Ground>(), squeezed: new WeakMap<readonly Box[], Ground>() };
+
+function groundOf({ boxes, bounds, start }: { boxes: readonly Box[]; bounds: World["bounds"]; start: Point }, how: keyof typeof grounds = "careful"): Ground {
+  const known = grounds[how].get(boxes);
+  if (known) return known;
+  const { pace, spare } = how === "careful" ? CAREFUL : SQUEEZED;
+  const r = G.radius + spare;
+  // laid out from where you come in, so that you come in on a corner of it, with a row to spare all round that nobody can stand on
+  const x0 = start.x - (Math.floor((start.x - bounds.xMin) / pace) + 1) * pace;
+  const z0 = start.z - (Math.floor((start.z - bounds.zMin) / pace) + 1) * pace;
+  const across = Math.floor((bounds.xMax - x0) / pace) + 2;
+  const down = Math.floor((bounds.zMax - z0) / pace) + 2;
+  /** 0 not been to, 1 in the furniture or the wall, 2 been to */
+  const floor = new Uint8Array(across * down);
+  floor.fill(1, 0, across).fill(1, across * (down - 1));
+  for (let j = 1; j < down; j++) floor[j * across - 1] = floor[j * across] = 1;
+  for (const b of boxes) {
+    const from = Math.max(0, Math.floor((b.x0 - r - x0) / pace) + 1);
+    const to = Math.min(across, Math.ceil((b.x1 + r - x0) / pace));
+    const last = Math.min(down, Math.ceil((b.z1 + r - z0) / pace));
+    if (to > from) for (let j = Math.max(0, Math.floor((b.z0 - r - z0) / pace) + 1); j < last; j++) floor.fill(1, j * across + from, j * across + to);
+  }
+  // a run at a time along each row: the floor is mostly open, and a square at a time is four questions about every square
+  const next = [Math.round((start.z - z0) / pace) * across + Math.round((start.x - x0) / pace)];
+  while (next.length) {
+    let at = next.pop()!;
+    if (floor[at] !== 0) continue;
+    while (floor[at - 1] === 0) at--;
+    for (let first = true; floor[at] === 0; at++, first = false) {
+      floor[at] = 2;
+      // only where a run begins above or below: the rest of it is found from there
+      if (floor[at - across] === 0 && (first || floor[at - across - 1] !== 0)) next.push(at - across);
+      if (floor[at + across] === 0 && (first || floor[at + across - 1] !== 0)) next.push(at + across);
+    }
+  }
+  const ground: Ground = (x, z) => {
+    const [i, j] = [Math.floor((x - x0) / pace), Math.floor((z - z0) / pace)];
+    // from right up against something the nearest of it can be two squares off
+    for (let b = Math.max(0, j - 1); b < Math.min(down, j + 3); b++) {
+      for (let a = Math.max(0, i - 1); a < Math.min(across, i + 3); a++) {
+        if (floor[b * across + a] !== 2) continue;
+        const [px, pz] = [x0 + a * pace, z0 + b * pace];
+        if (!boxes.some((box) => through(x, z, px, pz, box, G.radius))) return true;
+      }
+    }
+    return false;
+  };
+  grounds[how].set(boxes, ground);
+  return ground;
+}
+
+/* ---------- what there is ---------- */
+
+/** All the way up. */
+const UP = 2000;
+
+/**
+ * What each thing is called, how tall it is, and the level part of it. Heights
+ * are of what is drawn, with whatever is kept on it. Anything not here, or
+ * said to be built, stays where the building put it.
+ */
+const KNOWN: Readonly<Record<string, Pick<Thing, "label" | "height" | "built" | "top">>> = {
+  sofa: { label: "the sofa", height: 150 },
+  armchair: { label: "the armchair", height: 240 },
+  "coffee-table": { label: "the coffee table", height: 124, top: { high: 119, x: 0, z: 0, width: 330, depth: 176 } },
+  // its lamp takes up all there is of the top
+  "side-table": { label: "the lamp table", height: 305 },
+  console: { label: "the wireless and its table", height: 262, top: { high: 164, x: 0, z: -6, width: 296, depth: 86 } },
+  clock: { label: "the tall clock", height: 460 },
+  "plant-window": { label: "the plant", height: 296 },
+  "plant-sofa": { label: "the plant", height: 190 },
+  "reading-table": { label: "the reading table", height: 213, top: { high: 138, x: 0, z: 0, width: 640, depth: 172 } },
+  "carved-chair": { label: "the carved chair", height: 432 },
+  globe: { label: "the globe", height: 190 },
+  lectern: { label: "the lectern", height: 235 },
+  bust: { label: "the bust", height: 300 },
+  // it stands behind the stool drawn up to it
+  desk: { label: "the desk", height: 232, top: { high: 158, x: 0, z: -36, width: 396, depth: 188 } },
+  pallet: { label: "the pallet", height: 185 },
+  "hand-truck": { label: "the hand truck", height: 254 },
+  "row-a": { label: "the front row", height: 170 },
+  "row-b": { label: "the back row", height: 170 },
+  bench: { label: "the bench", height: 95 },
+  "palm-back": { label: "the palm", height: 243 },
+  "palm-front": { label: "the palm", height: 243 },
+  rope: { label: "the rope", height: 184 },
+  // the mantel, in front of the chimney breast
+  fireplace: { label: "the fireplace", height: UP, built: true, top: { high: 225, x: 0, z: 23, width: 490, depth: 102 } },
+  projection: { label: "the projection room", height: UP, built: true },
+  "rack-left": { label: "the rack", height: 512, built: true },
+  "rack-front": { label: "the rack", height: 512, built: true },
+  "rack-back": { label: "the rack", height: 512, built: true },
+};
+
+/**
+ * The library has books to the cornice on three walls, either side of the fire
+ * and between the canon's own shelves. You cannot get close enough to walk into
+ * them, so nothing else on the plan needs them; a clock being pushed back
+ * against that wall does.
+ */
+const BOOKS: readonly Rect[] = [
+  { x: -G.roomX + 53, z: -29, rot: 90, width: 898, depth: 106 },
+  { x: -G.roomX + 53, z: -1252, rot: 90, width: 420, depth: 106 },
+  { x: -202, z: G.backZ + 53, rot: 0, width: 1520, depth: 106 },
+  { x: G.roomX - 53, z: -422, rot: -90, width: 1976, depth: 106 },
+];
+
+/** Everything on the floor and what is built in, where it came. In the order asItCame put its boxes down. */
+function thingsIn(came: AsItCame, standing: readonly Standing[]): Thing[] {
+  const box = came.boxes.values();
+  const next = () => [box.next().value!];
+  const things: Thing[] = [];
+  for (const u of came.units) {
+    if (u.furniture === "table") continue;
+    const at = { x: u.fx, z: u.fz, rot: u.rot };
+    if (u.furniture === "crate") {
+      // with its lip, and its sign standing up out of it
+      things.push({ ...at, key: "crate", label: "the crate", width: u.width + 14, depth: 84, height: u.height + 46, carries: [u.key], boxes: next() });
+    } else {
+      const label = came.home ? "a bookcase" : "a set of shelves";
+      things.push({ ...at, key: u.key, label, width: u.width, depth: 150, height: G.floorY - u.fy + u.height / 2 + 28, built: true, carries: [], boxes: next() });
+    }
+  }
+  const { board, set, capsule } = came;
+  things.push(
+    {
+      key: "board", label: board.label, x: board.fx, z: board.fz, rot: board.rot, width: board.width, depth: 24,
+      from: G.floorY - board.fy - board.height / 2, height: G.floorY - board.fy + board.height / 2, built: true, carries: [], boxes: next(),
+    },
+    // the cabinet, and the set on it
+    { key: "set", label: "the set", x: set.x, z: set.z, rot: set.rot, width: set.length, depth: set.depth, height: 535, built: true, carries: [], boxes: next() },
+  );
+  const floor: readonly Standing[] = came.home?.furniture ?? standing;
+  for (const { key, x, z, rot, width, depth } of floor) {
+    const pile = came.units.find((u) => u.furniture === "table" && KNOWN[key]?.top && holds({ x, z, rot, width, depth }, u.fx, u.fz));
+    const known = KNOWN[key] ?? { label: `the ${key.replace(/-/g, " ")}`, height: 240, built: true as const };
+    things.push({ ...known, key, x, z, rot, width, depth, carries: pile ? [pile.key] : [], boxes: next() });
+  }
+  things.push({
+    key: "capsule", label: capsule.label, x: capsule.fx, z: capsule.fz, rot: capsule.rot, width: capsule.width, depth: 180, height: capsule.height,
+    top: { high: capsule.height, x: 0, z: 0, width: capsule.width, depth: 176 },
+    carries: [],
+    // the wall behind it keeps you off it, until it is moved
+    boxes: [],
+  });
+  came.home?.rugs.forEach(({ x, z, width, depth, rot = 0 }, i) => {
+    things.push({ key: `rug-${i}`, label: "the rug", x, z, rot, width, depth, height: 5, flat: true, carries: [], boxes: [] });
+  });
+  if (came.home?.furniture.some((f) => f.key === "reading-table")) {
+    BOOKS.forEach((at, i) => things.push({ ...at, key: `books-${i}`, label: "a wall of books", height: UP, built: true, carries: [], boxes: [] }));
+  }
+  return things;
+}
+
+function holds(r: Rect, x: number, z: number, spare = 0): boolean {
+  const p = into(r, x, z);
+  return Math.abs(p.x) <= r.width / 2 + spare && Math.abs(p.z) <= r.depth / 2 + spare;
+}
+
+/**
+ * What you walk into of something that has been moved. Boxes lie square to the
+ * room, and one round a sofa put down cornerwise is three times the size of
+ * the sofa: so it is cut along its length, and each length has its own.
+ */
+function footing(thing: Pick<Rect, "width" | "depth">, at: Stood): Box[] {
+  const [cos, sin] = turnOf(at.rot);
+  const askew = Math.abs(2 * sin * cos) > 0.1;
+  const cuts = askew ? Math.max(1, Math.min(6, Math.round(thing.width / thing.depth))) : 1;
+  const { dx, dz } = reach(thing.width / cuts, thing.depth, at.rot);
+  return Array.from({ length: cuts }, (_, i) => {
+    const along = ((i + 0.5) / cuts - 0.5) * thing.width;
+    const [x, z] = [at.x + along * cos, at.z - along * sin];
+    return { x0: x - dx - 20, x1: x + dx + 20, z0: z - dz - 20, z1: z + dz + 20 };
+  });
+}
+
+/**
+ * Things first and then the pieces standing about on the floor, which you walk
+ * round like anything else. Always in the one order, and not the one they were
+ * put down in: collide pushes you out of each in turn, so where you end up is
+ * a matter of which came first, and a room has to give the same answer when it
+ * is asked about as it does when it is built.
+ */
+const boxesOf = (things: readonly Thing[], loci: readonly Locus[]): Box[] => [
+  ...things.flatMap((t) => t.boxes),
+  ...loci
+    .filter((l) => l.put && l.mount === "stand" && !l.on)
+    .sort((a, b) => a.entry - b.entry)
+    .map((l) => {
+      const { dx, dz } = reach(OUT.stand.width, OUT.stand.depth, l.rot);
+      return { x0: l.x - dx - 10, x1: l.x + dx + 10, z0: l.z - dz - 10, z1: l.z + dz + 10 };
+    }),
+];
+
+/** The room with one thing stood somewhere else in it, and what belongs to it gone with it. */
+function withMoved(world: World, key: string, to: Stood): World {
+  const was = world.things.find((t) => t.key === key)!;
+  const at = { x: to.x, z: to.z, rot: to.rot };
+  const now: Thing = { ...was, ...at, boxes: was.flat ? [] : footing(was, at) };
+  const things = world.things.map((t) => (t === was ? now : t));
+  // rounded, a long way below anything you could see, so that it is in the one place however many stops it made on the way there
+  const settled = (n: number) => Math.round(n * 1e6) / 1e6;
+  const gone = (x: number, z: number) => {
+    const from = into(was, x, z);
+    const at = outOf(now, from.x, from.z);
+    return { x: settled(at.x), z: settled(at.z) };
+  };
+  const loci = world.loci.map((l) => (l.on === key ? { ...l, ...gone(l.x, l.z), rot: l.rot + at.rot - was.rot } : l));
+  const units = world.units.map((u) => {
+    if (!was.carries.includes(u.key)) return u;
+    const { x, z } = gone(u.fx, u.fz);
+    const rot = u.rot + at.rot - was.rot;
+    const [cos, sin] = turnOf(rot);
+    const sleeves = u.sleeves.map((s) => {
+      const along = s.left + u.slot.w / 2 - u.width / 2;
+      return { ...s, x: x + along * cos, z: z - along * sin };
+    });
+    return { ...u, fx: x, fz: z, rot, sleeves };
+  });
+  const { home } = world;
+  return {
+    ...world,
+    things,
+    movable: things.filter(canMove),
+    units,
+    loci,
+    boxes: was.flat ? world.boxes : boxesOf(things, loci),
+    capsule: key === "capsule" ? { ...world.capsule, fx: at.x, fz: at.z, rot: at.rot } : world.capsule,
+    home: home && {
+      ...home,
+      furniture: home.furniture.map((f) => (f.key === key ? { ...f, ...at } : f)),
+      rugs: home.rugs.map((r, i) => (`rug-${i}` === key ? { ...r, ...at } : r)),
+    },
+  };
+}
+const isBooks = (thing: Thing) => thing.key.startsWith("books-");
+const canMove = (thing: Thing): thing is Movable => !thing.built;
+
+/* ---------- whether it can stand there ---------- */
+
+export type Fits = { readonly ok: true } | { readonly ok: false; readonly why: string };
+
+const NOWHERE = "that is nowhere in the room";
+const somewhere = ({ x, z, rot }: Stood) => Number.isFinite(x) && Number.isFinite(z) && Number.isFinite(rot);
+/** "the armchair is there", and "there is a bookcase there" of a thing that is one of several */
+const there = (label: string) => (label.startsWith("a ") ? `there is ${label} there` : `${label} ${/ and /.test(label) ? "are" : "is"} there`);
+/** do they reach the same height off the floor anywhere? */
+const level = (a: { from?: number; height: number }, b: { from?: number; height: number }) => (a.from ?? 0) < b.height && (b.from ?? 0) < a.height;
+
+/** Where the door swings, and you with it. The bare buildings do not say how wide theirs is; this is the widest. */
+const DOOR = { x: 0, width: 284, height: 446 } as const;
+const doorway = (world: World): Rect => {
+  const door = world.home?.door ?? DOOR;
+  return { x: door.x, z: G.frontZ - 95, rot: 0, width: door.width + 20, depth: 190 };
+};
+
+/** Something standing or hanging in the room, by what of it could be in the way: the frame round a picture is bigger than the picture. */
+const bulk = (l: Locus): Rect & { from: number; height: number } => {
+  const spare = l.put ? 8 : 30;
+  const [middle, half] = [G.floorY - l.y, (l.height + spare) / 2];
+  return { x: l.x, z: l.z, rot: l.rot, width: l.width + spare, depth: l.mount === "wall" ? OUT.wall.depth : OUT.stand.depth, from: middle - half, height: middle + half };
+};
+
+/** Would somebody standing here be standing in it? */
+const crowds = (boxes: readonly Box[], { x, z }: Point) => {
+  const r = G.radius + CAREFUL.spare;
+  return boxes.some((b) => x > b.x0 - r && x < b.x1 + r && z > b.z0 - r && z < b.z1 + r);
+};
+
+/** Why this thing cannot be where it is, or null if it can. The cheap questions, which settle nearly all of them. */
+function inTheWay(world: World, thing: Thing): string | null {
+  if (!somewhere(thing)) return NOWHERE;
+  if (!indoors(thing)) return "there is a wall there";
+  if (thing.flat) {
+    // a rug goes under anything but a hearth stone
+    const fire = world.things.find((t) => t.key === "fireplace");
+    return fire && overlaps(thing, fire) ? there(fire.label) : null;
+  }
+  if (overlaps(thing, doorway(world))) return "that is across the door";
+  if (crowds(thing.boxes, world.start)) return "that is where you come in";
+  for (const other of world.things) if (other.key !== thing.key && !other.flat && level(thing, other) && overlaps(thing, other)) return there(other.label);
+  for (const l of world.loci) {
+    // what stands on it goes with it, and stands higher than it does: under a picture, say
+    if (l.on === thing.key ? wontGo(world, l) !== null : level(thing, bulk(l)) && overlaps(thing, bulk(l))) return "there is a piece there";
+  }
+  return null;
+}
+
+/** Stood any further off than this and it is something across the room, not something you have come to look at. Nothing is, in any building as it comes. */
+const REACH = 1250;
+/** How high your eyes are. */
+const EYES = G.floorY;
+/** A wide screen, a tablet either way up and a phone: the nearest and the furthest you are ever stood from anything, and between. */
+const SCREENS = [16 / 9, 4 / 3, 3 / 4, 390 / 844] as const;
+type Shut = { readonly key: string; readonly how: "no way there" | "out of sight"; readonly why: string };
+
+/**
+ * The first thing you came for that you can no longer walk up to and see, if
+ * there is one. Being able to see it once you are there can be left out: that
+ * is a matter for whoever is putting something down, and not a reason to undo
+ * what they did yesterday.
+ */
+function shutOff(world: World, see = true, already = world.already): Shut | null {
+  const ground = groundOf(world);
+  for (const face of [...world.units, ...(world.hearth ? [world.hearth] : []), world.screen, world.capsule, world.board]) {
+    const was = already.get(face.key);
+    if (was === "no way there") continue;
+    if (!closeTo(world, face)) return { key: face.key, how: "no way there", why: `nobody could get to ${face.label}` };
+    const [cos, sin] = turnOf(face.rot);
+    for (const aspect of SCREENS) {
+      const at = viewpointFor(face, world, aspect);
+      const [dx, dz] = [at.x - face.fx, at.z - face.fz];
+      const off = Math.hypot(dx, dz);
+      const before = liesFlat(face) || dx * sin + dz * cos >= off / 2;
+      if (off > REACH || !before || !clearAt(at.x, at.z, world.boxes, world.bounds) || !ground(at.x, at.z)) return { key: face.key, how: "no way there", why: `nobody could get to ${face.label}` };
+      if (see && was !== "out of sight" && hidden(world, face, at)) return { key: face.key, how: "out of sight", why: `it would hide ${face.label}` };
+    }
+  }
+  return null;
+}
+
+/** the pile can be looked down on from any side of it; anything else has a front */
+const liesFlat = (face: Face) => face.furniture === "table";
+
+/**
+ * Can you go right up to it? Where you are stood to look at a big bookcase is
+ * most of the way across the room from it, and there is no harm in the view
+ * from there with the capsule laid across between: but the whole of that end
+ * of the room, with the bookcase in it, is somewhere nobody can go.
+ */
+function closeTo(world: World, face: Face): boolean {
+  const ground = groundOf(world);
+  for (let out = 120; out <= 440; out += 40) {
+    for (const aside of liesFlat(face) ? [0, 45, 90, 135, 180, 225, 270, 315] : [0, 20, -20, 40, -40, 60, -60]) {
+      const [cos, sin] = turnOf(face.rot + aside);
+      const [x, z] = [face.fx + sin * out, face.fz + cos * out];
+      if (clearAt(x, z, world.boxes, world.bounds) && ground(x, z)) return true;
+    }
+  }
+  return false;
+}
+
+/** The room, knowing what it has shut off already. */
+function owning(world: Omit<World, "already">): World {
+  const already = new Map<string, Shut["how"]>();
+  const room = { ...world, already };
+  for (let shut = shutOff(room); shut; shut = shutOff(room)) already.set(shut.key, shut.how);
+  return room;
+}
+
+/** Is something tall enough standing between you and it? Looked for at five places across it. */
+function hidden(world: World, face: Face & { readonly key: string }, from: Point): boolean {
+  const middle = G.floorY - face.fy;
+  // half of it one way, as a place in the room
+  const [cos, sin] = turnOf(face.rot);
+  const [halfX, halfZ] = [(face.width / 2) * cos, (face.width / 2) * -sin];
+  const end = { x: face.fx + halfX, z: face.fz + halfZ };
+  // everything you see of it is in here, and nearly everything in the room is not
+  const [x0, x1] = [Math.min(from.x, face.fx - Math.abs(halfX)), Math.max(from.x, face.fx + Math.abs(halfX))];
+  const [z0, z1] = [Math.min(from.z, face.fz - Math.abs(halfZ)), Math.max(from.z, face.fz + Math.abs(halfZ))];
+  const lost = new Set<number>();
+  for (const thing of world.things) {
+    if (thing.flat || thing.height <= Math.min(middle, EYES) || thing.key === face.key || thing.carries.includes(face.key)) continue;
+    const far = Math.hypot(thing.width, thing.depth) / 2;
+    if (thing.x + far < x0 || thing.x - far > x1 || thing.z + far < z0 || thing.z - far > z1) continue;
+    // not the books on the walls: the shelves you came for are let into them
+    if (isBooks(thing)) continue;
+    const [you, centre, edge] = [into(thing, from.x, from.z), into(thing, face.fx, face.fz), into(thing, end.x, end.z)];
+    for (const across of [0, -0.8, -0.4, 0.4, 0.8]) {
+      if (!lost.has(across) && blocks(thing, you, { x: centre.x + (edge.x - centre.x) * across, z: centre.z + (edge.z - centre.z) * across }, middle)) lost.add(across);
+    }
+  }
+  return lost.has(0) || lost.size > 1;
+}
+
+/** Does the line from your eyes to a place `high` off the floor go through this? Both measured from the thing. */
+function blocks(thing: Thing, a: Point, b: Point, high: number): boolean {
+  let [enters, leaves] = [0, 1];
+  for (const [start, end, half] of [[a.x, b.x, thing.width / 2], [a.z, b.z, thing.depth / 2]] as const) {
+    if (Math.abs(end - start) < 1e-9) {
+      if (Math.abs(start) >= half) return false;
+      continue;
+    }
+    const [one, two] = [(-half - start) / (end - start), (half - start) / (end - start)];
+    enters = Math.max(enters, Math.min(one, two));
+    leaves = Math.min(leaves, Math.max(one, two));
+    if (enters >= leaves) return false;
+  }
+  const at = (along: number) => EYES + (high - EYES) * along;
+  return Math.min(at(enters), at(leaves)) < thing.height && Math.max(at(enters), at(leaves)) > (thing.from ?? 0);
+}
+
+/** Would this leave you on the wrong side of it? Being stood in the middle of it is another matter: standAt sees to that. */
+const shutIn = (next: World, { x, z }: Point): boolean =>
+  clearAt(x, z, next.boxes, next.bounds) && !groundOf(next)(x, z) && !groundOf(next, "squeezed")(x, z);
+
+/**
+ * Can this thing be stood there? Quick enough to ask on every frame of carrying
+ * it about. `you` is where you are standing, if you are: it will not let you
+ * put a sofa down across the only way out of a corner with yourself in it.
+ */
+export function fits(world: World, key: string, to: Stood, you?: Point): Fits {
+  const why = whyItCannot(world, key, to, you);
+  return why === null ? { ok: true } : { ok: false, why };
+}
+
+function whyItCannot(world: World, key: string, to: Stood, you?: Point): string | null {
+  if (!world.movable.some((m) => m.key === key)) return "that does not move";
+  if (!somewhere(to)) return NOWHERE;
+  const next = withMoved(world, key, to);
+  const thing = next.things.find((t) => t.key === key)!;
+  const why = inTheWay(next, thing);
+  if (why !== null || thing.flat) return why;
+  return shutOff(next)?.why ?? (you && shutIn(next, you) ? "that would shut you in" : null);
+}
+
+/* ---------- the walls ---------- */
+
+/** A flat upright face a picture could hang on: a place on it, the way it faces, and how far it runs either side of that place. */
+type Wall = Stood & { readonly half: number; readonly low: number; readonly breast?: true };
+
+const MIDDLE = (G.frontZ + G.backZ) / 2;
+/** no lower than this off the floor, which clears a chair rail and what stands under it */
+const LOW = 165;
+const WALLED: readonly Wall[] = [
+  { x: -G.roomX, z: MIDDLE, rot: 90, half: (G.frontZ - G.backZ) / 2, low: LOW },
+  { x: G.roomX, z: MIDDLE, rot: -90, half: (G.frontZ - G.backZ) / 2, low: LOW },
+  { x: 0, z: G.backZ, rot: 0, half: G.roomX, low: LOW },
+  { x: 0, z: G.frontZ, rot: 180, half: G.roomX, low: LOW },
+];
+/** the four walls, and the chimney breast over the mantel */
+const wallsOf = ({ hearth }: World): readonly Wall[] =>
+  hearth ? [{ x: hearth.fx, z: hearth.fz, rot: hearth.rot, half: hearth.width / 2 + 30, low: 235, breast: true }, ...WALLED] : WALLED;
+
+/**
+ * The nearest place for it with its back to a wall, turned to face the room, if
+ * there is a wall within reach of it; otherwise where it was, or as near to that
+ * as the walls allow.
+ */
+export function sidle(world: World, key: string, to: Stood): Stood {
+  const thing = world.movable.find((m) => m.key === key);
+  if (!thing || !somewhere(to)) return to;
+  let best: { gap: number; at: Stood } | null = null;
+  for (const wall of thing.flat ? [] : WALLED) {
+    const { x: along, z: out } = into(wall, to.x, to.z);
+    // where the wall is lined with books, it is the books it goes up against
+    const lined = world.things.reduce((most, t) => {
+      if (!isBooks(t) || t.rot !== wall.rot) return most;
+      return Math.abs(into(wall, t.x, t.z).x - along) < (t.width + thing.width) / 2 ? Math.max(most, t.depth) : most;
+    }, 0);
+    const gap = out - lined - thing.depth / 2;
+    if (gap <= 60 && (!best || gap < best.gap)) best = { gap, at: { ...outOf(wall, along, lined + thing.depth / 2 + 2), rot: wall.rot } };
+  }
+  const at = best?.at ?? to;
+  const { dx, dz } = reach(thing.width, thing.depth, at.rot);
+  const x = Math.max(-G.roomX + dx, Math.min(G.roomX - dx, at.x));
+  const z = Math.max(G.backZ + dz, Math.min(G.frontZ - dz, at.z));
+  return x === to.x && z === to.z && at.rot === to.rot ? to : { x, z, rot: at.rot };
+}
+
+/* ---------- a piece in a place of its own ---------- */
+
+/**
+ * How big a piece is once it is off its shelf: a case on a stand, stand and
+ * all, or one in a frame. Bigger than it was, because it is on its own now and
+ * is looked at from across the room.
+ */
+export const OUT = {
+  stand: { width: 110, height: 150, depth: 44 },
+  wall: { width: 130, height: 180, depth: 12 },
+} as const;
+/** the stand is not as wide as the case on it */
+const FOOT = 80;
+/** how far out from the plaster a wall can come and still be the wall: panelling, a rail, rock nobody has dressed */
+const PROUD = 40;
+
+/** The piece where its place says it is, or null if that is on something there is none of here. */
+function putDown(world: World, entry: number, place: Place): Locus | null {
+  const size = OUT[place.mount];
+  const on = place.on === undefined ? null : world.things.find((t) => t.key === place.on);
+  if (on === undefined) return null;
+  const at = on ? { ...outOf(on, place.x, place.z), rot: on.rot + place.rot } : { x: place.x, z: place.z, rot: place.rot };
+  return {
+    key: `put-${entry}`,
+    entry,
+    ...at,
+    y: place.mount === "wall" ? place.y : place.y - size.height / 2,
+    width: size.width,
+    height: size.height,
+    mount: place.mount,
+    place: "where you put it",
+    put: true,
+    ...(on ? { on: on.key } : {}),
+  };
+}
+
+/** Why a piece cannot be where it is, or null. Whether you could still get past it is asked separately. */
+function wontGo(world: World, piece: Locus): string | null {
+  if (!somewhere(piece) || !Number.isFinite(piece.y)) return NOWHERE;
+  const why = piece.mount === "wall" ? wontHang(world, piece) : piece.on ? wontStand(world, piece, piece.on) : wontStandOnFloor(world, piece);
+  if (why !== null) return why;
+  const mine = bulk(piece);
+  return world.loci.some((l) => l.entry !== piece.entry && level(mine, bulk(l)) && overlaps(mine, bulk(l))) ? "there is a piece there already" : null;
+}
+
+/** what is under one that stands, off the floor */
+const foot = (piece: Locus) => G.floorY - piece.y - piece.height / 2;
+
+function wontStandOnFloor(world: World, piece: Locus): string | null {
+  if (Math.abs(foot(piece)) > 1) return "there is nothing there to stand it on";
+  const mine = bulk(piece);
+  if (!indoors({ ...mine, width: piece.width })) return "there is a wall there";
+  if (overlaps(mine, doorway(world))) return "that is across the door";
+  if (crowds(boxesOf([], [piece]), world.start)) return "that is where you come in";
+  const other = world.things.find((t) => !t.flat && level(mine, t) && overlaps(mine, t));
+  return other ? there(other.label) : null;
+}
+
+function wontStand(world: World, piece: Locus, on: string): string | null {
+  const thing = world.things.find((t) => t.key === on)!;
+  if (on === "set") return "it would be in front of the picture";
+  if (!thing.top) return `it would not stand up on ${thing.label}`;
+  const { top } = thing;
+  if (Math.abs(foot(piece) - top.high) > 14) return "there is nothing there to stand it on";
+  const at = into(thing, piece.x, piece.z);
+  const { dx, dz } = reach(FOOT, OUT.stand.depth, piece.rot - thing.rot);
+  if (Math.abs(at.x - top.x) + dx > top.width / 2 + 5 || Math.abs(at.z - top.z) + dz > top.depth / 2 + 5) return `there is no room for it on ${thing.label}`;
+  // the pile on it is pieces too; the cups are only cups
+  const pile = world.units.find((u) => thing.carries.includes(u.key) && u.sleeves.length);
+  if (pile) {
+    const wide = pile.sleeves.length > 8 ? 190 : 100;
+    if (overlaps(bulk(piece), { x: pile.fx, z: pile.fz, rot: pile.rot, width: wide, depth: 124 })) return "the pile is there";
+  }
+  return null;
+}
+
+function wontHang(world: World, piece: Locus): string | null {
+  const wall = wallsOf(world).find((w) => {
+    const { x, z } = into(w, piece.x, piece.z);
+    return Math.abs(piece.rot - w.rot) < 1 && z > -1 && z < PROUD + 5 && Math.abs(x) + piece.width / 2 <= w.half + 1;
+  });
+  if (!wall) return "there is no wall there to hang it on";
+  const mine = bulk(piece);
+  if (G.floorY - piece.y - piece.height / 2 < wall.low - 1) return "that is too low to hang it";
+  if (piece.y - piece.height / 2 < (world.ceiling ?? G.ceilY) + 25) return "that is too high to hang it";
+  if (wall.z === G.backZ && world.home) {
+    // the window, and the curtains drawn back either side of it
+    const { window: win } = world.home;
+    if (Math.abs(piece.x - win.x) < (win.width + mine.width) / 2 + 175 && mine.from < G.floorY - win.y + win.height / 2 + 60) return "the window is there";
+  }
+  if (wall.z === G.frontZ) {
+    const door = world.home?.door ?? DOOR;
+    if (Math.abs(piece.x - door.x) < (door.width + mine.width) / 2 + 36 && mine.from < door.height + 60) return "the door is there";
+  }
+  const other = world.things.find((t) => !t.flat && !(wall.breast && t.key === "fireplace") && level(mine, t) && overlaps(mine, t));
+  return other ? there(other.label) : null;
+}
+
+/** The room with these pieces off their shelves, and off the mantel. A shelf keeps the gap: it does not close up behind them. */
+function without(world: World, gone: ReadonlySet<number>): World {
+  const loci = world.loci.filter((l) => !gone.has(l.entry));
+  return {
+    ...world,
+    units: world.units.map((u) => (u.sleeves.some((s) => gone.has(s.entry)) ? { ...u, sleeves: u.sleeves.filter((s) => !gone.has(s.entry)) } : u)),
+    loci,
+    boxes: loci.length === world.loci.length ? world.boxes : boxesOf(world.things, loci),
+  };
+}
+const withPieces = (world: World, loci: readonly Locus[]): World => ({ ...world, loci, boxes: boxesOf(world.things, loci) });
+
+export type Put = { readonly ok: true; readonly place: Place } | { readonly ok: false; readonly why: string };
+type Point3 = Point & { readonly y: number };
+
+/**
+ * Where a piece goes when you point at something and let go.
+ *
+ * `point` is where the ray met it, `normal` the way the surface faces there and
+ * `eye` where you were looking from, all three in the scene's axes, +y UP, just
+ * as a raycaster and a camera have them. What comes back is a Place, which is
+ * in this file's, +y down. `moving` is the entry of the piece in your hands,
+ * so that it is not in its own way where it was before.
+ *
+ * On anything level it stands, turned to face you. On a wall it hangs at the
+ * height you pointed at. Near an edge it is brought in from the edge, near the
+ * floor of a wall it is brought up. A shelf is not a place in this sense: what
+ * is put on one is filed there, and that is for whoever knows whose it is.
+ */
+export function placeAt(world: World, point: Point3, normal: Point3, eye: Point3, moving?: number): Put {
+  const no = (why: string): Put => ({ ok: false, why });
+  if (![point, normal, eye].every((p) => [p.x, p.y, p.z].every(Number.isFinite))) return no(NOWHERE);
+  const long = Math.hypot(normal.x, normal.y, normal.z);
+  const faces = long > 0 ? normal.y / long : 0;
+  const room = moving === undefined ? world : without(world, new Set([moving]));
+  if (faces < -0.4) return no("nothing would stay up there");
+  const aim = faces > 0.86 ? stoodAt(room, point, eye) : faces < 0.35 ? hungAt(room, point, normal) : "it would slide off that";
+  if (typeof aim === "string") return no(aim);
+  const place: Place = { ...aim, x: tenth(aim.x), y: tenth(aim.y), z: tenth(aim.z), rot: tenth(aim.rot) };
+  const piece = putDown(room, moving ?? -1, place)!;
+  const why = wontGo(room, piece);
+  if (why !== null) return no(why);
+  if (place.mount === "stand" && !place.on) {
+    const next = withPieces(room, [...room.loci, piece]);
+    if (crowds(boxesOf([], [piece]), eye)) return no("you are standing there");
+    const shut = shutOff(next)?.why ?? (shutIn(next, eye) ? "that would shut you in" : null);
+    if (shut !== null) return no(shut);
+  }
+  return { ok: true, place };
+}
+const tenth = (n: number) => Math.round(n * 10) / 10;
+
+function stoodAt(world: World, point: Point3, eye: Point3): Place | string {
+  const rot = (Math.atan2(eye.x - point.x, eye.z - point.z) * 180) / Math.PI;
+  const high = point.y + G.floorY;
+  const thing = high > 14 ? world.things.find((t) => !t.flat && high > (t.from ?? 0) && high < t.height + 20 && holds(t, point.x, point.z, 8)) : null;
+  if (thing === undefined) return "there is nothing there to stand it on";
+  if (thing === null) {
+    const { dx, dz } = reach(OUT.stand.width, OUT.stand.depth, rot);
+    const x = Math.max(-G.roomX + dx + 6, Math.min(G.roomX - dx - 6, point.x));
+    const z = Math.max(G.backZ + dz + 6, Math.min(G.frontZ - dz - 6, point.z));
+    return { x, y: G.floorY, z, rot, mount: "stand" };
+  }
+  const on = thing.key;
+  const at = into(thing, point.x, point.z);
+  // -180 to 180, from the way the thing faces
+  const turned = ((((rot - thing.rot) % 360) + 540) % 360) - 180;
+  const { top } = thing;
+  if (!top || on === "set") return { x: at.x, y: -point.y, z: at.z, rot: turned, mount: "stand", on };
+  if (high < top.high - 14) return "there is no room for it under there";
+  if (high > top.high + 14) return "there is something there already";
+  // facing you if there is the depth for it, and squarer to the edge if there is not
+  const square = Math.round(turned / 90) * 90;
+  for (const much of [1, 0.66, 0.33, 0]) {
+    const own = square + (turned - square) * much;
+    const { dx, dz } = reach(FOOT, OUT.stand.depth, own);
+    const [spareX, spareZ] = [top.width / 2 - dx, top.depth / 2 - dz];
+    if (spareX < 0 || spareZ < 0) continue;
+    const x = Math.max(top.x - spareX, Math.min(top.x + spareX, at.x));
+    const z = Math.max(top.z - spareZ, Math.min(top.z + spareZ, at.z));
+    return { x, y: -point.y, z, rot: own, mount: "stand", on };
+  }
+  return `there is no room for it on ${thing.label}`;
+}
+
+function hungAt(world: World, point: Point3, normal: Point3): Place | string {
+  for (const wall of wallsOf(world)) {
+    const [cos, sin] = turnOf(wall.rot);
+    const { x, z: out } = into(wall, point.x, point.z);
+    // rock is not flat, and what faces you of it is only roughly the way the wall does
+    if ((normal.x * sin + normal.z * cos) / Math.hypot(normal.x, normal.z) < 0.8 || out < -PROUD * 1.5 || out > PROUD || Math.abs(x) > wall.half + 1) continue;
+    const most = wall.half - OUT.wall.width / 2 - 6;
+    const at = outOf(wall, Math.max(-most, Math.min(most, x)), Math.max(0, out) + 4);
+    const [highest, lowest] = [(world.ceiling ?? G.ceilY) + 30 + OUT.wall.height / 2, G.floorY - wall.low - OUT.wall.height / 2];
+    return { ...at, y: Math.max(highest, Math.min(lowest, -point.y)), rot: wall.rot, mount: "wall" };
+  }
+  const high = point.y + G.floorY;
+  const thing = world.things.find((t) => !t.flat && high > (t.from ?? 0) && high < t.height + 20 && holds(t, point.x, point.z, 12));
+  return thing ? `there is no hanging it on ${thing.label}` : "there is no wall there to hang it on";
+}
+
+/* ---------- the room as it is ---------- */
+
+type Named<T> = readonly (readonly [string, T])[];
+
+/**
+ * The room, with everything where it has been put.
+ *
+ * What it is told is not taken on trust: it was kept in a browser, and since
+ * then the building may have been given another chimney, or the shelf beside
+ * the sofa forty more pieces. A thing that will not go is where it came, and a
+ * piece that will not is on its shelf. With nothing moved the room is exactly
+ * the room as it comes.
+ */
+export function buildWorld(
+  entries: readonly Entry[],
+  shelfNames?: readonly string[],
+  /** a home with furniture in it, or one of the buildings nobody lives in */
+  furnished = true,
+  /** what else stands on the floor in those: rows of seats, a rack */
+  standing: readonly Standing[] = [],
+  /** where this building puts things, where that is not where the den puts them */
+  plan: Plan = {},
+  /** what somebody has moved since */
+  arrangement: Arrangement = NOTHING_MOVED,
+): World {
+  const came = asItCame(entries, shelfNames, furnished, standing, plan);
+  const things = thingsIn(came, standing);
+  const home = owning({ ...came, things, movable: things.filter(canMove), arrangement: NOTHING_MOVED });
+
+  // what is not in the room today is remembered, in case it is tomorrow: a crate that is empty, a piece not read back yet
+  const elsewhere = Object.entries(arrangement.furniture).filter(([key]) => !things.some((t) => t.key === key));
+  const moves = Object.entries(arrangement.furniture).filter(([key, to]) => {
+    const was = home.movable.find((m) => m.key === key);
+    return was && somewhere(to) && !(was.x === to.x && was.z === to.z && was.rot === to.rot);
+  });
+  const away = new Map(Object.entries(arrangement.pieces).map((one) => [pieceKey(one[0]), one]));
+  /** which entry each is: the first by that name, since two with one address cannot both be in the one place */
+  const which = new Map<string, number>();
+  if (away.size) {
+    entries.forEach((entry, i) => {
+      const found = away.get(pieceKey(entry.work.url));
+      if (found && !which.has(found[0])) which.set(found[0], i);
+    });
+  }
+  // in the order they were put down, so that of two in one spot it is the second that goes back
+  const pieces = [...away.values()].filter(([name]) => which.has(name));
+  const absent = [...away.values()].filter(([name]) => !which.has(name));
+  if (!moves.length && !pieces.length && !elsewhere.length && !absent.length) return home;
+
+  /* All of it at once, first: it was let in together, two things that have
+     changed places are each in the other's way until both have gone, and it is
+     nearly always right. Only if it is not is it gone through for what is wrong. */
+  let [room, kept, out]: [World, Named<Stood>, Named<Place>] = [rearranged(home, moves), moves, pieces];
+  let down = putOut(room, pieces, which);
+  if (moves.some(([key]) => stuck(room, key)) || down.refused.length || walledOff(down.room)) {
+    [room, kept] = whatGoes(home, moves);
+    [down, out] = whatStays(room, pieces, which);
+  }
+  return owning({ ...down.room, arrangement: { furniture: Object.fromEntries<Stood>([...kept, ...elsewhere]), pieces: Object.fromEntries<Place>([...out, ...absent]) } });
+}
+
+const rearranged = (home: World, moves: Named<Stood>) => moves.reduce((room, [key, to]) => withMoved(room, key, to), home);
+const walledOff = (room: World) => shutOff(room, false) !== null;
+const stuck = (room: World, key: string) => inTheWay(room, room.things.find((t) => t.key === key)!) !== null;
+
+/** As much of the furniture as will go where it is wanted. The last to have been put there is the first to go back. */
+function whatGoes(home: World, moves: Named<Stood>): [World, Named<Stood>] {
+  let left = moves;
+  while (left.length) {
+    const room = rearranged(home, left);
+    const last = [...left].reverse();
+    const but = (one: Named<Stood>[number]) => left.filter((m) => m !== one);
+    const back = last.find(([key]) => stuck(room, key)) ?? (walledOff(room) ? (last.find((one) => !walledOff(rearranged(home, but(one)))) ?? last[0]!) : null);
+    if (!back) return [room, left];
+    left = but(back);
+  }
+  return [home, left];
+}
+
+/** The pieces off their shelves and in their places, and which of them would not go. */
+function putOut(room: World, pieces: Named<Place>, which: ReadonlyMap<string, number>): { room: World; refused: readonly string[] } {
+  const bare = without(room, new Set(pieces.map(([name]) => which.get(name)!)));
+  const loci = [...bare.loci];
+  const refused: string[] = [];
+  for (const [name, place] of pieces) {
+    const piece = putDown(room, which.get(name)!, place);
+    if (piece && wontGo({ ...bare, loci }, piece) === null) loci.push(piece);
+    else refused.push(name);
+  }
+  return { refused, room: pieces.length ? withPieces(bare, loci) : room };
+}
+
+/** As many of the pieces as will go where they are wanted. */
+function whatStays(room: World, pieces: Named<Place>, which: ReadonlyMap<string, number>): [ReturnType<typeof putOut>, Named<Place>] {
+  // more than once round: one that goes back to the mantel may find something standing there now
+  const settle = (left: Named<Place>): [ReturnType<typeof putOut>, Named<Place>] => {
+    const down = putOut(room, left, which);
+    return down.refused.length ? settle(left.filter(([name]) => !down.refused.includes(name))) : [down, left];
+  };
+  const all = settle(pieces);
+  if (!walledOff(all[0].room)) return all;
+  // a shelf has been walled off with them: the ones on the floor go down again one at a time
+  const onFloor = ([, place]: Named<Place>[number]) => place.mount === "stand" && place.on === undefined;
+  let so = settle(all[1].filter((one) => !onFloor(one)));
+  for (const one of all[1].filter(onFloor)) {
+    const now = settle([...so[1], one]);
+    if (now[1].length > so[1].length && !walledOff(now[0].room)) so = now;
+  }
+  return so;
 }
