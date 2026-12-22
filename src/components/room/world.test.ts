@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Entry } from "@/lib/schema";
-import { alongWay, buildWorld, clearAt, collide, fits, G, hash, lensFor, nearestUnit, OUT, placeAt, reach, routeTo, sectionsFor, sidle, signOf, standAt, viewpointFor, type Face, type World } from "./world";
+import { alongWay, buildWorld, clearAt, collide, fits, G, hash, lensFor, lying, LYING, nearestUnit, OUT, PILED, placeAt, reach, routeTo, sectionsFor, sidle, signOf, standAt, viewpointFor, type Face, type World } from "./world";
 import { loadArrangement, NOTHING_MOVED, type Arrangement, type Place, type Stood } from "@/lib/arrange";
 import { getCanon } from "@/lib/canon";
 import { VENUES, venueById } from "./venues";
@@ -329,6 +329,36 @@ describe("viewpointFor", () => {
   it("puts the back bookcase straight ahead of the door", () => {
     const back = world.units[0]!;
     expect(viewpointFor(back, world).yaw).toBeCloseTo(0, 6);
+  });
+});
+
+describe("the pile you keep going back to", () => {
+  it.each([["den", 1], ["den", 3], ["den", 7], ["den", 12], ["library", 1], ["library", 3], ["library", 7]] as const)("puts the dot on the top cover, and stands you over it: %s with %i in it", (id, many) => {
+    const picks = canonOf(many).map((e) => ({ ...e, weight: 1 as const, highlighted: true }));
+    const world = venueWorld(id, picks);
+    const pile = world.units.find((u) => u.furniture === "table")!;
+    const cases = lying(pile.sleeves);
+    expect(cases).toHaveLength(many);
+    for (const aspect of [1440 / 900, 390 / 844]) {
+      const at = viewpointFor(pile, world, aspect);
+      const down = Math.tan((-at.pitch * Math.PI) / 180);
+      const yaw = (at.yaw * Math.PI) / 180;
+      // what the middle of the view goes through first, going down the pile from the top
+      const hit = [...cases].sort((a, b) => b.high - a.high).find((c) => {
+        const out = (pile.fy - c.high - PILED / 2 + 1) / down;
+        const [x, away] = [at.x + Math.sin(yaw) * out - pile.fx - c.x, -(at.z - Math.cos(yaw) * out - pile.fz) - c.y];
+        const [cos, sin] = [Math.cos(c.turn), Math.sin(c.turn)];
+        return Math.abs(x * cos + away * sin) < LYING.w / 2 - 4 && Math.abs(away * cos - x * sin) < LYING.h / 2 - 4;
+      });
+      expect(hit, `${aspect}`).toBe(cases.at(-1));
+      // over it, and not across the table from it; a tall pile brings its top cover up towards your eyes, and there is no helping that
+      if (many === 1) expect(-at.pitch).toBeGreaterThan(id === "den" ? 30 : 25);
+    }
+  });
+
+  it("lets each one down on the last without its band going into it", () => {
+    const cases = lying(Array.from({ length: 4 }, (_, i) => ({ key: `s1-${i}` })));
+    cases.slice(1).forEach((c, i) => expect(c.high - cases[i]!.high).toBeGreaterThanOrEqual(22 + 1.8));
   });
 });
 
@@ -776,7 +806,7 @@ describe("a room nobody has touched", () => {
     cinema: [["the programme", "held over", "the back catalogue", "shorts"], false, [{ key: "row-a", x: 368, z: 70, rot: 90, width: 466, depth: 118 }, { key: "row-b", x: 176, z: 70, rot: 90, width: 466, depth: 118 }, { key: "projection", x: -990, z: 70, rot: 90, width: 420, depth: 120 }, { key: "bench", x: 725, z: -1470, rot: 0, width: 250, depth: 92 }, { key: "palm-back", x: 958, z: -1464, rot: 0, width: 130, depth: 130 }, { key: "palm-front", x: 958, z: 664, rot: 0, width: 130, depth: 130 }, { key: "rope", x: 400, z: 676, rot: 0, width: 440, depth: 44 }], {}],
   } satisfies Record<string, [string[], boolean, Parameters<typeof buildWorld>[3], Parameters<typeof buildWorld>[4]]>;
   const CAME_OUT = {
-    den: { 0: "oa9ff2", 1: "10qjx2u", 16: "1ek1avh", 144: "1r4bwfk" },
+    den: { 0: "oa9ff2", 1: "10qjx2u", 16: "1bwoa15", 144: "6hrdst" },
     library: { 0: "1rm1dy9", 1: "1b0npre", 16: "1r9i3ha", 144: "100hi0l" },
     vault: { 0: "iigyyz", 1: "1yxc0he", 16: "14nthkl", 144: "1bbxtgo" },
     seedbank: { 0: "o4dhfm", 1: "1cy8qgr", 16: "1dpj58e", 144: "50klkj" },
@@ -893,14 +923,14 @@ describe("a table that is moved", () => {
   it("takes a piece somebody stood on it as well, and gives it back where it was", () => {
     const canon = canonOf(16);
     const eye = { x: 560, y: 0, z: 520 };
-    const put = placeAt(venueWorld("den", canon), { x: 640, y: -171, z: 175 }, { x: 0, y: 1, z: 0 }, eye, 2);
+    const put = placeAt(venueWorld("den", canon), { x: 640, y: -171, z: -30 }, { x: 0, y: 1, z: 0 }, eye, 2);
     if (!put.ok) throw new Error(put.why);
     expect(put.place).toMatchObject({ on: "coffee-table", mount: "stand", y: 171 });
     const pieces = { [urlOf(2)]: put.place };
     const [was, now] = [venueWorld("den", canon, moved({}, pieces)), venueWorld("den", canon, moved({ "coffee-table": { x: -60, z: -620, rot: 20 } }, pieces))];
     expect(was.loci.at(-1)).toMatchObject({ entry: 2, on: "coffee-table", y: 171 - OUT.stand.height / 2, put: true });
     // near where it was pointed at, and turned to whoever put it there
-    expect(Math.hypot(was.loci.at(-1)!.x - 640, was.loci.at(-1)!.z - 175)).toBeLessThan(45);
+    expect(Math.hypot(was.loci.at(-1)!.x - 640, was.loci.at(-1)!.z + 30)).toBeLessThan(45);
     laid(was, "coffee-table").forEach((n, i) => expect(laid(now, "coffee-table")[i]).toBeCloseTo(n, 4));
     expect(now.loci.at(-1)!.x).not.toBeCloseTo(was.loci.at(-1)!.x, 0);
   });
@@ -1009,8 +1039,8 @@ describe("whether a thing will go there", () => {
   it("minds what is standing on a thing as well as the thing", () => {
     // the coffee table goes under a picture; the case at the back of the coffee table does not
     const under = { x: 600, z: G.frontZ - 92, rot: 180 };
-    const picture: Place = { x: 725, y: G.floorY - 165 - OUT.wall.height / 2, z: G.frontZ - 4, rot: 180, mount: "wall" };
-    const stood: Place = { x: -125, y: G.floorY - 119, z: -68, rot: 0, mount: "stand", on: "coffee-table" };
+    const picture: Place = { x: 475, y: G.floorY - 165 - OUT.wall.height / 2, z: G.frontZ - 4, rot: 180, mount: "wall" };
+    const stood: Place = { x: 125, y: G.floorY - 119, z: -68, rot: 0, mount: "stand", on: "coffee-table" };
     const hung = venueWorld("den", canonOf(16), moved({}, { [urlOf(0)]: picture }));
     const both = venueWorld("den", canonOf(16), moved({}, { [urlOf(0)]: picture, [urlOf(2)]: stood }));
     expect(Object.keys(both.arrangement.pieces)).toHaveLength(2);
@@ -1084,14 +1114,14 @@ describe("pointing at somewhere to put a piece", () => {
 
   it("stands it on a table, a mantel or the capsule, and measures it from there", () => {
     const { x, z } = thingIn(den, "coffee-table");
-    expect(placed(den, [x, 119 + FLOOR, z + 105], [0, 1, 0])).toMatchObject({ on: "coffee-table", mount: "stand", y: G.floorY - 119 });
+    expect(placed(den, [x, 119 + FLOOR, z - 105], [0, 1, 0])).toMatchObject({ on: "coffee-table", mount: "stand", y: G.floorY - 119 });
     const mantel = placed(den, [-895, 225 + FLOOR, 0], [0, 1, 0]);
     expect(mantel).toMatchObject({ on: "fireplace", mount: "stand", y: G.floorY - 225 });
     // there is not the depth on a mantel to turn it to you
     expect(Math.abs(mantel.rot)).toBeLessThan(45);
     expect(placed(den, [den.capsule.fx, den.capsule.height + FLOOR, den.capsule.fz], [0, 1, 0])).toMatchObject({ on: "capsule" });
     // off the end of the table is brought back on to it
-    const end = placed(den, [x, 119 + FLOOR, z + 164], [0, 1, 0]);
+    const end = placed(den, [x, 119 + FLOOR, z - 164], [0, 1, 0]);
     expect(Math.abs(end.x) + OUT.stand.depth / 2).toBeLessThanOrEqual(330 / 2);
   });
 

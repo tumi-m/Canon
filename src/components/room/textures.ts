@@ -698,11 +698,26 @@ export function boardTexture(): THREE.Texture {
       { text: "add something", size: 48, colour: "#2a2118", font: "serif" },
       { text: "to the shelves", size: 48, colour: "#2a2118", font: "serif" },
       { text: "a video · a film · a record · an essay", size: 20, colour: "#6b5a44", gap: 18 },
-      { text: "E  or tap", size: 24, colour: "#6b5a44", gap: 22 },
+      // left clear for what is drawn below
+      { text: "", size: 24, colour: "#6b5a44", gap: 22 },
     ],
     460,
     320,
   );
+  // the key, drawn round as a key: the letter by itself was the first word of nothing
+  const [key, middle] = [36, 253];
+  const from = (460 - key - 12 - ctx.measureText("or tap").width) / 2;
+  ctx.textBaseline = "middle";
+  ctx.strokeStyle = "#6b5a44";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(from, middle - key / 2, key, key, 6);
+  ctx.moveTo(from + 5, middle + key / 2 + 4);
+  ctx.lineTo(from + key - 5, middle + key / 2 + 4);
+  ctx.stroke();
+  ctx.fillText("E", from + key / 2, middle + 1);
+  ctx.textAlign = "left";
+  ctx.fillText("or tap", from + key + 12, middle + 1);
   ctx.restore();
   // two brass drawing pins: red in here is said of a piece, and only of a piece
   for (const [x, y] of [

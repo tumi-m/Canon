@@ -66,6 +66,35 @@ export const GAP = 12;
 const PAD = 16;
 const BORDER = 8;
 
+/** A case on the table is its own size, not the size of a grid slot. */
+export const LYING = { w: 80, h: 104 } as const;
+/** The pitch of a pile: a case with its band round it, and the air it lets in under the next. */
+export const PILED = 24;
+/** Past four you cannot look down on the top one: they start another pile beside it. */
+const PILE = 4;
+/** How far each of two piles is from the middle of them. */
+const APART = 46;
+/** A case in a pile: how far across and away from its middle, how high up its own middle is, and which way it was dropped. */
+export type Lying = { readonly x: number; readonly y: number; readonly high: number; readonly turn: number };
+
+/**
+ * The played-to-death pile is a pile, not a grid: each case dropped on the
+ * last, a little askew, the top one the one you went back to.
+ */
+export function lying(sleeves: readonly Pick<Sleeve, "key">[]): readonly Lying[] {
+  const piles = sleeves.length > PILE ? 2 : 1;
+  return sleeves.map(({ key }, nth) => {
+    const i = Math.floor(nth / piles);
+    const aside = piles === 1 ? 0 : nth % 2 ? APART : -APART;
+    return {
+      x: aside + Math.sin(i * 2.1) * (10 / piles),
+      y: Math.cos(i * 1.7) * 8,
+      high: PILED / 2 + i * PILED,
+      turn: (((hash(key) % 31) - 15) / piles) * (Math.PI / 180),
+    };
+  });
+}
+
 export type Aim = { readonly x: number; readonly y: number; readonly z: number };
 
 export type Sleeve = Aim & {
@@ -149,14 +178,15 @@ export type Face = Pick<Unit, "fx" | "fy" | "fz" | "rot" | "width" | "height"> &
 
 /**
  * The card with a shelf's name on it: how big, and how far under the middle of
- * the shelf its own middle is. On a crate it stands up out of the top. The
+ * the shelf its own middle is. On a crate it stands up out of the top, and
+ * before a pile it lies clear of the longest corner of anything in it. The
  * renderer hangs it by this and `viewpointFor` stands you where you can read
  * it, so that the two cannot disagree.
  */
 export function signOf(unit: Pick<Unit, "furniture" | "width" | "height">): { readonly width: number; readonly height: number; readonly down: number } {
   const crate = unit.furniture === "crate";
   const width = Math.min(unit.width - 30, crate ? 300 : 480);
-  return { width, height: width * (150 / 1024), down: crate ? -unit.height / 2 - 24 : unit.height / 2 + 56 };
+  return { width, height: width * (150 / 1024), down: crate ? -unit.height / 2 - 24 : unit.furniture === "table" ? LYING.h / 2 + 26 : unit.height / 2 + 56 };
 }
 
 /** A place in the room that is not a shelf, but that you might want to go to. */
@@ -557,9 +587,10 @@ function asItCame(
   const spots: Record<"changed" | "played" | "good" | "odds", Spot> = {
     changed: { furniture: "shelf", x: 0, y: -50, z: G.backZ + 80, rot: 0, tilt: 0, maxWidth: 1000, ...plan.spots?.changed },
     /* In a home the coffee table holds the played-to-death pile, its origin on
-       the tabletop, 119 up. */
+       the tabletop, 119 up. It is at the near end, where you stand over it: from
+       a table's length away a cover lying down is a line. */
     played: furnished
-      ? { furniture: "table", x: 630, y: G.floorY - 119, z: 30, rot: 0, tilt: 90, maxWidth: 140, maxHeight: 290, ...plan.spots?.played }
+      ? { furniture: "table", x: 640, y: G.floorY - 119, z: 138, rot: 0, tilt: 90, maxWidth: 140, maxHeight: 290, ...plan.spots?.played }
       : { furniture: "shelf", x: -(G.roomX - 30), y: -50, z: -760, rot: 90, tilt: 0, maxWidth: 1000, ...plan.spots?.played },
     good: { furniture: "shelf", x: G.roomX - 30, y: -50, z: -760, rot: -90, tilt: 0, maxWidth: 690, ...plan.spots?.good },
     // in a home, out of the line between the door and the fire
@@ -903,15 +934,22 @@ export function lensFor(aspect: number): number {
 
 /** As far back as you are ever stood to look at something you might want to take. */
 const ARM = 830;
+/** And no nearer than this to the middle of what you are looking down on. */
+const OVER = 120;
 
 /**
  * Somewhere well on to a case, as near as there is to `down` under the middle of
- * a shelf: how far along from the middle, and how far under it. What lies in a
- * heap on a table has its middle where the table has.
+ * a shelf: how far along from the middle, and how far under it. Of what lies in
+ * a pile on a table it is the top one, or the last of the top ones: the middle
+ * of the pile is the side of one near the bottom.
  */
 function caseNear(unit: Face, down: number): { aside: number; down: number } {
   const { slot, sleeves, furniture } = unit;
-  if (!slot || !sleeves || furniture === "table") return { aside: 0, down };
+  if (!slot || !sleeves) return { aside: 0, down };
+  if (furniture === "table") {
+    const top = lying(sleeves).at(-1);
+    return top ? { aside: sleeves.length > PILE ? Math.sign(top.x) * APART : 0, down: -top.high - PILED / 2 } : { aside: 0, down };
+  }
   const within = (at: number, reach: number, from: number) => Math.min(from + reach, Math.max(from - reach, at));
   let best = { aside: 0, down, off: Infinity };
   for (const sleeve of sleeves) {
@@ -978,8 +1016,11 @@ export function viewpointFor(
   // a face is counted with a little air round it; a name needs some, or it is under the buttons along the bottom
   const least = named ? whole * 1.08 + 75 : whole * 0.94;
   let near = back;
-  while (near > least && !free(near)) near -= 4;
-  let [x, z] = near > least ? spot(near) : collide(...spot(back), world.boxes, world.bounds);
+  // what lies on a table is looked down on, from as near the edge of it as you can stand: from any further off a cover is a line
+  const flat = liesFlat(unit);
+  if (flat) for (near = OVER; near < back && !free(near); ) near += 4;
+  else while (near > least && !free(near)) near -= 4;
+  let [x, z] = flat || near > least ? spot(near) : collide(...spot(back), world.boxes, world.bounds);
   /* A table where you would have stood: a few steps round it is better than the
      far side of it, looking at the shelf over the lamps. */
   for (let swing = 0; named && near <= least && swing <= 27; swing += 3) {
@@ -1606,7 +1647,7 @@ function wontStand(world: World, piece: Locus, on: string): string | null {
   // the pile on it is pieces too; the cups are only cups
   const pile = world.units.find((u) => thing.carries.includes(u.key) && u.sleeves.length);
   if (pile) {
-    const wide = pile.sleeves.length > 8 ? 190 : 100;
+    const wide = pile.sleeves.length > PILE ? 190 : 100;
     if (overlaps(bulk(piece), { x: pile.fx, z: pile.fz, rot: pile.rot, width: wide, depth: 124 })) return "the pile is there";
   }
   return null;

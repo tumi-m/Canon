@@ -1173,7 +1173,7 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
     pile(50, -152, 1.9, 4, 62);
     pile(-46, -40, -1.4, 3, 58);
     pile(34, -272, 0.5, 5, 66);
-    pile(-52, 262, -1.2, 2, 60);
+    pile(-54, 104, -1.2, 2, 60);
     thing.add(put(mergeGeometries(piles)!, binding));
     for (const g of piles) g.dispose();
     // letters, and somebody's notes

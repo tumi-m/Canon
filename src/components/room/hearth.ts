@@ -416,13 +416,17 @@ export function buildHearth(options: {
     add(slab(w, h, d, { ease: 3 }), timber, 0, y, back + 116 + (d - 46) / 2 - 23);
   }
   const slate = keep(finished(scans, "slate", { colour: "#57514f", rough: 4.6, extra: { vertexColors: true } }));
-  // two slabs, because nobody could lift one: worn in the middle, and grey with ash near the fire
-  for (const s of [-1, 1]) {
-    const w = (width + 20) / 2 - 0.8;
-    const stone = slab(w, 13, 176, { ease: 2.4 });
-    stone.translate(s * (w / 2 + 0.8), s * 0.4, 0);
-    add(shaded(stone, () => 0.9 + s * 0.07), slate, 0, 6.5, back + 150);
-  }
+  // the floor right under its front edge is nearer the far side of the stone than a shadow can tell: cast by the near side, no thread of firelight gets under it
+  slate.shadowSide = THREE.FrontSide;
+  /* Crazy paving, bedded and pointed as one: it used to be two slabs with a
+     slot between them that you could see the fire down. The picture is turned a
+     little, so that where it comes round again is off the edge of the stone. */
+  const stone = slab(width + 20, 14, 176, { ease: 2.6, at: [0, 0, 0] });
+  const paving = stone.getAttribute("uv") as THREE.BufferAttribute;
+  const [cos, sin] = [Math.cos(0.44), Math.sin(0.44)];
+  for (let i = 0; i < paving.count; i++) paving.setXY(i, paving.getX(i) * cos - paving.getY(i) * sin + 0.31, paving.getX(i) * sin + paving.getY(i) * cos + 0.87);
+  // walked on and swept in front of the fire, and grey where nobody's foot goes
+  add(shaded(stone, (x, y) => 0.95 + 0.06 * lumps(x * 0.02, y, 4)), slate, 0, 6, back + 150);
 
   /* ---------- the grate ---------- */
   for (let i = 0; i < 7; i++) add(slab(4.4, 5, 78, { ease: 1 }), iron, -78 + i * 26, 29, back + 74);

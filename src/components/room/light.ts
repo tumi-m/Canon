@@ -159,11 +159,24 @@ const SOFT_SHADOWS = /* glsl */ `
 		return sqrt( ( float( i ) + 0.2 + 0.6 * turn ) / float( of ) ) * vec2( cos( a ), sin( a ) );
 	}
 	/* Where to look for what is in the way: closer together towards the middle,
-	   where a chair leg would slip between two readings, and out to the edge of
-	   what the rim of a shade could blur. */
+	   where a chair leg would slip between two readings, and seven of them all
+	   round the rim. With gaps in the rim a shadow was a sixth of the way in
+	   before anything saw it, and it began on the ceiling as a line. */
 	vec2 roomLook( const in int i ) {
 		float a = float( i ) * 2.3999632;
-		return pow( ( float( i ) + 0.5 ) / float( ROOM_LOOKS ), 1.1 ) * vec2( cos( a ), sin( a ) );
+		if ( i < ROOM_LOOKS - 7 ) return pow( ( float( i ) + 0.5 ) / float( ROOM_LOOKS ), 1.1 ) * 1.24 * vec2( cos( a ), sin( a ) );
+		a = float( i ) * 0.8975979;
+		return vec2( cos( a ), sin( a ) );
+	}
+	/* How much a thing found that far round counts: is it really between here and
+	   some part of the lamp? The nearer it is to here, the nearer the middle it
+	   has to be. A beam close under the ceiling was found from a yard away and
+	   taken for what threw the shadow, and where one reading saw it and the next
+	   did not, the edge of the mantel's shadow broke into rectangles. Never quite
+	   nothing: a thing only just out of the way is still what to measure by. */
+	float roomBetween( const in float off, const in float there, const in float here, const in float lamp, const in float texel ) {
+		float wide = lamp * max( 1.0 / there - 1.0 / here, 0.0 ) + texel;
+		return 1.002 - smoothstep( wide, wide * 1.6, off );
 	}
 	float roomSpotDistance( const in float depth ) {
 		return ${SPOT_NEAR}.0 * ${SPOT_FAR}.0 / ( ${SPOT_FAR}.0 - depth * ${SPOT_FAR - SPOT_NEAR}.0 );
@@ -184,16 +197,26 @@ const SOFT_SHADOWS = /* glsl */ `
 		slope = clamp( slope, - steep, steep );
 		float search = max( lamp * ( 1.0 / clear - 1.0 / max( here, clear * 1.1 ) ), 1.4 / mapSize.x );
 		float found = 0.0;
+		float hid = 0.0;
+		float stray = 9.0;
 		float sum = 0.0;
 		for ( int i = 0; i < ROOM_LOOKS; i ++ ) {
 			vec2 offset = roomLook( i ) * search;
 			float depth = unpackRGBAToDepth( texture2D( shadowMap, at.xy + offset ) );
-			if ( depth < at.z + dot( slope, offset ) + slack ) { sum += roomSpotDistance( depth ); found += 1.0; }
+			if ( depth < at.z + dot( slope, offset ) + slack ) {
+				float there = roomSpotDistance( depth );
+				hid += 1.0;
+				float much = roomBetween( length( offset ), there, here, lamp, 1.4 / mapSize.x );
+				if ( much < 0.5 ) stray = min( stray, length( offset ) );
+				sum += there * much;
+				found += much;
+			}
 		}
-		if ( found < 0.5 ) return 1.0;
+		if ( hid < 0.5 ) return 1.0;
 		float blocker = sum / found;
 		float blur = clamp( lamp * max( here - blocker, 0.0 ) / ( blocker * here ), 1.4 / mapSize.x, search );
-		if ( found > float( ROOM_LOOKS ) - 0.5 ) return 0.0;
+		// dark whichever way it looked, and none of that was something off to one side. well off: only a few of the looks are inside a narrow edge
+		if ( hid > float( ROOM_LOOKS ) - 0.5 && stray > blur * 2.0 ) return 0.0;
 		// a curved surface leaves its own tangent the further out it is read
 		slack -= blur * here * 0.1 * unit;
 		float lit = 0.0;
@@ -219,6 +242,8 @@ const SOFT_SHADOWS = /* glsl */ `
 		// a texel of the map is this wide by here, and that much steeper the more it is seen edge-on
 		float slack = - bias * ( far - near ) + 1.5 + here * 3.0 / mapSize.x;
 		float found = 0.0;
+		float hid = 0.0;
+		float stray = 9.0;
 		float sum = 0.0;
 		for ( int i = 0; i < ROOM_LOOKS; i ++ ) {
 			vec2 disc = roomLook( i ) * search;
@@ -226,12 +251,18 @@ const SOFT_SHADOWS = /* glsl */ `
 			float depth = near + unpackRGBAToDepth( texture2D( shadowMap, cubeToUV( ray, texel ) ) ) * ( far - near );
 			float grazing = dot( ray, face );
 			float surface = abs( grazing ) > 0.02 ? clamp( lean / grazing, here * 0.75, here * 1.3 ) : here;
-			if ( depth < surface - slack ) { sum += depth; found += 1.0; }
+			if ( depth < surface - slack ) {
+				hid += 1.0;
+				float much = roomBetween( length( disc ), depth, here, lamp, 2.8 / mapSize.x );
+				if ( much < 0.5 ) stray = min( stray, length( disc ) );
+				sum += depth * much;
+				found += much;
+			}
 		}
-		if ( found < 0.5 ) return 1.0;
+		if ( hid < 0.5 ) return 1.0;
 		float blocker = sum / found;
 		float blur = clamp( lamp * max( here - blocker, 0.0 ) / ( blocker * here ), 2.8 / mapSize.x, search );
-		if ( found > float( ROOM_LOOKS ) - 0.5 ) return 0.0;
+		if ( hid > float( ROOM_LOOKS ) - 0.5 && stray > blur * 2.0 ) return 0.0;
 		slack += blur * here * 0.12;
 		float lit = 0.0;
 		float turn = roomGrain();

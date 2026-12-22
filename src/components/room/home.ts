@@ -120,7 +120,7 @@ export function buildHome(
   const darkWood = keep(finished(scans, "walnut", { colour: "#4c3223", rough: 0.75 }));
   const brass = keep(new THREE.MeshStandardMaterial({ color: "#c1924c", roughness: 0.3, metalness: 1 }));
   const iron = keep(new THREE.MeshStandardMaterial({ color: "#1d1b1a", roughness: 0.62, metalness: 0.85 }));
-  const curtainCloth = keep(finished(scans, "linen", { colour: "#a98452", relief: 1.6, extra: { side: THREE.DoubleSide } }));
+  const curtainCloth = keep(finished(scans, "linen", { colour: "#a98452", relief: 1.6, extra: { side: THREE.DoubleSide, vertexColors: true } }));
   const oatmeal = keep(finished(scans, "linen", { colour: "#d6c6a6", relief: 1.8, extra: { side: THREE.DoubleSide } }));
   const mustard = keep(finished(scans, "linen", { colour: "#b98a34", relief: 1.8, extra: { side: THREE.DoubleSide } }));
   const blanket = keep(finished(scans, "linen", { colour: "#b9a37c", relief: 2.2, extra: { side: THREE.DoubleSide, vertexColors: true } }));
@@ -159,8 +159,9 @@ export function buildHome(
   furnish("armchair", scans.model("lounge-chair", 1.2), 120);
 
   /* ---------- the coffee table, and what is on it ----------
-     The near end: tea. The far end: a candelabrum. The middle is left for
-     the pile of cases that lives there. */
+     The far end: tea. The near end is left for the pile of cases that lives
+     there, and for whoever is standing over it; the candelabrum is behind the
+     pile, where it lights the top cover and is not in front of it. */
   const table = furnish("coffee-table", scans.model("coffee-table", [1.2, TABLETOP / (0.525 * METRE), 1]), TABLETOP);
   // the scan's own top is one flat brown: this is four boards of walnut let into the frame, end to end with the sofa
   const boarded = keep(finished(scans, "walnut", { colour: "#5b3a24", rough: 0.55, relief: 1.6 }));
@@ -180,10 +181,11 @@ export function buildHome(
   const pot = scans.model("teapot", 1.35);
   pot?.children.forEach((c) => c.position.set(0.348, 0, -0.03));
   onTable(pot, 128, -34, 0.9);
-  onTable(scans.model("candelabra", 1.3), -128, -6, 0.5);
+  const branch = { x: 34, z: -52, turn: 0.5 };
+  onTable(scans.model("candelabra", 1.3), branch.x, branch.z, branch.turn);
   const candles = new THREE.Group();
-  candles.position.set(-128, TABLETOP, -6);
-  candles.rotation.y = 0.5;
+  candles.position.set(branch.x, TABLETOP, branch.z);
+  candles.rotation.y = branch.turn;
   /* The flames are air, like the fire's: atmosphere.ts draws them. What is here
      is the wick each of them stands on, bent over and burnt, and the light. */
   const wick = keep(new THREE.MeshStandardMaterial({ color: "#0d0a08", roughness: 1 }));
@@ -290,34 +292,52 @@ export function buildHome(
   fireLight.shadow.camera.near = 6;
   scene.add(fireLight);
 
-  /* ---------- a picture light over the mantel ----------
+  /* ---------- picture lights ----------
      The fire is under the shelf and lights nothing above it. What is over the
-     mantel has a brass trough of its own, on an arm out from the chimney. */
+     mantel has a brass trough of its own, on an arm out from the chimney; and
+     so has the noticeboard, which is in the corner furthest from every lamp. */
+  const lining = keep(new THREE.MeshStandardMaterial({ color: "#efe2c8", emissive: new THREE.Color("#ffca8c"), emissiveIntensity: 1.1, roughness: 0.6, side: THREE.BackSide }));
+  const filament = keep(lightSource("#ffd9a8", 7));
+  /** `on` is flat against a wall, its middle at the middle of the picture; `clear` is how far over the picture the trough is */
+  const pictureLight = (on: THREE.Object3D, picture: { height: number }, long: number, clear: number, candela: number) => {
+    const top = picture.height / 2 + clear;
+    const lit = new THREE.Group();
+    // brass outside and white within, and open towards the wall: its front lip comes down past the lamp, or standing in front of the picture you would have that in your eyes
+    const half = (r: number) => new THREE.CylinderGeometry(r, r, long, 24, 1, true, Math.PI, Math.PI * 1.28).rotateZ(-Math.PI / 2);
+    lit.add(put(half(10), brass, 0, top, 52));
+    const inside = put(half(9.4), lining, 0, top, 52);
+    inside.castShadow = false;
+    lit.add(inside);
+    for (const s of [-1, 1]) lit.add(put(slab(2, 19, 20, { ease: 0.9 }), brass, (s * long) / 2, top + 1, 52));
+    // held by an arm that comes up from behind the frame
+    const arm = new THREE.CatmullRomCurve3([[0, -clear - 6, 1], [0, -clear * 0.5, 2], [0, -4, 9], [0, 10, 26], [0, 13, 42], [0, 9, 52]].map(([x, y, z]) => new THREE.Vector3(x, y, z)));
+    lit.add(put(new THREE.TubeGeometry(arm, 32, 1.7, 10), brass, 0, top, 0));
+    const wire = new THREE.Mesh(rod(3, long - 18, 12).rotateZ(Math.PI / 2), filament);
+    wire.position.set(0, top + 2.5, 51);
+    lit.add(wire);
+    weld(lit);
+    on.add(lit);
+    on.updateWorldMatrix(true, false);
+    // as wide as the trough is long: no single point of it to throw a shadow from. just under the lip, or it burns a star on the brass
+    const washed = new THREE.SpotLight(new THREE.Color("#ffd3a0"), candela, 620, 1.12, 0.9, 2);
+    on.localToWorld(washed.position.set(0, top - 12, 58));
+    on.localToWorld(washed.target.position.set(0, -picture.height * 0.55, 6));
+    scene.add(washed, washed.target);
+  };
   const over = world.loci.find((l) => l.mount === "wall");
   if (over) {
-    const at = fire.worldToLocal(new THREE.Vector3(over.x, up(over.y), over.z));
-    const top = at.y + over.height / 2 + 62;
-    const lit = new THREE.Group();
-    // brass outside and white within, open underneath: from the front you see the trough, and only from below the lamp in it
-    const half = (r: number) => new THREE.CylinderGeometry(r, r, 136, 24, 1, true, Math.PI * 0.94, Math.PI * 1.12).rotateZ(-Math.PI / 2);
-    lit.add(put(half(10), brass, at.x, top, at.z + 52));
-    const lining = put(half(9.4), keep(new THREE.MeshStandardMaterial({ color: "#efe2c8", emissive: new THREE.Color("#ffca8c"), emissiveIntensity: 1.1, roughness: 0.6, side: THREE.BackSide })), at.x, top, at.z + 52);
-    lining.castShadow = false;
-    lit.add(lining);
-    for (const s of [-1, 1]) lit.add(put(slab(2, 19, 20, { ease: 0.9 }), brass, at.x + s * 68, top + 1, at.z + 52));
-    const arm = new THREE.CatmullRomCurve3([[0, -14, 0], [0, 4, 12], [0, 12, 34], [0, 6, 52]].map(([x, y, z]) => new THREE.Vector3(x, y, z)));
-    lit.add(put(new THREE.TubeGeometry(arm, 24, 2.2, 10), brass, at.x, top, at.z), put(rod(9, 3, 24).rotateX(Math.PI / 2), brass, at.x, top - 14, at.z + 1));
-    const filament = new THREE.Mesh(rod(3, 118, 12).rotateZ(Math.PI / 2), keep(lightSource("#ffd9a8", 7)));
-    filament.position.set(at.x, top + 1, at.z + 52);
-    lit.add(filament);
-    weld(lit);
-    fire.add(lit);
-    // as wide as the trough is long: no single point of it to throw a shadow from
-    const washed = new THREE.SpotLight(new THREE.Color("#ffd3a0"), 170_000, 620, 1.12, 0.9, 2);
-    fire.localToWorld(washed.position.set(at.x, top + 10, at.z + 66));
-    fire.localToWorld(washed.target.position.set(at.x, at.y - over.height * 0.55, at.z + 6));
-    scene.add(washed, washed.target);
+    const at = new THREE.Group();
+    fire.worldToLocal(at.position.set(over.x, up(over.y), over.z));
+    fire.add(at);
+    pictureLight(at, over, 136, 62, 170_000);
   }
+  const { board } = world;
+  const pinned = new THREE.Group();
+  pinned.position.set(board.fx, up(board.fy), board.fz);
+  pinned.rotation.y = (board.rot * Math.PI) / 180;
+  scene.add(pinned);
+  // close over it: the picture rail is a hand's breadth above, and its plate is screwed on under that
+  pictureLight(pinned, board, 150, 42, 105_000);
 
   /* ---------- plants ---------- */
   furnish("plant-window", scans.model("plant", 1.95), 90);
@@ -354,10 +374,10 @@ export function buildHome(
     fix(facing(slab(w, h, d, { ease: 0.5 })), timber, x, y, z);
   };
   for (const s of [-1, 1]) {
-    casing(8, win.height, reveal, win.x + s * (win.width / 2 - 4), wy, wz - reveal / 2);
+    bar(8, win.height, reveal, win.x + s * (win.width / 2 - 4), wy, wz - reveal / 2);
     (s > 0 ? bar : casing)(win.width, 8, reveal, win.x, wy + s * (win.height / 2 - 4), wz - reveal / 2);
     // the architrave, on the room side
-    casing(26, win.height + 52, 10, win.x + s * (win.width / 2 + 11), wy, wz + 5);
+    bar(26, win.height + 52, 10, win.x + s * (win.width / 2 + 11), wy, wz + 5);
   }
   casing(win.width + 60, 28, 12, win.x, wy + win.height / 2 + 12, wz + 6);
   // the sashes: a frame, and bars between six panes
@@ -368,8 +388,8 @@ export function buildHome(
   }
   bar(12, win.height - 40, 16, win.x, wy, sash);
   for (const s of [-1, 1]) bar(win.width - 40, 7, 11, win.x, wy + s * (win.height / 6), sash);
-  // the sill
-  casing(win.width + 84, 13, 74, win.x, wy - win.height / 2 - 6, wz + 20);
+  // the sill: as far as the curtains, and not through them
+  fix(slab(win.width + 22, 13, 74, { ease: 2.6 }), timber, win.x, wy - win.height / 2 - 6, wz + 20);
   /* Glass, by its reflections and nothing else: at night a window gives the
      room back to you, faintly, over the top of the view. A reflection is the
      room again on the other side of the glass, so that is what this is: each
@@ -386,7 +406,7 @@ export function buildHome(
     keep(new THREE.MeshBasicMaterial({ color: new THREE.Color(colour).multiplyScalar(much), map: map ?? null, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
   const clothGhost = ghost("#ffb566", 0.075, shade.emissiveMap);
   // a bulb under a white shade, twenty feet off and out of focus
-  const bulbGhost = ghost(p.light, 0.3, keep(softSpot()));
+  const bulbGhost = ghost(p.light, 0.11, keep(softSpot()));
   for (const [off, dim] of [[0, 1], [5, 0.45]] as const) {
     const again = new THREE.Mesh(shadeShape, dim === 1 ? clothGhost : keep(Object.assign(clothGhost.clone(), { color: clothGhost.color.clone().multiplyScalar(dim) })));
     ghosts.push({ again, off });
@@ -416,40 +436,59 @@ export function buildHome(
     scene.add(succulent);
   }
 
-  // curtains on a rod: gathered at the rings, falling open to the floor
-  const rodY = wy + win.height / 2 + 52;
-  const pole = put(rod(5, win.width + 350, 14), brass, win.x, rodY, wz + 42);
+  /* Curtains on a pole: gathered at the rings, falling open to the floor. The
+     window is hard up in the corner, so the one on the right is pushed all the
+     way back against the wall, and the pole goes into a socket there. */
+  const rodY = up(G.ceilY) - 13;
+  const poleFrom = win.x - win.width / 2 - 182;
+  const pole = put(rod(4.5, G.roomX - poleFrom, 14), brass, (G.roomX + poleFrom) / 2, rodY, wz + 42);
   pole.rotation.z = Math.PI / 2;
-  const rail = [pole];
-  for (const s of [-1, 1]) {
-    const finial = put(new THREE.SphereGeometry(10, 20, 14), brass, win.x + s * (win.width / 2 + 180), rodY, wz + 42);
-    rail.push(finial);
-  }
-  scene.add(...rail);
-  weld(scene, rail);
+  const socket = put(rod(11, 5, 24), brass, G.roomX - 2.5, rodY, wz + 42);
+  socket.rotation.z = Math.PI / 2;
+  const rail = [pole, socket, put(new THREE.SphereGeometry(10, 20, 14), brass, poleFrom, rodY, wz + 42)];
   const curtains: { geometry: THREE.BufferGeometry; rest: Float32Array; phase: number }[] = [];
-  for (const s of [-1, 1]) {
-    const height = rodY - FLOOR - 6;
-    const width = 156;
-    const folds = 8;
-    const geometry = new THREE.PlaneGeometry(width, height, folds * 14, 18);
+  const corner = win.x + win.width / 2 + 16;
+  for (const { s, width, folds, at } of [
+    { s: -1, width: 156, folds: 8, at: win.x - win.width / 2 - 94 },
+    { s: 1, width: G.roomX - 6 - corner, folds: 5, at: (corner + G.roomX - 6) / 2 },
+  ]) {
+    const height = rodY - FLOOR - 9;
+    const geometry = new THREE.PlaneGeometry(width, height, folds * 14, 26);
     const pos = geometry.getAttribute("position") as THREE.BufferAttribute;
     const uv = geometry.getAttribute("uv") as THREE.BufferAttribute;
+    const shade = new Float32Array(pos.count * 3);
     for (let i = 0; i < pos.count; i++) {
       const across = pos.getX(i) / width + 0.5;
       const fall = 0.5 - pos.getY(i) / height; // 0 at the rod, 1 at the hem
-      // folds wander as they fall, and no two are the same depth
-      const phase = across * folds * Math.PI * 2 + Math.sin(across * 9 + s) * 0.7 + Math.sin(fall * 3.1 + across * 5) * 0.55;
-      const deep = 8 + 7 * fall + 3 * Math.sin(across * 17 + s * 2);
-      pos.setZ(i, Math.sin(phase) * deep + Math.sin(phase * 2 + 1) * 1.6);
-      pos.setX(i, pos.getX(i) * (0.9 + 0.12 * fall) + Math.cos(phase) * 3.4);
+      /* Pinched in pleats at the top, and let go: the folds wander as they fall,
+         some of them running out and the rest opening to make up for it. */
+      const loose = THREE.MathUtils.smoothstep(fall, 0.02, 0.45);
+      const phase = across * folds * Math.PI * 2 + Math.sin(across * 9 + s) * 0.7 + loose * (Math.sin(fall * 3.1 + across * 5) * 0.75 + Math.sin(across * 13 + s * 3) * 0.6);
+      const deep = 6 + 8 * loose * (0.75 + 0.45 * Math.sin(across * 17 + s * 2) + 0.2 * Math.sin(across * 6 + fall * 4));
+      // round where it bellies out, and tight where it turns back
+      const wave = Math.sin(phase);
+      pos.setZ(i, (wave > 0 ? wave ** 0.8 : -((-wave) ** 1.25)) * deep + Math.sin(phase * 2 + 1) * 1.4 * loose);
+      pos.setX(i, pos.getX(i) * (0.92 + 0.08 * fall) + Math.cos(phase) * 3 * loose);
+      // the hem is let down unevenly, and nearly touches
+      if (fall === 1) pos.setY(i, pos.getY(i) + 2.4 * Math.sin(across * 11 + s) - 1);
       uv.setXY(i, (uv.getX(i) * width * 2.1) / METRE, (uv.getY(i) * height) / METRE);
+      // deep in a fold there is less light than a lamp across the room would have you think
+      const hidden = 0.62 + 0.38 * THREE.MathUtils.smoothstep(wave, -1, 0.3);
+      shade.set([hidden, hidden * 0.985, hidden * 0.96], i * 3);
     }
+    geometry.setAttribute("color", new THREE.BufferAttribute(shade, 3));
     geometry.computeVertexNormals();
-    const curtain = put(geometry, curtainCloth, win.x + s * (win.width / 2 + 92), rodY - height / 2, wz + 42);
-    scene.add(curtain);
+    scene.add(put(geometry, curtainCloth, at, rodY - 9 - height / 2, wz + 42));
     curtains.push({ geometry, rest: (pos.array as Float32Array).slice(), phase: s });
+    // a ring to every pleat
+    for (let i = 0; i < folds; i++) {
+      const ring = put(new THREE.TorusGeometry(7.4, 1.1, 6, 20), brass, at + ((i + 0.5) / folds - 0.5) * width * 0.92, rodY - 2.4, wz + 42);
+      ring.rotation.y = Math.PI / 2 - 0.12;
+      rail.push(ring);
+    }
   }
+  scene.add(...rail);
+  weld(scene, rail);
 
   /* Moonlight, coming in through the glass. The light is outside, behind the
      back wall; the wall is built round the window and casts a shadow, so what
@@ -460,7 +499,38 @@ export function buildHome(
   scene.add(moon, moon.target);
 
   /* ---------- beams, panelling, the door ---------- */
-  for (const z of [-1150, -540, 70, 600]) fix(slab(G.roomX * 2, 40, 58, { ease: 4 }), beamWood, 0, up(G.ceilY) - 20, z);
+  /** A beam is a good deal longer than the photograph of one. The grain is drawn
+      out along it, and climbs across it as it goes, the way it does in a tree
+      that grew on a slope: by the time the picture comes round again, that part
+      of it has gone off the edge. */
+  const beam = (length: number, deep: number, wide: number, x: number, z: number, turn = 0) => {
+    const hewn = slab(length, deep, wide, { ease: 4, grain: "x" });
+    const at = hewn.getAttribute("position");
+    const uv = hewn.getAttribute("uv") as THREE.BufferAttribute;
+    for (let i = 0; i < uv.count; i++) {
+      const along = at.getX(i) / METRE;
+      uv.setXY(i, uv.getX(i) + along * 0.11, uv.getY(i) - along * (1 - 1 / 2.7));
+    }
+    fix(hewn, beamWood, x, up(G.ceilY) - deep / 2, z, turn);
+  };
+  const BEAMS = [-1150, -540, 70, 600];
+  /* A bookcase goes up to the ceiling, and a beam that got to the wall behind it
+     went in through the front, over the top of the books. Where there is a case
+     in the way the beam stops short, and is let into another that runs along in
+     front of the case from one whole beam to the next: a trimmer, which is what
+     a carpenter does round a chimney. */
+  const inTheWay = world.units.filter((u) => u.furniture === "shelf" && u.rot === -90);
+  const cut = (z: number) => inTheWay.some((u) => Math.abs(z - u.fz) < u.width / 2 + 23 + 29);
+  const face = G.roomX - 30 - 75 - 2;
+  for (const z of BEAMS) {
+    const to = cut(z) ? face - 30 : G.roomX;
+    beam(to + G.roomX, 40, 58, (to - G.roomX) / 2, z);
+  }
+  if (BEAMS.some(cut)) {
+    const from = Math.max(G.backZ, ...BEAMS.filter((z) => !cut(z) && z < inTheWay[0]!.fz));
+    const to = Math.min(G.frontZ, ...BEAMS.filter((z) => !cut(z) && z > inTheWay[0]!.fz));
+    beam(to - from, 40, 46, face - 23, (from + to) / 2, Math.PI / 2);
+  }
 
   /* ---------- a brass spot or two for each bookcase ----------
      The shades over the middle of the room stop short of the shelves: the light
@@ -498,7 +568,7 @@ export function buildHome(
   }
 
   /** panelling along a wall: rails, and stiles between recessed boards. `at` is the wall's middle. */
-  const panel = (length: number, x: number, z: number, turn: number, opening?: { from: number; to: number }) => {
+  const panel = (length: number, x: number, z: number, turn: number, opening?: { from: number; to: number }, topped = true) => {
     const cos = Math.cos(turn);
     const sin = Math.sin(turn);
     // along the wall, and out from it
@@ -513,14 +583,15 @@ export function buildHome(
     for (const [from, to] of opening ? [[-length / 2, opening.from], [opening.to, length / 2]] as const : [[-length / 2, length / 2]] as const) {
       on(slab(to - from, 9, 11, { ease: 3 }), (from + to) / 2, 470, 5.5);
     }
-    // cornice: over a window the moon is behind it, and none of it is lit from there
-    const cornice = slab(length, 26, 14, { ease: 5 });
-    on(opening ? facing(cornice) : cornice, 0, roomH - 13, 7);
     const count = Math.max(1, Math.round(length / 138));
     for (let i = 0; i <= count; i++) {
       const along = -length / 2 + (length * i) / count;
       on(slab(19, 94, 8), Math.max(-length / 2 + 9.5, Math.min(length / 2 - 9.5, along)), 78, 4);
     }
+    // cornice: over a window the moon is behind it, and none of it is lit from there
+    if (!topped) return;
+    const cornice = slab(length, 26, 14, { ease: 5 });
+    on(opening ? facing(cornice) : cornice, 0, roomH - 13, 7);
   };
   const deep = G.frontZ - G.backZ;
   const midZ = (G.frontZ + G.backZ) / 2;
@@ -532,7 +603,9 @@ export function buildHome(
   panel(G.roomX * 2, 0, G.backZ, 0, { from: win.x - win.width / 2 - 20, to: win.x + win.width / 2 + 20 });
   const door = home.door;
   const beside = G.roomX - (door.width / 2 + 24);
-  for (const s of [-1, 1]) panel(beside, door.x + s * (door.width / 2 + 24 + beside / 2), G.frontZ, Math.PI);
+  for (const s of [-1, 1]) panel(beside, door.x + s * (door.width / 2 + 24 + beside / 2), G.frontZ, Math.PI, undefined, false);
+  // the panelling stops for the door, and the cornice goes on over the top of it
+  fix(slab(G.roomX * 2, 26, 14, { ease: 5 }), timber, 0, FLOOR + roomH - 13, G.frontZ - 7, Math.PI);
 
   /* The door you came in by: four panels, sunk into a frame. */
   const dz = G.frontZ - 4;
@@ -581,16 +654,19 @@ export function buildHome(
   /* ---------- the console on the long wall: a radio, and something to read ---------- */
   const consoleTop = 164;
   const long = furnish("console", scans.model("console", [1.06, consoleTop / (0.949 * METRE), 0.82]), consoleTop);
-  const radio = scans.model("boombox", 1.15);
+  /* From the left: the wireless, the books, and the lamp to see them by
+     (dressDen). There is a hand's breadth between each: the books used to go
+     right through the shade. */
+  const radio = scans.model("boombox", 1);
   if (radio) {
-    radio.position.set(-52, consoleTop, 2);
+    radio.position.set(-64, consoleTop, 2);
     radio.rotation.y = 0.16;
     long.add(radio);
   }
-  const reading = scans.model("books", 1.35);
+  const reading = scans.model("books", 1);
   if (reading) {
     // scanned from its left-hand end
-    reading.position.set(44, consoleTop, -8);
+    reading.position.set(16, consoleTop, -8);
     reading.rotation.y = -0.1;
     long.add(reading);
   }

@@ -9,7 +9,7 @@ import { isDraft } from "@/lib/drafts";
 import type { Entry } from "@/lib/schema";
 import { draw as spineOf } from "@/lib/spine";
 import { channelsFrom, MISSING, posterForEntry, thumbnailForEntry } from "@/lib/youtube";
-import { G, GAP, hash, lensFor, reach, SET, signOf, type Accepts, type Unit, type World } from "./world";
+import { G, GAP, hash, lensFor, lying, LYING, PILED, reach, SET, signOf, type Accepts, type Unit, type World } from "./world";
 import type { Palette, Venue } from "./venues";
 import {
   boardTexture,
@@ -281,8 +281,6 @@ const STOP = 1.6;
 const SHADE = 34;
 /** Drawn in the picture and nowhere else: not when it is asked how far away things are, or what they reflect. */
 const PAINTED = 2;
-/** The pitch of a pile: a case, and the air a case lets in under the next. */
-const PILED = 22.5;
 
 type Shade = THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
 
@@ -857,6 +855,8 @@ export function buildStage(
     return cut;
   };
 
+  /** the name board that stands up out of the crate, where there is one */
+  let inCrate: THREE.Mesh | null = null;
   for (const unit of world.units) {
     const group = fitted?.shelved && unit.furniture === "shelf" ? new THREE.Group() : buildUnit(unit, { timber: timberMat, back: backMat, crate: crateMat, metal });
     group.position.set(unit.fx, up(unit.fy), unit.fz);
@@ -880,11 +880,18 @@ export function buildStage(
        stands up out of it, like a card pushed in among the records. */
     const crate = unit.furniture === "crate";
     const name = signOf(unit);
+    /* A tall bookcase has no doors under it, only a hand's breadth of board
+       between its moulding and its skirting, and the name on it is cut to fit
+       that: at its full size its foot was behind the skirting. */
+    const drop = G.floorY - unit.fy - unit.height / 2;
+    const tight = unit.furniture === "shelf" && !fitted?.shelved && drop < 172;
+    const cut = tight ? Math.min(1, Math.max(20, drop - 50) / name.height) : 1;
     const signFace = keep(new THREE.MeshPhysicalMaterial({ map: keep(signTexture(unit.label)), color: STOCK, specularIntensity: PRINT, roughness: 0.5, clearcoat: 1, clearcoatRoughness: 0.15 }));
-    const { box: sign } = fronted(name.width, name.height, 7, metal, signFace, 0.8);
+    const { box: sign } = fronted(name.width * cut, name.height * cut, 7, metal, signFace, 0.8);
     // the pile's lies on the table in front of it
     const signDepth = depthOf(unit) / 2;
-    sign.position.set(0, -name.down, crate ? signDepth - 6 : unit.furniture === "table" ? 4 : signDepth + PLINTH - 4);
+    sign.position.set(0, tight ? -unit.height / 2 - (drop - 3) / 2 : -name.down, crate ? signDepth - 6 : unit.furniture === "table" ? 4 : signDepth + PLINTH - 4);
+    if (crate) inCrate = sign;
     sign.userData["hit"] = {
       kind: "sign",
       key: `sign-${unit.key}`,
@@ -902,8 +909,8 @@ export function buildStage(
        reticle is a real ray, and a real ray goes between two things that do
        not meet. Height keeps a few units back for the shelf board. */
     const pile: Case[] = [];
-    // a case on the coffee table is its own size, not the size of a grid slot
-    const size = unit.furniture === "table" ? { w: 80, h: 104 } : { w: slot.w + GAP - 3.4, h: slot.h - 10 };
+    const pileUp = lying(unit.sleeves);
+    const size = unit.furniture === "table" ? LYING : { w: slot.w + GAP - 3.4, h: slot.h - 10 };
     for (const sleeve of unit.sleeves) {
       const entry = entries[sleeve.entry];
       if (!entry) continue;
@@ -926,15 +933,8 @@ export function buildStage(
          in the air half a case clear of the box. */
       const stand = depthOf(unit) / 2 - 22;
       if (unit.furniture === "table") {
-        /* The played-to-death pile is a pile, not a grid: each case dropped on
-           the last, a little askew, the top one the one you went back to.
-           Past eight nobody would trust it, and they start another beside it. */
-        const nth = unit.sleeves.indexOf(sleeve);
-        const piles = unit.sleeves.length > 8 ? 2 : 1;
-        const i = Math.floor(nth / piles);
-        const aside = piles === 1 ? 0 : nth % 2 ? 46 : -46;
-        const turn = (((hash(sleeve.key) % 31) - 15) / piles) * (Math.PI / 180);
-        mesh.position.set(aside + Math.sin(i * 2.1) * (10 / piles), Math.cos(i * 1.7) * 8, 11 + i * PILED);
+        const { x, y, high, turn } = pileUp[unit.sleeves.indexOf(sleeve)]!;
+        mesh.position.set(x, y, high);
         mesh.rotation.z = turn;
       } else {
         // put back by hand: none of them is quite in line, or quite square
@@ -1221,10 +1221,25 @@ export function buildStage(
   }
   for (const [key, thing] of movables) thing.userData["movable"] = key;
   /* The crate's name board had nothing holding it up, and now you can walk
-     right round it. This is its stake, down among the records. It is cut last,
-     or every plank after it would come from further along the tree. */
+     right round it, to where the back of it was a bar of blank brass. The brass
+     is only a rim: behind the card is a board, with two ledges screwed across
+     it to keep it flat, and a stake down among the records. All of it is cut
+     last, or every plank after it would come from further along the tree. */
   const box = world.units.find((u) => u.furniture === "crate");
-  if (box && !fitted) movables.get("crate")!.add(put(slab(16, 64, 3, { ease: 0.8 }), crateMat, 0, G.floorY - box.fy + box.height / 2 + 6, depthOf(box) / 2 - 11.5));
+  if (box && inCrate) {
+    const board: THREE.Mesh = inCrate;
+    board.geometry.computeBoundingBox();
+    const { x: width, y: height } = board.geometry.boundingBox!.getSize(new THREE.Vector3()).subScalar(6);
+    const backing = new THREE.Group();
+    backing.add(put(slab(width, height, 2, { ease: 0.6 }), crateMat, 0, 0, -3.9));
+    for (const s of [-1, 1]) {
+      backing.add(put(slab(15, height - 5, 4, { ease: 1 }), crateMat, s * width * 0.36, 0, -6.4));
+      for (const t of [-1, 1]) backing.add(put(new THREE.SphereGeometry(1.9, 10, 6).scale(1, 1, 0.4), metal, s * width * 0.36, t * height * 0.27, -8.5));
+    }
+    weld(backing);
+    board.add(backing);
+    board.parent!.add(put(slab(16, 64, 3, { ease: 0.8 }), crateMat, 0, box.height / 2 + 6, depthOf(box) / 2 - 12.6));
+  }
   // one rug on top of another lies on it, and not in it
   const RUGS_DEEP = 3.6;
   const stand = (to: World) => {

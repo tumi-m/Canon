@@ -133,7 +133,8 @@ export const VENUES: readonly Venue[] = [
         changed: { x: -190, maxWidth: 1000 },
         good: { x: G.roomX - 30, z: -760, maxWidth: 640 },
         odds: { furniture: "shelf", x: -(G.roomX - 30), y: -50, z: -60, rot: 90, tilt: 0, maxWidth: 480 },
-        played: { x: 222, y: G.floorY - 138, z: -462 },
+        // at the near end of the table, where you can stand over it
+        played: { x: 237, y: G.floorY - 138, z: -340 },
       },
       set: { x: G.roomX - 90, z: 70 },
       capsule: { fx: 745, fz: G.backZ + 124, rot: -7 },
