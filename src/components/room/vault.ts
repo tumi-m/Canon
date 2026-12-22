@@ -611,7 +611,7 @@ const NESTS = {
   strong: [...row(2, 4, 1), ...row(3, 5, 1)],
 } satisfies Record<string, Nest>;
 
-export function fitVault({ scene, world, palette, scans, keep, still }: Site): Fitted {
+export function fitVault({ scene, world, palette, scans, keep }: Site): Fitted {
   const steel = satin(keep);
   const cabinet = steel("#a9adae", { rough: 0.5 });
   const doors = steel("#bcbfbf", { rough: 0.5, tinted: true });
@@ -1183,7 +1183,8 @@ export function fitVault({ scene, world, palette, scans, keep, still }: Site): F
 
   return {
     tick() {
-      if (!still) tell();
+      // a clock that is right is not movement
+      tell();
     },
   };
 }

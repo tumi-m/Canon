@@ -897,6 +897,8 @@ export function buildStage(
     const own = keep((mesh.material as THREE.MeshStandardMaterial).clone());
     own.emissive.set(p.light);
     own.emissiveMap = own.map;
+    // said here and not only as it breathes: with motion turned down it never did, and shone like a lantern
+    own.emissiveIntensity = 0.05;
     mesh.material = own;
     breathing.push(own);
   });
