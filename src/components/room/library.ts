@@ -3,6 +3,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Fitted, Site } from "./fitout";
 import type { HomeAnchors } from "./atmosphere";
 import { bookBinding, Shelver, shuffled } from "./books";
+import { billet, burningWood } from "./hearth";
 import { finished, put, rod, sheet, slab, turned } from "./joinery";
 import { bareLamp, coneLamp } from "./light";
 import { METRE } from "./scans";
@@ -103,6 +104,50 @@ function pointed(half: number, foot: number, spring: number, rise: number, steps
   }
   points.push(new THREE.Vector2(half, foot));
   return points;
+}
+
+/**
+ * A timber that grew bent, squared up along its own curve: `thick` in the plane
+ * of the bend and `deep` across it. The grain goes round with it, which is why
+ * they went looking for a bent tree and did not cut one out of a plank.
+ */
+function bowed(line: readonly (readonly [number, number])[], thick: number, deep: number): THREE.BufferGeometry {
+  const curve = new THREE.SplineCurve(line.map(([x, y]) => new THREE.Vector2(x, y)));
+  const steps = 24;
+  const long = curve.getLength();
+  const ease = 2.4;
+  const [t, d] = [thick / 2, deep / 2];
+  // round the outside of it, a pair of corners to every arris
+  const ring = [[t, -d + ease], [t, d - ease], [t - ease, d], [-t + ease, d], [-t, d - ease], [-t, -d + ease], [-t + ease, -d], [t - ease, -d]] as const;
+  const at: number[] = [];
+  const uv: number[] = [];
+  const index: number[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const p = curve.getPointAt(i / steps);
+    const along = curve.getTangentAt(i / steps);
+    let round = 0;
+    // every side of it has corners of its own, so that light turns at an arris and not across a face
+    ring.forEach(([a, b], k) => {
+      const [c, e] = ring[(k + 1) % ring.length]!;
+      const side = Math.hypot(c - a, e - b);
+      for (const [m, n, r] of [[a, b, round], [c, e, round + side]] as const) {
+        at.push(p.x + along.y * m, p.y - along.x * m, n);
+        uv.push(r / METRE, (i / steps) * (long / METRE));
+      }
+      round += side;
+      if (i) {
+        const q = (i * ring.length + k) * 2;
+        const o = q - ring.length * 2;
+        index.push(o, q, o + 1, o + 1, q, q + 1);
+      }
+    });
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(at, 3));
+  g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  return g;
 }
 
 /* ---------- the bookcases ---------- */
@@ -498,6 +543,8 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
   /* ---------- the chimneypiece: a hood of squared stone over a fire you could stand in ---------- */
   const west = new THREE.Matrix4().makeRotationY(Math.PI / 2).setPosition(-G.roomX, FLOOR, hearth.z);
   const mouth = { w: 284, h: 166 };
+  // and the light of this one stands in front of it and not over it, so the wood is that much blacker
+  const burning = burningWood(keep, { sooty: 0.3 });
   const FACE = 72; // where world.ts hangs the picture: the front of the stone over the mantel
   {
     /** smoke has got out for four hundred years, and this is where it went */
@@ -581,26 +628,10 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
       fix(turned([[0, 0], [5, 1], [4, 5], [9, 11], [9.5, 15], [6, 21], [2, 25], [0, 27]], 18).translate(s * 82, 68, 124), brass, west);
       on(west, 6, 16, 6, s * 82, 20, 26, iron, 1.5);
     }
-    const char = keep(finished(scans, "bark", { colour: "#0e0a08", relief: 2.4 }));
-    // burnt through: blacker than any colour can be written
-    char.color.multiplyScalar(0.3);
-    const bark = keep(finished(scans, "bark", { colour: "#6f5d49", relief: 1.8 }));
-    const log = (rad: number, long: number, x: number, y: number, z: number, turn: number, lean: number, material: THREE.Material) => {
-      const g = rod(rad, long, 14, 0.9);
-      const a = g.getAttribute("position");
-      // no tree is a pipe
-      for (let i = 0; i < a.count; i++) {
-        const t = a.getY(i) / long;
-        a.setX(i, a.getX(i) * (1 + 0.08 * Math.sin(t * 9 + i)) + Math.sin(t * 4 + rad) * rad * 0.22);
-      }
-      fix(g.rotateZ(Math.PI / 2).rotateX(lean).rotateY(turn).translate(x, y, z), material, west);
-    };
-    log(15, 176, 4, 45, 54, 0.04, 0.03, char);
-    log(13, 158, -8, 44, 92, -0.07, 0.02, char);
-    log(11.5, 132, 6, 68, 74, 0.32, 0.05, char);
-    log(8, 70, -40, 84, 70, -0.5, 0.05, char);
+    // the same fire the den has: it is laid by the flames, which are the same flames
+    for (const piece of burning.wood) fix(piece, burning.glowing, west);
     // a deep bed of ash, burning underneath
-    const ashes = keep(finished(scans, "dressed-stone", { colour: "#6b635c", relief: 2.2, rough: 1.4, extra: { vertexColors: true } }));
+    const ashes = keep(finished(scans, "dressed-stone", { colour: "#4d4844", relief: 1.4, rough: 1.4, extra: { vertexColors: true } }));
     const bed = new THREE.PlaneGeometry(2, 2, 56, 40).rotateX(-Math.PI / 2);
     const lie = bed.getAttribute("position");
     const drift = (x: number, z: number) => mottle(x, 3, z, 34) - 0.5;
@@ -616,18 +647,19 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
     bed.computeVertexNormals();
     // white where it has burnt out, black where it has not
     fix(dyed(metred(bed), (x, _y, z) => 0.18 + 0.9 * smooth(-0.22, 0.3, drift(x * 1.6 + 40, z * 1.6))).translate(0, 11, 80), ashes, west);
-    // more wood, waiting in a basket
-    const basket = scans.model("basket", [1.5, 1.9, 1.35]);
+    // more wood, waiting in a basket: all of it on the hearth, between the pier and the edge
+    const basket = scans.model("basket", [1.5, 1.9, 1.2]);
     if (basket) {
       const g = new THREE.Group();
       g.applyMatrix4(west);
-      basket.position.set(-206, 11, 206);
-      basket.rotation.y = 0.2;
+      basket.position.set(-206, 11, 187);
+      basket.rotation.y = 0.05;
       g.add(basket);
       scene.add(g);
-      log(10, 84, -206, 32, 196, 0.12, 0.05, bark);
-      log(11, 80, -204, 34, 216, -0.1, 0.08, bark);
-      log(9.5, 86, -208, 52, 206, 0.24, 0.02, bark);
+      const bark = keep(finished(scans, "bark", { colour: "#6f5d49", relief: 1.8 }));
+      for (const [thick, long, x, y, z, turn, seed, split] of [[10, 84, -206, 32, 176, 0.06, 11, 0.4], [11, 80, -204, 34, 197, -0.08, 12, 0], [9.5, 86, -208, 52, 186, 0.16, 13, 0.5]] as const) {
+        fix(billet(thick, long, seed, split).rotateY(seed * 2.1).rotateZ(Math.PI / 2).rotateY(turn).translate(x, y, z), bark, west);
+      }
     }
     // the irons, leaning where they were left
     for (const [x, tip] of [[206, 0.1], [216, 0.14], [226, 0.09]] as const) {
@@ -636,19 +668,6 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
       lean(turned([[0, 0], [4, 2], [3, 6], [5, 10], [0, 15]], 12).translate(0, 126, 0));
       if (x === 216) lean(slab(22, 26, 3).translate(0, 12, 2));
     }
-  }
-  const embers = keep(lightSource("#ff5206", 2.4));
-  {
-    const coals: THREE.BufferGeometry[] = [];
-    for (let i = 0; i < 130; i++) {
-      const g = new THREE.IcosahedronGeometry(1.4 + r() * r() * 5, 0).rotateX(r() * 6).rotateY(r() * 6).scale(1.4, 0.7, 1);
-      const [a, d] = [i * 2.399, Math.sqrt(i / 130)];
-      // thickest under the logs, and a few that have rolled out to the front
-      coals.push(g.translate(Math.sin(a) * 88 * d, 12 + 21 * Math.max(0, 1 - d * d) ** 0.7, 78 + Math.cos(a) * 52 * d));
-    }
-    const glow = new THREE.Mesh(mergeGeometries(coals), embers);
-    glow.applyMatrix4(west);
-    scene.add(glow);
   }
   // a fire is a deeper orange than any lamp
   const fireLight = bareLamp({ colour: "#ff7d2c", candela: 175_000, at: new THREE.Vector3(0, 96, 214).applyMatrix4(west), size: 40 });
@@ -660,6 +679,30 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
   const wy = -win.y;
   const [sill, crown] = [wy - win.height / 2, wy + win.height / 2];
   const THICK = 176;
+  /* The recess is lit by the window it is beside. The bounced light is measured
+     inside the room and there is none of it in here, so each stone is told how
+     much of the glass it can see: that is what makes it pale by the tracery and
+     dark by the time it gets to the room. */
+  const reveal = keep(finished(scans, "dressed-stone", { colour: "#a89a80", relief: 1.1, extra: { vertexColors: true } }));
+  reveal.onBeforeCompile = (shader) => {
+    const [across, up] = [win.width - 132, win.height - 150];
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <emissivemap_fragment>",
+      /* glsl */ `#include <emissivemap_fragment>
+      {
+        vec3 stone = cameraPosition + ( vec4( - vViewPosition, 0.0 ) * viewMatrix ).xyz;
+        vec3 facing = inverseTransformDirection( normal, viewMatrix );
+        float sky = 0.0;
+        for ( int i = 0; i < 12; i ++ ) {
+          vec3 to = vec3( ${(win.x - across / 2).toFixed(1)}, ${(-win.y - win.height / 2 + 66).toFixed(1)}, ${(G.backZ - 178).toFixed(1)} ) + vec3( ( float( i % 3 ) + 0.5 ) * ${(across / 3).toFixed(1)}, ( float( i / 3 ) + 0.5 ) * ${(up / 4).toFixed(1)}, 0.0 ) - stone;
+          float far = dot( to, to ) + 1600.0;
+          to /= sqrt( far );
+          sky += max( dot( facing, to ), 0.0 ) * max( - to.z, 0.0 ) / far;
+        }
+        totalEmissiveRadiance += diffuseColor.rgb * vec3( 0.42, 0.55, 0.8 ) * sky * ${((across * up) / 12 / Math.PI).toFixed(1)};
+      }`,
+    );
+  };
   const near = pointed(win.width / 2 - 14, sill + 10, crown - 214, 190);
   const far = pointed(win.width / 2 - 66, sill + 62, crown - 214, 134);
   {
@@ -691,7 +734,8 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
         dye.push(c, c, c);
         if (i && k) {
           const [n, c0] = [steps + 1, i * (steps + 1) + k];
-          index.push(c0 - n - 1, c0 - 1, c0 - n, c0 - n, c0 - 1, c0);
+          // facing in: turned the other way it was not there, and what you saw in the recess was the dark behind it
+          index.push(c0 - n - 1, c0 - n, c0 - 1, c0 - n, c0, c0 - 1);
         }
       }
     });
@@ -702,7 +746,23 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
     splay.setIndex(index);
     const loose = splay.toNonIndexed();
     loose.computeVertexNormals();
-    fix(loose, stone, north);
+    fix(loose, reveal, north);
+    /* and the wall behind it, facing out, where nobody can see it. It is for the
+       moon: a surface only stops a light that comes at its back, and the splay
+       has its face to this one, so the light went through and lit the edges of
+       every stone behind. */
+    const shell = [pointed(win.width / 2 - 9, sill + 5, crown - 214, 195), pointed(win.width / 2 - 61, sill + 57, crown - 214, 139)] as const;
+    const back: number[] = [];
+    const round = near.length;
+    for (let i = 0; i < round; i++) {
+      const [p, q, u, v] = [shell[0][i]!, shell[0][(i + 1) % round]!, shell[1][i]!, shell[1][(i + 1) % round]!];
+      for (const [c, z] of [[p, 0], [q, 0], [u, 1], [u, 1], [q, 0], [v, 1]] as const) back.push(c.x, c.y, -2 - z * (THICK - 2));
+    }
+    const behind = new THREE.BufferGeometry();
+    behind.setAttribute("position", new THREE.Float32BufferAttribute(back, 3));
+    behind.setAttribute("uv", new THREE.Float32BufferAttribute(new Float32Array((back.length / 3) * 2), 2));
+    behind.computeVertexNormals();
+    fix(dyed(behind, () => 0.5), stone, north);
     // the sill inside, sloped to throw the light down
     const foot = new THREE.BufferGeometry();
     const [a, b] = [near[0]!, far[0]!];
@@ -710,7 +770,7 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
     foot.setAttribute("uv", new THREE.Float32BufferAttribute([0, 0, win.width / METRE, 0, 0.2, THICK / METRE, (win.width - 40) / METRE, THICK / METRE], 2));
     foot.setIndex([0, 1, 2, 2, 1, 3]);
     foot.computeVertexNormals();
-    fix(dyed(foot, () => 1.02), stone, north);
+    fix(dyed(foot, () => 1.02), reveal, north);
     // the shelf of it, in the room
     for (const s of [-1, 1]) block(win.width / 2 + 24, 17, 40, s * (win.width / 4 + 12), sill + 2, 12, north);
 
@@ -724,9 +784,9 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
       return new THREE.Vector2(Math.cos(t) * lobe, crown - 157 + Math.sin(t) * lobe);
     });
     const outer = pointed(half + 8, sill + 50, crown - 214, 146);
-    fix(dyed(holed(outer, [...lights, eye], 26).translate(0, 0, -THICK - 20), () => 0.92), stone, north);
-    // a wall outside it, so that the only way in for the moon is the glass
-    fix(dyed(holed([new THREE.Vector2(-420, sill - 300), new THREE.Vector2(420, sill - 300), new THREE.Vector2(420, crown + 260), new THREE.Vector2(-420, crown + 260)], [pointed(half + 4, sill + 54, crown - 214, 141)], 6).translate(0, 0, -THICK - 28), () => 0.5), stone, north);
+    fix(dyed(holed(outer, [...lights, eye], 26).translate(0, 0, -THICK - 20), () => 0.92), reveal, north);
+    // a wall outside it, cut the same, so that the only way in for the moon is the glass
+    fix(dyed(holed([new THREE.Vector2(-420, sill - 300), new THREE.Vector2(420, sill - 300), new THREE.Vector2(420, crown + 260), new THREE.Vector2(-420, crown + 260)], [...lights, eye], 6).translate(0, 0, -THICK - 28), () => 0.5), stone, north);
 
     /* What is between you and the moon is lit on its far side, and from in
        here that is a line a fraction of a pixel wide and forty times brighter
@@ -774,16 +834,19 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
     for (const y of [sill + 150, sill + 240, sill + 330]) for (const c of [-1, 1]) fix(faced(new THREE.BoxGeometry(half - 13, 3, 4)).translate((c * half) / 2, y, -THICK - 2), lead, north);
   }
 
-  /* The night: a field under a moon, wrapped round outside the way the world
-     is, so the view slides as you walk past it. */
-  const outside = keep(lightSource("#8fa6cc", scans.night ? 0.85 : 0.12, scans.night ? { emissiveMap: scans.night } : { emissive: new THREE.Color("#6f86c0") }));
+  /* The night: rocky ground going off to a ridge with the sky down behind it, and
+     a moon out of sight to the right, where the light comes from. It is as far
+     away as it looks, so it goes where your eye goes and never slides: what moves
+     against it as you walk past is the lead. The horizon is a little over the
+     level of your eye, because the castle is not on the top of the hill. */
+  const outside = keep(lightSource(scans.night ? "#ffffff" : "#8fa6cc", scans.night ? 0.8 : 0.12, scans.night ? { emissiveMap: scans.night } : { emissive: new THREE.Color("#6f86c0") }));
   outside.fog = false;
-  const round = THREE.MathUtils.degToRad(150);
-  const dome = new THREE.SphereGeometry(2600, 40, 24, 0, round, THREE.MathUtils.degToRad(30), THREE.MathUtils.degToRad(85));
-  dome.scale(-1, 1, 1).rotateY(-Math.PI / 2 - round / 2);
-  const night = new THREE.Mesh(dome, outside);
-  night.position.set(win.x, wy - 120, G.backZ - THICK - 60);
-  night.rotation.set(THREE.MathUtils.degToRad(20), THREE.MathUtils.degToRad(-75), 0, "YXZ");
+  const [wide, tall] = [104, 72].map(THREE.MathUtils.degToRad) as [number, number];
+  const dome = new THREE.SphereGeometry(6500, 40, 28, -Math.PI / 2 - wide / 2, wide, THREE.MathUtils.degToRad(90 - 52 - 6.5), tall);
+  const night = new THREE.Mesh(dome.scale(-1, 1, 1), outside);
+  night.position.set(win.x, 0, G.backZ);
+  night.frustumCulled = false;
+  night.onBeforeRender = (_renderer, _scene, eye) => void night.matrixWorld.copyPosition(eye.matrixWorld);
   scene.add(night);
 
   /* The moon is outside, and what gets in is the shape of the glass: lead,
@@ -792,7 +855,7 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
   const toward = new THREE.Vector3(-0.42, -0.62, 0.72).normalize();
   const moonFrom = middle.clone().addScaledVector(toward, -1050);
   const moonAt = middle.clone().addScaledVector(toward, (middle.y - FLOOR) / -toward.y);
-  const moon = coneLamp({ colour: "#a9c0ea", candela: 12_000_000, at: moonFrom, to: moonAt, size: 9, angle: 0.24, soft: 0.2, map: 2048, clear: 700 });
+  const moon = coneLamp({ colour: "#a9c0ea", candela: 4_200_000, at: moonFrom, to: moonAt, size: 9, angle: 0.24, soft: 0.2, map: 2048, clear: 700 });
   scene.add(moon, moon.target);
 
   /* Glass, by its reflections and nothing else: each little pane set at a
@@ -800,14 +863,22 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
      like from inside at night. */
   const panes: THREE.BufferGeometry[] = [];
   {
+    // between the leads and not across them: a lozenge to each
     const half = win.width / 2 - 66;
-    for (let y = sill + 62; y < crown - 80; y += 20) {
-      for (let x = -half; x < half; x += 27) {
-        const g = new THREE.PlaneGeometry(27, 20);
-        const normal = g.getAttribute("normal");
+    const across = Math.ceil(half / 13.5);
+    for (let j = -14; j < 30; j++) {
+      const y = sill + (180 * 40) / 27 + j * 20;
+      if (y < sill + 50 || y > crown - 90) continue;
+      for (let i = -across; i <= across; i++) {
+        if ((i + j) % 2 === 0) continue;
+        const x = i * 13.5;
+        if (Math.abs(x) > half * (y > crown - 214 ? 1 - (y - crown + 214) / 140 : 1) + 13) continue;
         const [nx, ny] = [(r() - 0.5) * 0.09, (r() - 0.5) * 0.09];
-        for (let i = 0; i < 4; i++) normal.setXYZ(i, nx, ny, 1);
-        if (Math.abs(x + 13) < half * (y > crown - 214 ? 1 - (y - crown + 214) / 140 : 1)) panes.push(g.translate(x + 13.5, y + 10, 0));
+        const g = new THREE.BufferGeometry();
+        g.setAttribute("position", new THREE.Float32BufferAttribute([x, y - 20, 0, x + 13.5, y, 0, x, y + 20, 0, x - 13.5, y, 0], 3));
+        g.setAttribute("normal", new THREE.Float32BufferAttribute([0, 1, 2, 3].flatMap(() => [nx, ny, 1]), 3));
+        g.setIndex([0, 1, 2, 0, 2, 3]);
+        panes.push(g);
       }
     }
   }
@@ -829,14 +900,7 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
       if (s < 0 && Math.abs(z - hearth.z) < 150) continue;
       // the post down the wall, the curved brace, and the stone it all stands on
       fix(slab(34, 250, 40, { ease: 3 }).translate(s * (G.roomX - 17), ROOF - 200, z), beamWood);
-      const curve = new THREE.Shape();
-      curve.moveTo(0, 0);
-      curve.quadraticCurveTo(20, 170, 236, 214);
-      curve.lineTo(236, 240);
-      curve.lineTo(196, 240);
-      curve.quadraticCurveTo(-4, 208, -20, 60);
-      curve.lineTo(-20, 0);
-      const brace = metred(new THREE.ExtrudeGeometry(curve, { depth: 26, bevelSize: 2, bevelThickness: 2, bevelSegments: 1, curveSegments: 12 })).translate(0, 0, -13);
+      const brace = bowed([[-16, -8], [0, 66], [44, 146], [120, 206], [228, 246]], 38, 30);
       if (s > 0) brace.rotateY(Math.PI);
       fix(brace.translate(s * (G.roomX - 34), ROOF - 326, z), beamWood);
       const corbel = wallAt(s * G.roomX, z, s > 0 ? -90 : 90);
@@ -909,7 +973,11 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
       for (let i = 0; i < n; i++) link(foot.clone().addScaledVector(run, (i + 0.5) / n), run.clone().normalize(), i);
     }
     hang(new THREE.TorusGeometry(9, 2.2, 6, 20).translate(0, -drop + 172, 0), blacked);
-    for (let y = -drop + 186, i = 0; y < 0; y += 11, i++) link(new THREE.Vector3(0, y, 0), new THREE.Vector3(0, 1, 0), i);
+    for (let y = -drop + 186, i = 0; y < 34; y += 11, i++) link(new THREE.Vector3(0, y, 0), new THREE.Vector3(0, 1, 0), i);
+    // a timber across the joists, since there is no beam just there, and a plate on it with an eye for the last link
+    fix(slab(178, 14, 36, { ease: 3 }).translate(lamp.x, ROOF - 35, lamp.z), beamWood);
+    hang(turned([[0, -4], [15, -4], [16, 0], [16, 4], [0, 5]], 24).translate(0, 42, 0), blacked);
+    hang(new THREE.TorusGeometry(5, 1.8, 6, 16).translate(0, 35, 0), blacked);
     for (const [material, list] of parts) {
       const mesh = put(joined(list), material);
       // candles have no shade: they light the roof over them and the walls to the top
@@ -1191,10 +1259,13 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
     const slope = stand.clone().multiply(new THREE.Matrix4().makeRotationX(0.56).setPosition(0, 190, 0));
     on(slope, 112, 7, 84, 0, -3.5, 0, timber, 2.4);
     on(slope, 116, 9, 7, 0, 3, 40, timber, 2.4);
-    for (const s of [-1, 1]) {
-      const cheek = new THREE.Shape([new THREE.Vector2(-34, 0), new THREE.Vector2(34, 0), new THREE.Vector2(20, -40), new THREE.Vector2(-12, -40)]);
-      fix(metred(new THREE.ExtrudeGeometry(cheek, { depth: 6, bevelEnabled: false })).rotateY(Math.PI / 2).translate(s * 34 - 3, 180, 2).rotateX(0), timber, slope.clone().multiply(new THREE.Matrix4().makeTranslation(0, -187, 0)));
-    }
+    // two battens across the back of the board, and a block on the pillar cut to the slope of it
+    for (const s of [-1, 1]) on(slope, 9, 6, 74, s * 34, -9.6, 0, timber, 1.6);
+    const block = slab(44, 40, 40, { ease: 2, grain: "x" });
+    const v = block.getAttribute("position");
+    for (let i = 0; i < v.count; i++) if (v.getY(i) > 0) v.setY(i, v.getY(i) - 7 - v.getZ(i) * Math.tan(0.56));
+    block.computeVertexNormals();
+    fix(block.translate(0, 171, 0), timber, stand);
     openBook(104, 70, slope);
     // a ribbon down the gutter of it
     fix(sheet(3, 84).rotateX(-Math.PI / 2).translate(3, 5.4, 6), ribbon, slope);
@@ -1376,7 +1447,7 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
 
   const corners = ([[-1, crown], [1, crown], [1, sill], [-1, sill]] as const).map(([s, y]) => new THREE.Vector3(win.x + s * (win.width / 2 - 66), y, G.backZ - THICK));
   const anchors: HomeAnchors = {
-    fire: new THREE.Vector3(0, 40, 76).applyMatrix4(west),
+    fire: new THREE.Vector3(0, 30, 72).applyMatrix4(west),
     fireAcross: new THREE.Vector3(0, 0, -1),
     fireOut: new THREE.Vector3(1, 0, 0),
     fireTop: FLOOR + mouth.h,
@@ -1386,7 +1457,7 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
     moonCone: [moon.angle, moon.angle * (1 - moon.penumbra)],
     window: corners,
   };
-  const burning = fireLight.intensity;
+  const fierce = fireLight.intensity;
   return {
     shelved: true,
     anchors,
@@ -1396,8 +1467,8 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
       if (still) return;
       // a fire never burns the same way twice: sums of unrelated sines
       const flicker = Math.sin(t * 9.1) * 0.5 + Math.sin(t * 13.7 + 1.3) * 0.3 + Math.sin(t * 4.3) * 0.2;
-      fireLight.intensity = burning * (0.86 + 0.14 * flicker);
-      embers.emissiveIntensity = 2.6 + 0.7 * Math.sin(t * 2.3) + 0.3 * flicker;
+      fireLight.intensity = fierce * (0.86 + 0.14 * flicker);
+      burning.glowing.emissiveIntensity = 1.1 + 0.25 * Math.sin(t * 2.3) + 0.15 * flicker;
       let nth = 0;
       for (const { mesh, rest, foot, each } of flames) {
         const at = mesh.geometry.getAttribute("position") as THREE.BufferAttribute;

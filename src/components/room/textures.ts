@@ -122,6 +122,57 @@ function tooth(ctx: CanvasRenderingContext2D, much: number, seed: number) {
   ctx.putImageData(img, 0, 0);
 }
 
+/** how much light each of the 256 steps of a colour is, and the way back */
+const LIGHT = Float32Array.from({ length: 256 }, (_, i) => new THREE.Color().setRGB(i / 255, 0, 0, THREE.SRGBColorSpace).r);
+const STEP = Uint8ClampedArray.from({ length: 4097 }, (_, i) => new THREE.Color(i / 4096, 0, 0).getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace).r * 255);
+
+/**
+ * The same picture smaller and smaller, for seeing it from further and further
+ * off. A card makes these for itself, four pixels into one, and a row of thin
+ * bars comes out of that with some of them black and some of them grey: from
+ * across the room it was different ones every time you turned your head. Each of
+ * these is made from twice as much of the one before, so by the time the bars
+ * are too thin to be told apart they have all gone grey together.
+ */
+function smaller(ctx: CanvasRenderingContext2D): HTMLCanvasElement[] {
+  let [w, h] = [ctx.canvas.width, ctx.canvas.height];
+  // off a copy: read the one it is drawn on twice and a browser takes it off the card for good
+  const copy = surface(w, h);
+  copy.drawImage(ctx.canvas, 0, 0);
+  const { data } = copy.getImageData(0, 0, w, h);
+  let from = new Float32Array(data.length);
+  for (let i = 0; i < data.length; i++) from[i] = i % 4 === 3 ? data[i]! / 255 : LIGHT[data[i]!]!;
+  const levels: HTMLCanvasElement[] = [];
+  /** half as many of `n` things, `step` apart, along each of `rows` rows: each made of the four nearest to it */
+  const halved = (n: number, step: number, rows: number, row: number, toStep: number, toRow: number) => {
+    const half = Math.max(1, n >> 1);
+    const to = new Float32Array(half * rows * 4);
+    const near = (at: number) => Math.min(n - 1, Math.max(0, at)) * step;
+    // whichever of the two is side by side in memory goes on the inside: these are most of a million numbers
+    const one = (x: number, y: number) => {
+      const at = Math.floor(((x + 0.5) * n) / half - 0.5);
+      const i = y * row;
+      const [a, b, c, d, o] = [near(at - 1) + i, near(at) + i, near(at + 1) + i, near(at + 2) + i, x * toStep + y * toRow];
+      for (let k = 0; k < 4; k++) to[o + k] = (from[a + k]! + from[d + k]! + 3 * (from[b + k]! + from[c + k]!)) / 8;
+    };
+    if (step < row) for (let y = 0; y < rows; y++) for (let x = 0; x < half; x++) one(x, y);
+    else for (let x = 0; x < half; x++) for (let y = 0; y < rows; y++) one(x, y);
+    from = to;
+  };
+  while (w > 1 || h > 1) {
+    const hw = Math.max(1, w >> 1);
+    halved(w, 4, h, w * 4, 4, hw * 4);
+    halved(h, hw * 4, hw, 4, hw * 4, 4);
+    [w, h] = [hw, Math.max(1, h >> 1)];
+    const level = new ImageData(w, h);
+    for (let i = 0; i < from.length; i++) level.data[i] = i % 4 === 3 ? from[i]! * 255 : STEP[Math.round(from[i]! * 4096)]!;
+    const print = surface(w, h);
+    print.putImageData(level, 0, 0);
+    levels.push(print.canvas);
+  }
+  return levels;
+}
+
 /** Printed in sRGB, seen from across the room. */
 function printed(ctx: CanvasRenderingContext2D): THREE.Texture {
   const texture = new THREE.CanvasTexture(ctx.canvas);
@@ -371,7 +422,10 @@ export function printCover(piece: Drawn, { high, photo, draft, fine = 1 }: { hig
         lines.forEach((line, i) => ctx.fillText(line, side, first + i * cut.why * WHY_LEADING, inside));
       }
       tooth(ctx, 9, seed);
-      return printed(ctx);
+      const cover = printed(ctx);
+      // a photograph has nothing in it that fine, and would be a good while being made small
+      if (!photo) cover.mipmaps = [ctx.canvas, ...smaller(ctx)];
+      return cover;
     },
   };
 }

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Entry } from "@/lib/schema";
-import { alongWay, buildWorld, clearAt, collide, fits, G, hash, lensFor, nearestUnit, OUT, placeAt, reach, routeTo, sectionsFor, sidle, standAt, viewpointFor, type Face, type World } from "./world";
+import { alongWay, buildWorld, clearAt, collide, fits, G, hash, lensFor, nearestUnit, OUT, placeAt, reach, routeTo, sectionsFor, sidle, signOf, standAt, viewpointFor, type Face, type World } from "./world";
 import { loadArrangement, NOTHING_MOVED, type Arrangement, type Place, type Stood } from "@/lib/arrange";
 import { getCanon } from "@/lib/canon";
 import { VENUES, venueById } from "./venues";
@@ -238,20 +238,61 @@ describe("viewpointFor", () => {
     for (const unit of world.units) {
       const at = viewpointFor(unit, world);
       const yaw = (at.yaw * Math.PI) / 180;
-      const toShelf = Math.hypot(unit.fx - at.x, unit.fz - at.z);
-      // forward is (sin yaw, -cos yaw); the shelf's centre should be dead ahead
-      const ahead =
-        (Math.sin(yaw) * (unit.fx - at.x) - Math.cos(yaw) * (unit.fz - at.z)) / toShelf;
-      expect(ahead).toBeCloseTo(1, 6);
+      const theta = (unit.rot * Math.PI) / 180;
+      // forward is (sin yaw, -cos yaw), and a shelf's face looks out along (sin θ, cos θ)
+      expect(-(Math.sin(yaw) * Math.sin(theta) - Math.cos(yaw) * Math.cos(theta))).toBeCloseTo(1, 6);
+      // in front of its middle, or of the case next to the middle where that is a gap
+      const aside = (at.x - unit.fx) * Math.cos(theta) - (at.z - unit.fz) * Math.sin(theta);
+      expect(Math.abs(aside)).toBeLessThan(unit.sleeves.length % 2 ? unit.slot.w / 2 : unit.slot.w);
     }
   });
 
-  it("looks down into a crate and up at a shelf", () => {
+  it("looks down into a crate and level at a shelf", () => {
     for (const unit of world.units) {
       const at = viewpointFor(unit, world);
-      // a crate and the coffee table are below your eyes; a bookcase is not
-      if (unit.furniture === "shelf") expect(at.pitch).toBeGreaterThanOrEqual(0);
-      else expect(at.pitch).toBeLessThan(0);
+      // a crate and the coffee table are below your eyes; a bookcase is not, and tipping your head at one makes every upright in it lean
+      if (unit.furniture === "shelf") expect(Math.abs(at.pitch)).toBeLessThan(2);
+      else expect(at.pitch).toBeLessThan(-10);
+    }
+  });
+
+  /* Key three put the dot on the board between two rows, in five buildings, with
+     the name of the shelf under the bottom of the picture: nothing to take, and
+     nothing to say what it was. */
+  it.each(VENUES.map((v) => v.id))("puts the dot on a case and the shelf's name in the picture: %s", (id) => {
+    const v = venueById(id);
+    for (const canon of [entries, canonOf(4), canonOf(9), canonOf(22), canonOf(38)]) {
+      const there = buildWorld(canon, v.shelves, v.furnished, v.standing, v.plan);
+      for (const unit of there.units.filter((u) => u.furniture === "shelf")) {
+        for (const aspect of [1440 / 900, 1280 / 720, 390 / 844]) {
+          const at = viewpointFor(unit, there, aspect);
+          const [yaw, pitch, theta] = [at.yaw, at.pitch, unit.rot].map((d) => (d * Math.PI) / 180) as [number, number, number];
+          const high = Math.tan((lensFor(aspect) * Math.PI) / 360);
+          /** where a point on the face of it is in the picture: -1 to 1 across it, and up it */
+          const seen = (along: number, down: number, out: number) => {
+            const dx = unit.fx + along * Math.cos(theta) + out * Math.sin(theta) - at.x;
+            const dz = unit.fz - along * Math.sin(theta) + out * Math.cos(theta) - at.z;
+            const y = -(unit.fy + down);
+            const ahead = dx * Math.sin(yaw) - dz * Math.cos(yaw);
+            const deep = ahead * Math.cos(pitch) + y * Math.sin(pitch);
+            return [(dx * Math.cos(yaw) + dz * Math.sin(yaw)) / deep / high / aspect, (y * Math.cos(pitch) - ahead * Math.sin(pitch)) / deep / high] as const;
+          };
+          const name = `${unit.label}, ${unit.sleeves.length} on it, at ${aspect.toFixed(2)}`;
+          const under = unit.sleeves.some((s) => {
+            const [x, y] = [s.left + unit.slot.w / 2 - unit.width / 2, s.y - unit.fy];
+            // well on to it, not on its edge
+            const [a, b] = [seen(x - unit.slot.w * 0.4, y - unit.slot.h * 0.42, 60), seen(x + unit.slot.w * 0.4, y + unit.slot.h * 0.42, 60)];
+            return a[0] < 0 && b[0] > 0 && a[1] > 0 && b[1] < 0;
+          });
+          expect(under, `nothing under the dot: ${name}`).toBe(true);
+          const sign = signOf(unit);
+          for (const side of [-1, 1]) {
+            const [x, y] = seen((side * sign.width) / 2, sign.down + sign.height / 2, 85);
+            expect(Math.abs(x), `the name runs off the side: ${name}`).toBeLessThan(1);
+            expect(y, `the name is under the picture: ${name}`).toBeGreaterThan(-0.9);
+          }
+        }
+      }
     }
   });
 

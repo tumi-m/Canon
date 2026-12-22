@@ -9,7 +9,7 @@ import { isDraft } from "@/lib/drafts";
 import type { Entry } from "@/lib/schema";
 import { draw as spineOf } from "@/lib/spine";
 import { channelsFrom, MISSING, posterForEntry, thumbnailForEntry } from "@/lib/youtube";
-import { G, GAP, hash, lensFor, reach, SET, type Accepts, type Unit, type World } from "./world";
+import { G, GAP, hash, lensFor, reach, SET, signOf, type Accepts, type Unit, type World } from "./world";
 import type { Palette, Venue } from "./venues";
 import {
   boardTexture,
@@ -879,12 +879,12 @@ export function buildStage(
        the cupboard under it — there is no headroom above one — and a crate's
        stands up out of it, like a card pushed in among the records. */
     const crate = unit.furniture === "crate";
-    const signW = Math.min(unit.width - 30, crate ? 300 : 480);
+    const name = signOf(unit);
     const signFace = keep(new THREE.MeshPhysicalMaterial({ map: keep(signTexture(unit.label)), color: STOCK, specularIntensity: PRINT, roughness: 0.5, clearcoat: 1, clearcoatRoughness: 0.15 }));
-    const { box: sign } = fronted(signW, signW * (150 / 1024), 7, metal, signFace, 0.8);
+    const { box: sign } = fronted(name.width, name.height, 7, metal, signFace, 0.8);
     // the pile's lies on the table in front of it
     const signDepth = depthOf(unit) / 2;
-    sign.position.set(0, crate ? unit.height / 2 + 24 : -unit.height / 2 - 56, crate ? signDepth - 6 : unit.furniture === "table" ? 4 : signDepth + PLINTH - 4);
+    sign.position.set(0, -name.down, crate ? signDepth - 6 : unit.furniture === "table" ? 4 : signDepth + PLINTH - 4);
     sign.userData["hit"] = {
       kind: "sign",
       key: `sign-${unit.key}`,
@@ -1169,8 +1169,8 @@ export function buildStage(
       weld(group);
     }
     const paint = (image?: HTMLImageElement) => pictureTexture(spineOf(entry), { aspect: w / h, image, fine });
-    // behind glass
-    const picture = keep(new THREE.MeshPhysicalMaterial({ map: paint(), color: STOCK, specularIntensity: PRINT, roughness: 0.7, clearcoat: 0.7, clearcoatRoughness: 0.04 }));
+    // behind glass, but the kind with a tooth to it: in anything flatter the lamp across the room is one star, brighter than the picture
+    const picture = keep(new THREE.MeshPhysicalMaterial({ map: paint(), color: STOCK, specularIntensity: PRINT, roughness: 0.7, clearcoat: 0.5, clearcoatRoughness: 0.32 }));
     const face = put(new THREE.PlaneGeometry(w, h), picture, 0, 0, hung ? 6 : 3.8);
     face.castShadow = false;
     face.userData["hit"] = {

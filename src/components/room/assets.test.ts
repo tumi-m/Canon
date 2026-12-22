@@ -18,7 +18,7 @@ describe("what the room is built from", () => {
         expect(existsSync(join(ROOM, "surfaces", `${name}${map}.webp`)), name + map).toBe(true);
       }
     }
-    if (night) expect(existsSync(join(ROOM, "night.webp"))).toBe(true);
+    if (night) expect(existsSync(join(ROOM, `${night}.webp`)), night).toBe(true);
   });
 
   it("ships nothing no room asks for", () => {

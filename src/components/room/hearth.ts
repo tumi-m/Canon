@@ -257,6 +257,67 @@ function coal(size: number, roll: () => number): THREE.BufferGeometry {
   return geometry.rotateX(roll() * 6).rotateY(roll() * 6);
 }
 
+/**
+ * What is burning, in the hearth's own space: five logs lying across each other,
+ * and what has fallen out of them. atmosphere.ts puts its flames in the gaps
+ * between these, so whoever else has a fire lays the same one. `sooty` is how
+ * much of the light on it comes back, for a fire that is lit harder than this one.
+ */
+export function burningWood(keep: Keep, { back = 0, roll = dice(4021), sooty = 1 }: { back?: number; roll?: () => number; sooty?: number } = {}): { readonly glowing: THREE.MeshStandardMaterial; readonly wood: THREE.BufferGeometry[] } {
+  const wood: THREE.BufferGeometry[] = [];
+  const { colour, glow, relief } = charcoal();
+  [colour, glow, relief].forEach(keep);
+  const burning = (strength: number) =>
+    keep(
+      new THREE.MeshPhysicalMaterial({
+        map: colour,
+        normalMap: relief,
+        normalScale: new THREE.Vector2(0.75, 0.75),
+        emissive: new THREE.Color("#ffffff"),
+        emissiveMap: glow,
+        emissiveIntensity: strength,
+        roughness: 0.94,
+        // soot has next to no shine: this near a lamp, what there was came out as a coat of tan
+        specularIntensity: sooty,
+        vertexColors: true,
+      }),
+    );
+  const glowing = burning(1.1);
+  /** Charred, with the ash of it lying on whatever faces up. */
+  const charred = (geometry: THREE.BufferGeometry, ash: number) => {
+    const normal = geometry.getAttribute("normal");
+    const position = geometry.getAttribute("position");
+    const tone = new Float32Array(normal.count * 3);
+    for (let i = 0; i < normal.count; i++) {
+      const [x, y, z] = [position.getX(i), position.getY(i), position.getZ(i)];
+      const lies = THREE.MathUtils.smoothstep(normal.getY(i) + 0.5 * lumps(x * 0.09, y * 0.1, z * 0.12), 0.45, 1.1) * ash;
+      tone.set([0.05 + lies * 0.6, 0.044 + lies * 0.57, 0.04 + lies * 0.54].map((v) => v * IN_THE_FIRE * sooty), i * 3);
+    }
+    geometry.setAttribute("color", new THREE.BufferAttribute(tone, 3));
+    return geometry;
+  };
+  const log = (r: number, length: number, x: number, y: number, z: number, turn: number, lean: number, seed: number, ash: number, split = 0) => {
+    const m = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(lean, turn, Math.PI / 2, "YXZ")).setPosition(x, y, back + z);
+    // its own roll about its length, so no two show the same side
+    wood.push(charred(billet(r, length, seed, split).rotateY(seed * 2.1).applyMatrix4(m), ash));
+  };
+  log(17, 168, 6, 49, 48, 0.05, 0.03, 1, 0.5);
+  log(14.5, 156, -8, 45, 96, -0.07, 0, 2, 0.9, 0.5);
+  log(12, 132, 10, 74, 70, 0.34, 0.09, 3, 0.35);
+  log(8.5, 92, -44, 68, 78, -0.62, -0.18, 5, 0.6, 0.4);
+  // and one that burnt through and dropped its end in the ash
+  log(9, 54, 74, 27, 116, 0.95, -0.3, 6, 1);
+  for (let i = 0; i < 64; i++) {
+    // most of them under the grate and between the logs; a few rolled out toward you
+    const out = Math.sqrt(roll());
+    const turn = roll() * 6.28;
+    const low = i % 3 > 0;
+    const size = 2.6 + roll() * 4.4;
+    wood.push(charred(coal(size, roll), 0.5).translate(Math.cos(turn) * out * (low ? 88 : 66), low ? 18 + roll() * 6 : 36 + roll() * 5, back + 72 + Math.sin(turn) * out * (low ? 44 : 30)));
+  }
+  return { glowing, wood };
+}
+
 export type Hearth = {
   readonly group: THREE.Group;
   /** the coals and the cracks: they breathe with the fire */
@@ -375,54 +436,8 @@ export function buildHearth(options: {
   }
 
   /* ---------- what is burning ---------- */
-  const { colour, glow, relief } = charcoal();
-  [colour, glow, relief].forEach(keep);
-  const burning = (strength: number) =>
-    keep(
-      new THREE.MeshStandardMaterial({
-        map: colour,
-        normalMap: relief,
-        normalScale: new THREE.Vector2(0.75, 0.75),
-        emissive: new THREE.Color("#ffffff"),
-        emissiveMap: glow,
-        emissiveIntensity: strength,
-        roughness: 0.94,
-        vertexColors: true,
-      }),
-    );
-  const glowing = burning(1.1);
-  /** Charred, with the ash of it lying on whatever faces up. */
-  const charred = (geometry: THREE.BufferGeometry, ash: number) => {
-    const normal = geometry.getAttribute("normal");
-    const position = geometry.getAttribute("position");
-    const tone = new Float32Array(normal.count * 3);
-    for (let i = 0; i < normal.count; i++) {
-      const [x, y, z] = [position.getX(i), position.getY(i), position.getZ(i)];
-      const lies = THREE.MathUtils.smoothstep(normal.getY(i) + 0.5 * lumps(x * 0.09, y * 0.1, z * 0.12), 0.45, 1.1) * ash;
-      tone.set([0.05 + lies * 0.6, 0.044 + lies * 0.57, 0.04 + lies * 0.54].map((v) => v * IN_THE_FIRE), i * 3);
-    }
-    geometry.setAttribute("color", new THREE.BufferAttribute(tone, 3));
-    return geometry;
-  };
-  const log = (r: number, length: number, x: number, y: number, z: number, turn: number, lean: number, seed: number, ash: number, split = 0) => {
-    const m = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(lean, turn, Math.PI / 2, "YXZ")).setPosition(x, y, back + z);
-    // its own roll about its length, so no two show the same side
-    add(charred(billet(r, length, seed, split).rotateY(seed * 2.1).applyMatrix4(m), ash), glowing);
-  };
-  log(17, 168, 6, 49, 48, 0.05, 0.03, 1, 0.5);
-  log(14.5, 156, -8, 45, 96, -0.07, 0, 2, 0.9, 0.5);
-  log(12, 132, 10, 74, 70, 0.34, 0.09, 3, 0.35);
-  log(8.5, 92, -44, 68, 78, -0.62, -0.18, 5, 0.6, 0.4);
-  // and one that burnt through and dropped its end in the ash
-  log(9, 54, 74, 27, 116, 0.95, -0.3, 6, 1);
-  for (let i = 0; i < 64; i++) {
-    // most of them under the grate and between the logs; a few rolled out toward you
-    const out = Math.sqrt(roll());
-    const turn = roll() * 6.28;
-    const low = i % 3 > 0;
-    const size = 2.6 + roll() * 4.4;
-    add(charred(coal(size, roll), 0.5), glowing, Math.cos(turn) * out * (low ? 88 : 66), low ? 18 + roll() * 6 : 36 + roll() * 5, back + 72 + Math.sin(turn) * out * (low ? 44 : 30));
-  }
+  const { glowing, wood } = burningWood(keep, { back, roll });
+  for (const piece of wood) add(piece, glowing);
 
   /* ---------- the ash ----------
      Weeks of it: a bank under the grate that thins to nothing on the stone. */

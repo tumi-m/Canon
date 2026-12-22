@@ -312,8 +312,88 @@ async function night() {
     .toFile(join(OUT, "night.webp"));
 }
 
+/**
+ * What the castle looks out on: a hill with a moon over it, the shoulder of it
+ * coming down to a valley with cloud lying at the end. It is a moonlit night in
+ * the photograph, exposed until it was as bright as a morning, so this puts the
+ * night back. The hill loses its colour, as things do by a moon, all but a
+ * little; the sky keeps its stars and not all of them; and there is mist where
+ * the ground is a long way off. `matte` is one where it is sky.
+ */
+async function moonlit({ data, info: { width: w, height: h } }, level) {
+  const smooth = (from, to, x) => { const t = Math.min(1, Math.max(0, (x - from) / (to - from))); return t * t * (3 - 2 * t); };
+  const matte = new Float32Array(w * h);
+  // the sky by itself, carried on down behind the hill, so that softening it does not bring any hill into it
+  const alone = Buffer.from(data);
+  // the sky is blue or white all the way down to the first thing that is neither, and stays so for a while: a star is not a hill, and nor is the glare round the moon
+  const found = Array.from({ length: w }, (_, x) => {
+    let run = 0;
+    for (let y = 0; y < h; y++) {
+      const i = (y * w + x) * 3;
+      const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
+      run = (b < r + 4 && r + g + b < 600) || r + g + b < 300 ? run + 1 : 0;
+      if (run === 16 && y > h * 0.3) return y - 15;
+    }
+    return h;
+  });
+  for (let x = 0; x < w; x++) {
+    const near = found.slice(Math.max(0, x - 14), x + 15).sort((a, b) => a - b);
+    const line = near[near.length >> 1];
+    for (let y = 0; y < h; y++) {
+      const i = (y * w + x) * 3;
+      // along the line itself each thing is told from the sky one at a time: rocks, and a tree with sky between its leaves
+      const all = data[i] + data[i + 1] + data[i + 2];
+      // blue, or a cloud: as bright as a rock in the light and nothing like as brown
+      const clear = Math.max(smooth(-2, 12, data[i + 2] - data[i]) * smooth(330, 430, all), smooth(470, 540, all) * smooth(34, 16, data[i] - data[i + 2]));
+      matte[y * w + x] = y < line - 60 ? 1 : y < line + 24 ? clear : 0;
+      if (y > line - 12) data.copy(alone, i, ((line - 13) * w + x) * 3, ((line - 13) * w + x) * 3 + 3);
+    }
+  }
+  const blurred = await sharp(alone, { raw: { width: w, height: h, channels: 3 } }).median(9).blur(5).raw().toBuffer();
+  const curve = (v, k) => 255 * (Math.min(255, Math.max(0, v)) / 255) ** k;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 3;
+      const sky = matte[y * w + x];
+      const light = 0.3 * data[i] + 0.59 * data[i + 1] + 0.11 * data[i + 2];
+      // a valley full of it, thinning up the hill and gone by the rocks under the wall
+      const mist = (0.5 * Math.exp(-(((y - level) / (0.055 * h)) ** 2)) + 0.16 * smooth(level + 0.2 * h, level - 0.1 * h, y)) * (1 - 0.6 * smooth(0.42 * w, 0.8 * w, x));
+      const hill = curve(light, 1.35) * 0.4;
+      const over = [0.44, 0.52, 0.66];
+      [0.8, 0.95, 1.16].forEach((cast, c) => {
+        const soft = blurred[i + c];
+        const above = curve(soft, 1.5) * [0.64, 0.74, 0.86][c] + Math.max(0, data[i + c] - soft - 16) * 0.42;
+        const ground = hill * cast * 0.85 + curve(data[i + c], 1.35) * 0.4 * 0.15;
+        const far = ground + (110 * over[c] * 1.6 - ground) * mist;
+        data[i + c] = Math.min(255, far + (above - far) * sky);
+      });
+    }
+  }
+  return data;
+}
+
+/** What the library looks out on, as far to either side as its recess lets you see: 104° across, from 52° up to 20° down. Turned over, so that the moon is off to the side the light comes in from. */
+async function heath() {
+  const id = "rogland_moonlit_night";
+  const image = await fetched((await filesOf(id)).tonemapped.url, join(work, "hdri", `${id}.jpg`));
+  const { width: w, height: h } = await sharp(image, { limitInputPixels: false }).metadata();
+  const north = 0.7804;
+  const seen = await sharp(image, { limitInputPixels: false })
+    .extract({ left: Math.round((north - 52 / 360) * w), top: Math.round((38 / 180) * h), width: Math.round((104 / 360) * w), height: Math.round((72 / 180) * h) })
+    .flop()
+    .resize(2048, 1418, { fit: "fill" })
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  await sharp(await moonlit(seen, (52 / 72) * seen.info.height), { raw: seen.info })
+    // the squares a picture is packed in show first where it is dark, and nearly all of this is
+    .webp({ quality: 86, effort: 6, smartSubsample: true })
+    .toFile(join(OUT, "heath.webp"));
+}
+
 const wanted = (name) => !only.length || only.includes(name);
 let total = 0;
 for (const [name, id] of Object.entries(SURFACES)) if (wanted(name)) console.log("surface", name, ((total += await surface(name, id)) / 1024).toFixed(0), "KB so far");
 for (const [name, recipe] of Object.entries(MODELS)) if (wanted(name)) console.log("model", name, await model(name, recipe));
 if (wanted("night")) await night();
+if (wanted("heath")) await heath();

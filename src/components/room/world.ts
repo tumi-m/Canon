@@ -145,7 +145,19 @@ export type TvSet = {
  */
 export type Face = Pick<Unit, "fx" | "fy" | "fz" | "rot" | "width" | "height"> & {
   readonly furniture?: Furniture;
-};
+} & Partial<Pick<Unit, "slot" | "sleeves">>;
+
+/**
+ * The card with a shelf's name on it: how big, and how far under the middle of
+ * the shelf its own middle is. On a crate it stands up out of the top. The
+ * renderer hangs it by this and `viewpointFor` stands you where you can read
+ * it, so that the two cannot disagree.
+ */
+export function signOf(unit: Pick<Unit, "furniture" | "width" | "height">): { readonly width: number; readonly height: number; readonly down: number } {
+  const crate = unit.furniture === "crate";
+  const width = Math.min(unit.width - 30, crate ? 300 : 480);
+  return { width, height: width * (150 / 1024), down: crate ? -unit.height / 2 - 24 : unit.height / 2 + 56 };
+}
 
 /** A place in the room that is not a shelf, but that you might want to go to. */
 export type Feature = Face & {
@@ -893,6 +905,24 @@ export function lensFor(aspect: number): number {
 const ARM = 830;
 
 /**
+ * Somewhere well on to a case, as near as there is to `down` under the middle of
+ * a shelf: how far along from the middle, and how far under it. What lies in a
+ * heap on a table has its middle where the table has.
+ */
+function caseNear(unit: Face, down: number): { aside: number; down: number } {
+  const { slot, sleeves, furniture } = unit;
+  if (!slot || !sleeves || furniture === "table") return { aside: 0, down };
+  const within = (at: number, reach: number, from: number) => Math.min(from + reach, Math.max(from - reach, at));
+  let best = { aside: 0, down, off: Infinity };
+  for (const sleeve of sleeves) {
+    const [x, y] = [within(0, slot.w * 0.3, sleeve.left + slot.w / 2 - unit.width / 2), within(down, slot.h * 0.36, sleeve.y - unit.fy)];
+    const off = Math.hypot(x, y - down);
+    if (off < best.off) best = { aside: x, down: y, off };
+  }
+  return best;
+}
+
+/**
  * Where to stand to take in a whole shelf, and which way to face it.
  *
  * A face turned by θ about Y looks out along (sin θ, cos θ), so the spot is
@@ -900,9 +930,15 @@ const ARM = 830;
  * to fit the view — which depends on the screen's shape. A fixed distance
  * worked on a wide monitor and left a phone held upright looking at two
  * cases of a bookcase. The furniture has the last word: where there is nowhere
- * to stand at that distance you stand further off, looking over whatever is in
- * the way. The facing is worked out from wherever that leaves you, so the shelf
+ * to stand at that distance you stand a little to one side, or failing that
+ * further off, looking over whatever is in the way. The facing is worked out from wherever that leaves you, so the shelf
  * is centred even if the ideal spot was out of reach.
+ *
+ * You are looking at one of the cases on it, not at the middle of it. The middle
+ * of a shelf with two rows is the board between them, and the middle of one with
+ * an even number across is the gap: you arrived with nothing to take, and the
+ * name of the shelf under the bottom of the picture. So it is the shelf and its
+ * name that have to fit, and the case nearest the middle of that is dead ahead.
  *
  * Yaw follows the camera's convention: forward is (sin yaw, −cos yaw).
  */
@@ -924,19 +960,40 @@ export function viewpointFor(
      the far wall to fit a bookcase in, and there, picking a shelf from the list
      took you nowhere and left you nothing to take: closer, it is three cases
      and a thumb to look along the rest. */
-  const whole = Math.max(unit.width / 2 / tanH, unit.height / 2 / tanV);
+  const named = unit.furniture === "shelf" ? signOf({ ...unit, furniture: "shelf" }) : null;
+  // from the top of the shelf to the bottom of its name
+  const tall = named ? unit.height / 2 + named.down + named.height / 2 : unit.height;
+  // no lower than level, though: look down at a bookcase and every upright in it leans
+  const { aside, down } = caseNear(unit, named ? Math.min((tall - unit.height) / 2, Math.max(0, -unit.fy)) : 0);
+  const whole = Math.max((unit.width / 2 + Math.abs(aside)) / tanH, tall / 2 / tanV);
   const fit = Math.min(ARM, whole * margin);
   // a crate is shallow and you look down into it; a bookcase is deep
   const back = fit + (unit.furniture === "crate" ? 40 : 75);
-  const spot = (out: number) => [unit.fx + Math.sin(theta) * out, unit.fz + Math.cos(theta) * out] as const;
+  const [ax, ay, az] = [unit.fx + Math.cos(theta) * aside, unit.fy + down, unit.fz - Math.sin(theta) * aside];
+  const spot = (out: number, round = 0) => [ax + Math.sin(theta + round) * out, az + Math.cos(theta + round) * out] as const;
   const ground = world.start && groundOf({ ...world, start: world.start });
   const stands = (x: number, z: number) => clearAt(x, z, world.boxes, world.bounds) && (!ground || ground(x, z));
   const free = (out: number) => stands(...spot(out));
   // nearer, as long as it all still fits: in front of the seats beats looking over them
-  const least = whole * 0.94; // a face is counted with a little air round it
+  // a face is counted with a little air round it; a name needs some, or it is under the buttons along the bottom
+  const least = named ? whole * 1.08 + 75 : whole * 0.94;
   let near = back;
   while (near > least && !free(near)) near -= 4;
   let [x, z] = near > least ? spot(near) : collide(...spot(back), world.boxes, world.bounds);
+  /* A table where you would have stood: a few steps round it is better than the
+     far side of it, looking at the shelf over the lamps. */
+  for (let swing = 0; named && near <= least && swing <= 27; swing += 3) {
+    const found = [1, -1].flatMap((side) => {
+      const round = (side * swing * Math.PI) / 180;
+      // the near end of it comes towards you as you go
+      const enough = least + (Math.sin(Math.abs(round)) * unit.width) / 2;
+      for (let out = back; out === back || out > enough; out -= 8) if (stands(...spot(out, round))) return [spot(out, round)];
+      return [];
+    })[0];
+    if (!found) continue;
+    [x, z] = found;
+    break;
+  }
   for (let out = back; !stands(x, z); out += 20) {
     // nowhere along the line of it: then the nearest place there is
     if (out > back + 1600) {
@@ -945,11 +1002,11 @@ export function viewpointFor(
     }
     [x, z] = spot(out);
   }
-  const dx = unit.fx - x;
-  const dz = unit.fz - z;
+  const dx = ax - x;
+  const dz = az - z;
   const yaw = (Math.atan2(dx, -dz) * 180) / Math.PI;
   // +y is down in this model, and a positive pitch looks up
-  const pitch = (Math.atan2(-unit.fy, Math.hypot(dx, dz)) * 180) / Math.PI;
+  const pitch = (Math.atan2(-ay, Math.hypot(dx, dz)) * 180) / Math.PI;
   return { x, z, yaw, pitch: Math.max(-42, Math.min(42, pitch)) };
 }
 

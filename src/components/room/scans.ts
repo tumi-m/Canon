@@ -82,7 +82,8 @@ export type Wanted = {
   readonly models: readonly ModelName[];
   readonly surfaces: readonly SurfaceName[];
   /** the moonlit field outside the window */
-  readonly night: boolean;
+  /** what is outside the window, by the name of its picture */
+  readonly night: "night" | "heath" | false;
 };
 
 /** A photographed surface: its colour, its relief, and its finish (occlusion, roughness, metal). */
@@ -101,7 +102,7 @@ export function wantedFor(venue: VenueId): Wanted {
   const fireside: readonly SurfaceName[] = ["mahogany", "walnut", "worn-timber", "brick", "slate", "bark", "carpet", "linen", "leather"];
   switch (venue) {
     case "den":
-      return { models: home, surfaces: ["boards", "plaster", ...fireside], night: true };
+      return { models: home, surfaces: ["boards", "plaster", ...fireside], night: "night" };
     case "library":
       return {
         models: [
@@ -109,7 +110,7 @@ export function wantedFor(venue: VenueId): Wanted {
           "carved-chair", "magnifying-glass", "goblet", "shield", "sword",
         ],
         surfaces: ["flagstones", "masonry", "dressed-stone", "oak", "walnut", "worn-timber", "bark", "carpet", "linen"],
-        night: true,
+        night: "heath",
       };
     case "vault":
       return {
@@ -295,7 +296,7 @@ export async function loadScans(
     }),
     ...(wanted.night
       ? [
-          counted(picture("/room/night.webp", stop, false)).then((texture) => {
+          counted(picture(`/room/${wanted.night}.webp`, stop, false)).then((texture) => {
             if (texture) texture.colorSpace = THREE.SRGBColorSpace;
             night = texture;
           }),
