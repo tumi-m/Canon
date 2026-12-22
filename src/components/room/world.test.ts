@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Entry } from "@/lib/schema";
 import { alongWay, buildWorld, clearAt, collide, G, nearestUnit, reach, routeTo, sectionsFor, viewpointFor, type Face } from "./world";
 import { getCanon } from "@/lib/canon";
-import { VENUES } from "./venues";
+import { VENUES, venueById } from "./venues";
 
 const entries = getCanon("tumelo")!.entries;
 
@@ -161,6 +161,65 @@ describe("venues", () => {
   it("falls back to the default name for any the venue leaves out", () => {
     expect(sectionsFor(entries, ["only one"])[0]?.name).toBe("only one");
     expect(sectionsFor(entries, [])[0]?.name).toBe("the ones that changed me");
+  });
+});
+
+describe("the seed bank", () => {
+  const venue = VENUES.find((v) => v.id === "seedbank")!;
+  const world = buildWorld(entries, venue.shelves, venue.furnished, venue.standing);
+
+  it("keeps every rack inside the walls, clear of the shelves and of each other", () => {
+    for (const piece of venue.standing!) {
+      const { dx, dz } = reach(piece.width, piece.depth, piece.rot);
+      expect(Math.abs(piece.x) + dx, piece.key).toBeLessThanOrEqual(G.roomX);
+      expect(piece.z - dz, piece.key).toBeGreaterThanOrEqual(G.backZ);
+      expect(piece.z + dz, piece.key).toBeLessThanOrEqual(G.frontZ);
+    }
+    for (const size of [1, 5, 10, 40]) {
+      const many = [3, 2, 1].flatMap((w) => Array.from({ length: size }, () => entry(w as 1 | 2 | 3))).concat(Array.from({ length: size }, () => entry(3, true)));
+      const { boxes } = buildWorld(many, venue.shelves, venue.furnished, venue.standing);
+      const standing = boxes.slice(-venue.standing!.length);
+      for (const a of standing) {
+        for (const b of boxes) {
+          if (a === b) continue;
+          expect(a.x0 < b.x1 && a.x1 > b.x0 && a.z0 < b.z1 && a.z1 > b.z0, `${JSON.stringify(a)} stands in ${JSON.stringify(b)}`).toBe(false);
+        }
+      }
+    }
+  });
+
+  it("leaves you standing where you came in", () => {
+    expect(collide(0, G.spawnZ, world.boxes, world.bounds)).toEqual([0, G.spawnZ]);
+  });
+
+  it("can be walked, from the door to every shelf, the set, the capsule and the board", () => {
+    // everywhere a stride at a time can take you
+    const stride = 15;
+    const key = (x: number, z: number) => `${Math.round(x / stride)},${Math.round(z / stride)}`;
+    const free = (x: number, z: number) => {
+      const [nx, nz] = collide(x, z, world.boxes, world.bounds);
+      return nx === x && nz === z;
+    };
+    const been = new Set([key(0, G.spawnZ)]);
+    const next: [number, number][] = [[0, Math.round(G.spawnZ / stride) * stride]];
+    while (next.length) {
+      const [x, z] = next.pop()!;
+      for (const [dx, dz] of [[stride, 0], [-stride, 0], [0, stride], [0, -stride]] as const) {
+        const [a, b] = [x + dx, z + dz];
+        if (been.has(key(a, b)) || !free(a, b)) continue;
+        been.add(key(a, b));
+        next.push([a, b]);
+      }
+    }
+    for (const aspect of [16 / 9, 390 / 844]) {
+      for (const face of [...world.units, world.screen, world.capsule, world.board]) {
+        const at = viewpointFor(face, world, aspect);
+        const { label } = face;
+        expect(free(at.x, at.z), `${label} at ${aspect}`).toBe(true);
+        const near = [0, 1, -1].flatMap((i) => [0, 1, -1].map((j) => key(at.x + i * stride, at.z + j * stride)));
+        expect(near.some((k) => been.has(k)), `${label} cannot be walked to at ${aspect}`).toBe(true);
+      }
+    }
   });
 });
 
@@ -404,3 +463,118 @@ describe("the memory palace", () => {
   });
 });
 
+
+describe("the vault", () => {
+  const venue = VENUES.find((v) => v.id === "vault")!;
+  const build = (canon: readonly Entry[]) => buildWorld(canon, venue.shelves, venue.furnished, venue.standing);
+  const world = build(entries);
+  const stands = (x: number, z: number) => {
+    const [nx, nz] = collide(x, z, world.boxes, world.bounds);
+    return nx === x && nz === z;
+  };
+
+  it("stands its desk in nothing else, however much there is to shelve", () => {
+    for (const n of [1, 5, 10, 40]) {
+      const canon = ([3, 2, 1] as const).flatMap((w) => Array.from({ length: n }, () => entry(w)));
+      const { boxes } = build([...canon, ...Array.from({ length: n }, () => entry(3, true))]);
+      for (const desk of boxes.slice(-venue.standing!.length)) {
+        for (const box of boxes) {
+          if (box === desk) continue;
+          expect(desk.x0 < box.x1 && desk.x1 > box.x0 && desk.z0 < box.z1 && desk.z1 > box.z0, `in ${JSON.stringify(box)} with ${n}`).toBe(false);
+        }
+      }
+    }
+  });
+
+  it("leaves a clear walk from the door to the bookcase", () => {
+    for (let z = G.spawnZ; z > world.bounds.zMin; z -= 40) expect(stands(0, z), `pushed aside at z=${z}`).toBe(true);
+  });
+
+  it("can walk you to every shelf, the crate, the set, the capsule and the board", () => {
+    // from the door, a pace at a time, everywhere there is room for you
+    const pace = 20;
+    const at = (x: number, z: number) => `${Math.round(x / pace)} ${Math.round(z / pace)}`;
+    const been = new Set([at(0, G.spawnZ)]);
+    const next: (readonly [number, number])[] = [[0, G.spawnZ]];
+    for (const [x, z] of next) {
+      for (const [a, b] of [[x + pace, z], [x - pace, z], [x, z + pace], [x, z - pace]] as const) {
+        if (been.has(at(a, b)) || !stands(a, b)) continue;
+        been.add(at(a, b));
+        next.push([a, b]);
+      }
+    }
+    for (const aspect of [16 / 9, 390 / 844]) {
+      for (const face of [...world.units, world.screen, world.capsule, world.board]) {
+        const spot = viewpointFor(face, world, aspect);
+        expect(stands(spot.x, spot.z), `${face.label} at ${aspect}`).toBe(true);
+        const near = [-pace, 0, pace].some((dx) => [-pace, 0, pace].some((dz) => been.has(at(spot.x + dx, spot.z + dz))));
+        expect(near, `no way to ${face.label} at ${aspect}`).toBe(true);
+      }
+    }
+  });
+});
+
+describe("the cinema", () => {
+  const venue = venueById("cinema");
+  const world = buildWorld(entries, venue.shelves, false, venue.standing);
+  const { boxes, bounds } = world;
+  const free = (x: number, z: number) => {
+    const [a, b] = collide(x, z, boxes, bounds);
+    return a === x && b === z;
+  };
+
+  /** everywhere you can get to from the door, a short step at a time */
+  const STEP = 20;
+  const walked = new Set<string>();
+  const queue: [number, number][] = [[0, G.spawnZ]];
+  while (queue.length) {
+    const [x, z] = queue.pop()!;
+    if (walked.has(`${x},${z}`) || !free(x, z)) continue;
+    walked.add(`${x},${z}`);
+    for (const [dx, dz] of [[STEP, 0], [-STEP, 0], [0, STEP], [0, -STEP]] as const) queue.push([x + dx, z + dz]);
+  }
+  const reached = (at: { x: number; z: number }) => {
+    for (const key of walked) {
+      const [x, z] = key.split(",").map(Number) as [number, number];
+      if (Math.hypot(x - at.x, z - at.z) <= STEP) return true;
+    }
+    return false;
+  };
+
+  it("stands no seat, bench or rope inside anything else", () => {
+    for (let i = 0; i < boxes.length; i++)
+      for (let j = i + 1; j < boxes.length; j++) {
+        const [p, q] = [boxes[i]!, boxes[j]!];
+        const overlap = p.x0 < q.x1 && p.x1 > q.x0 && p.z0 < q.z1 && p.z1 > q.z0;
+        expect(overlap, `box ${i} and box ${j} overlap`).toBe(false);
+      }
+  });
+
+  it("keeps everything on its floor inside the walls", () => {
+    for (const piece of venue.standing!) {
+      const { dx, dz } = reach(piece.width, piece.depth, piece.rot);
+      expect(Math.abs(piece.x) + dx, piece.key).toBeLessThanOrEqual(G.roomX);
+      expect(piece.z - dz, piece.key).toBeGreaterThanOrEqual(G.backZ);
+      expect(piece.z + dz, piece.key).toBeLessThanOrEqual(G.frontZ);
+    }
+  });
+
+  it("leaves a clear walk from the door to the programme", () => {
+    for (let z = G.spawnZ; z > viewpointFor(world.units[0]!, world).z; z -= 40) expect(free(0, z), `in the way at z=${z}`).toBe(true);
+  });
+
+  it("can walk you from the door to every shelf, the set, the capsule and the noticeboard", () => {
+    for (const face of [...world.units, world.screen, world.capsule, world.board]) {
+      const at = viewpointFor(face, world);
+      expect(free(at.x, at.z), `${face.key}: standing in something`).toBe(true);
+      expect(reached(at), `${face.key}: no way there`).toBe(true);
+    }
+  });
+
+  it("puts you between the front row and the set, not behind the seats", () => {
+    const at = viewpointFor(world.screen, world);
+    const front = venue.standing!.find((s) => s.key === "row-a")!;
+    expect(at.x).toBeGreaterThan(front.x + front.depth / 2);
+    expect(at.x).toBeLessThan(world.set.x - world.set.depth / 2);
+  });
+});

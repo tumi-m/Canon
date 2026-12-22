@@ -34,17 +34,25 @@ export type ModelName =
   | "side-table"
   | "chest"
   | "ukulele"
-  | "basket";
+  | "basket"
+  | "steel-desk"
+  | "steel-stool"
+  | "security-camera"
+  | "extinguisher"
+  | "wall-clock"
+  | "carton"
+  | "hand-truck"
+  | "fan"
+  | "caged-lamp"
+  | "projector";
 
 export type SurfaceName =
   | "boards"
   | "flagstones"
-  | "poured-floor"
   | "poured-wall"
   | "frosted-floor"
   | "plaster"
   | "masonry"
-  | "steel"
   | "mahogany"
   | "walnut"
   | "worn-timber"
@@ -53,7 +61,12 @@ export type SurfaceName =
   | "bark"
   | "carpet"
   | "linen"
-  | "jacquard";
+  | "jacquard"
+  | "board-marked"
+  | "power-floated"
+  | "shotcrete"
+  | "velvet"
+  | "veneer";
 
 export type Wanted = {
   readonly models: readonly ModelName[];
@@ -82,11 +95,19 @@ export function wantedFor(venue: VenueId): Wanted {
     case "library":
       return { models: home, surfaces: ["flagstones", "masonry", "plaster", ...fireside], night: true };
     case "vault":
-      return { models: [], surfaces: ["poured-floor", "poured-wall", "steel", "linen"], night: false };
+      return {
+        models: ["steel-desk", "steel-stool", "security-camera", "extinguisher", "wall-clock"],
+        surfaces: ["power-floated", "board-marked", "poured-wall", "worn-timber", "linen"],
+        night: false,
+      };
     case "seedbank":
-      return { models: [], surfaces: ["frosted-floor", "poured-wall", "steel", "linen"], night: false };
+      return {
+        models: ["carton", "hand-truck", "fan", "caged-lamp"],
+        surfaces: ["shotcrete", "frosted-floor", "poured-wall", "plaster", "worn-timber", "linen"],
+        night: false,
+      };
     case "cinema":
-      return { models: ["cabinet"], surfaces: ["carpet", "jacquard", "plaster", "walnut", "linen"], night: false };
+      return { models: ["cabinet", "chest", "projector", "plant"], surfaces: ["carpet", "jacquard", "velvet", "plaster", "mahogany", "veneer", "linen"], night: false };
   }
 }
 

@@ -53,23 +53,33 @@ const MODELS = {
   console: { from: "ClassicConsole_01", tris: 6000, size: 1024 },
   boombox: { from: "boombox", tris: 9000, size: 1024 },
   basket: { from: "wicker_basket_01", tris: 9000, size: 512 },
+  "steel-desk": { from: "metal_office_desk", tris: 6400, size: 1024 },
+  "steel-stool": { from: "metal_stool_02", tris: 4600, size: 512 },
+  "security-camera": { from: "security_camera_01", tris: 3600, size: 512 },
+  extinguisher: { from: "korean_fire_extinguisher_01", tris: 6500, size: 1024 },
+  "wall-clock": { from: "wall_clock", size: 512, parts: /hand$/, drop: /glass/ },
+  carton: { from: "cardboard_box_01", tris: 3000, size: 1024 },
+  "hand-truck": { from: "hand_truck", tris: 6000, size: 512 },
+  fan: { from: "modular_airduct_circular_01", keep: /circular_fan$/, size: 1024 },
+  "caged-lamp": { from: "industrial_caged_sconce", keep: /sconce_a$/, size: 1024 },
+  projector: { from: "filmstrip_projector_8mm", keep: /^(?!.*(cable|connector|schuko))/, tris: 14000, size: 1024, paint: "enamelled" },
 };
 
 /** Surfaces that tile: colour, relief, and how rough, how shaded, how metal. */
-const FINE = new Set(["carpet", "linen", "jacquard", "plaster", "steel", "bark"]); // repeats often, so 512 is plenty
+const FINE = new Set(["carpet", "linen", "plaster", "bark", "velvet"]); // repeats often, so 512 is plenty
 /** How much of a surface's own colour to keep. A cloth is dyed whatever the room wants; brick is brick. */
-const CHROMA = { boards: 0.5, mahogany: 0.45, walnut: 0.7, "worn-timber": 0.45, steel: 0.5, slate: 0.6, bark: 0.6, linen: 0, jacquard: 0, plaster: 0.4, "poured-wall": 0.5, "poured-floor": 0.5, carpet: 0.3 };
+const CHROMA = { boards: 0.5, mahogany: 0.45, walnut: 0.7, "worn-timber": 0.45, slate: 0.6, bark: 0.6, linen: 0, jacquard: 0, plaster: 0.4, "poured-wall": 0.5, carpet: 0.3, velvet: 0, veneer: 0.5, shotcrete: 0.12, "board-marked": 0.3, "power-floated": 0.25 };
 /** Plaster was photographed patchy and damp. Its trowel marks are in its relief; its colour can be nearly even. */
-const EVEN = { plaster: 0.3, "poured-floor": 0.45 };
+const EVEN = { plaster: 0.3, jacquard: 0.75, shotcrete: 0.7, "board-marked": 0.95, "power-floated": 1.8 };
+/** One colour all over, its figure only a difference in how the threads lie: the finish is where that shows. */
+const WOVEN = new Set(["jacquard"]);
 const SURFACES = {
   boards: "old_wooden_floor_03",
   flagstones: "monastery_stone_floor",
-  "poured-floor": "concrete_floor_02",
   "poured-wall": "concrete_wall_008",
   "frosted-floor": "concrete_floor_worn_001",
   plaster: "white_plaster_02",
   masonry: "castle_wall_slates",
-  steel: "metal_plate_02",
   mahogany: "wood_table_001",
   walnut: "fine_grained_wood",
   "worn-timber": "wood_cabinet_worn_long",
@@ -79,6 +89,11 @@ const SURFACES = {
   carpet: "dirty_carpet",
   linen: "rough_linen",
   jacquard: "quatrefoil_jacquard_fabric",
+  "board-marked": "wood_textured_concrete",
+  "power-floated": "painted_concrete_02",
+  shotcrete: "rough_concrete",
+  velvet: "velour_velvet",
+  veneer: "rosewood_veneer1",
 };
 
 /* ---------- fetching ---------- */
@@ -104,7 +119,8 @@ async function surface(name, id) {
   const to = join(OUT, "surfaces");
   mkdirSync(to, { recursive: true });
   const size = FINE.has(name) ? 512 : 1024;
-  await sharp(await evened(await sharp(diff).resize(size).png().toBuffer(), CHROMA[name] ?? 1, name))
+  const seen = WOVEN.has(name) ? await sharp(await sharp(arm).extractChannel(1).png().toBuffer()).blur(1.1).toColourspace("srgb").png().toBuffer() : diff;
+  await sharp(await evened(await sharp(seen).resize(size).png().toBuffer(), CHROMA[name] ?? 1, name))
     .webp({ quality: 80, effort: 6 })
     .toFile(join(OUT, "surfaces", `${name}.webp`));
   // relief is read as directions, not looked at: compress it less
@@ -163,6 +179,15 @@ const oxblood = repaint((r, g, b, smooth) => 1 - smooth(14, 34, r - b), [100, 25
 /** The coffee table was scanned under a coat of turquoise. This is the timber it hides. */
 const stripped = repaint((r, g, b, smooth) => smooth(-6, 22, b - r), [104, 62, 38], (l) => 0.25 + l * 0.95);
 
+/** The projector was scanned in white plastic, with a name on it. An older one is hammered green enamel, and nobody's. */
+const enamelled = async (image) => {
+  const blank = (left, top, width, height, background) => ({ input: { create: { width, height, channels: 3, background } }, left, top });
+  const plain = await sharp(image).removeAlpha().composite([blank(286, 484, 66, 36, "#d6ccb8"), blank(452, 562, 20, 72, "#231f1e")]).png().toBuffer();
+  const dressed = await repaint((r, g, b, smooth) => smooth(105, 150, (r + g + b) / 3) * (1 - smooth(70, 110, r - b)), [104, 122, 106], (l) => 0.1 + l * 0.95)(plain);
+  // and its reels are pressed tin, not red plastic
+  return repaint((r, g, b, smooth) => smooth(40, 80, r - b), [176, 172, 162], (l) => 0.2 + l * 1.1)(dressed);
+};
+
 async function model(name, { from: id, keep, drop, parts, tris, size, paint, stack }) {
   const dir = join(work, "models", id);
   if (!existsSync(join(dir, `${id}.gltf`))) {
@@ -202,7 +227,7 @@ async function model(name, { from: id, keep, drop, parts, tris, size, paint, sta
   const seen = new Set(root.listMaterials().map((m) => m.getBaseColorTexture()));
   for (const texture of root.listTextures()) {
     let image = Buffer.from(texture.getImage());
-    if (paint && seen.has(texture)) image = await { oxblood, stripped }[paint](image);
+    if (paint && seen.has(texture)) image = await { oxblood, stripped, enamelled }[paint](image);
     const width = relief.has(texture) || seen.has(texture) ? size : size / 2;
     const quality = relief.has(texture) ? 84 : 78;
     texture.setImage(await sharp(image).resize(width, width, { fit: "inside", withoutEnlargement: true }).webp({ quality, effort: 6, smartSubsample: !seen.has(texture) }).toBuffer());

@@ -120,14 +120,18 @@ export const VENUES: readonly Venue[] = [
     shelves: ["sealed", "held", "deposited", "loose"],
     noun: "vault",
     palette: {
-      floor: "#8b8e90", wall: "#a2a7ab", ceiling: "#8f959a", timber: "#8d979f",
-      rugA: "#2c3136", rugB: "#33383d", light: "#dcebff", ambient: 0.42,
+      floor: "#73736f", wall: "#a6a39d", ceiling: "#a6a39d", timber: "#b4b8ba",
+      rugA: "#2c3136", rugB: "#33383d", light: "#f3f7ff", ambient: 0.42,
     },
     fixture: "strip",
-    exposure: 1,
+    exposure: 1.4,
     rug: false,
     floor: "stone",
     furnished: false,
+    standing: [
+      // a steel desk and the stool drawn up to it
+      { key: "desk", x: 425, z: -318, rot: 0, width: 398, depth: 262 },
+    ],
   },
   {
     id: "seedbank",
@@ -136,14 +140,22 @@ export const VENUES: readonly Venue[] = [
     shelves: ["the seed stock", "duplicated", "catalogued", "samples"],
     noun: "bank",
     palette: {
-      floor: "#a4b4bd", wall: "#c0d0d8", ceiling: "#b3c4cd", timber: "#c4d0d7",
-      rugA: "#35454f", rugB: "#3c4e59", light: "#e6f4ff", ambient: 0.46,
+      floor: "#5b5c58", wall: "#e4e8e9", ceiling: "#e4e8e9", timber: "#c9cecf",
+      rugA: "#35454f", rugB: "#3c4e59", light: "#e9f2ff", ambient: 0.4,
     },
     fixture: "panel",
-    exposure: 1,
+    exposure: 2,
     rug: false,
     floor: "stone",
     furnished: false,
+    standing: [
+      { key: "rack-left", x: -988, z: 90, rot: 90, width: 620, depth: 124 },
+      { key: "rack-front", x: 690, z: 696, rot: 180, width: 680, depth: 124 },
+      { key: "rack-back", x: 814, z: -1496, rot: 0, width: 446, depth: 124 },
+      // what came in this week, still to be shelved
+      { key: "pallet", x: 440, z: -430, rot: -14, width: 226, depth: 150 },
+      { key: "hand-truck", x: -470, z: 688, rot: 172, width: 108, depth: 126 },
+    ],
   },
   {
     id: "cinema",
@@ -152,14 +164,26 @@ export const VENUES: readonly Venue[] = [
     shelves: ["the programme", "held over", "the back catalogue", "shorts"],
     noun: "cinema",
     palette: {
-      floor: "#7a2a27", wall: "#7e2c31", ceiling: "#4a3836", timber: "#573628",
-      rugA: "#7a1f28", rugB: "#a03040", light: "#ffd2a4", ambient: 0.18,
+      floor: "#321c1f", wall: "#641e22", ceiling: "#ab927b", timber: "#54331f",
+      rugA: "#7a1f28", rugB: "#a03040", light: "#ffd8ae", ambient: 0.18,
     },
     fixture: "sconce",
-    exposure: 1,
-    rug: true,
+    exposure: 1.9,
+    // carpeted wall to wall
+    rug: false,
     floor: "boards",
     furnished: false,
+    standing: [
+      // two short rows facing the set, near enough together that nobody walks between them
+      { key: "row-a", x: 455, z: 70, rot: 90, width: 466, depth: 118 },
+      { key: "row-b", x: 235, z: 70, rot: 90, width: 466, depth: 118 },
+      // where the projector lives, across the room from what it points at
+      { key: "projection", x: -990, z: 70, rot: 90, width: 420, depth: 120 },
+      { key: "bench", x: 725, z: -1470, rot: 0, width: 250, depth: 92 },
+      { key: "palm-back", x: 958, z: -1464, rot: 0, width: 130, depth: 130 },
+      { key: "palm-front", x: 958, z: 664, rot: 0, width: 130, depth: 130 },
+      { key: "rope", x: 400, z: 676, rot: 0, width: 440, depth: 44 },
+    ],
   },
 ];
 

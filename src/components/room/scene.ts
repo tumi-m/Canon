@@ -27,8 +27,10 @@ import {
   wallpaperTexture,
 } from "./textures";
 import { buildHome, type HomeParts } from "./home";
-import { lightSource, type FrameSource } from "./trace";
+import { lightSource, passesLight, type FrameSource } from "./trace";
 import { FITOUTS } from "./fitout";
+import { mirrors, satin } from "./vault";
+import { axminster, coveLight } from "./cinema";
 import { AIR, buildAir, type Air } from "./atmosphere";
 import type { Quality } from "./pace";
 import { coneLamp, createRoomLight, EXPAND, flatBounce, type RoomLight } from "./light";
@@ -424,26 +426,40 @@ function fabricOf(venue: Venue, scans: Scans, keep: <T extends { dispose(): void
         back: cut("walnut", dim(p.timber, 0.5), { rough: 0.7 }),
         crate: cut("worn-timber", "#8a6a48", { relief: 1.2 }),
       };
-    case "vault":
-    case "seedbank": {
-      const metal = venue.id === "vault" ? 0.9 : 0.5;
+    case "vault": {
+      const steel = satin(keep);
       return {
-        floor: cut(venue.id === "vault" ? "poured-floor" : "frosted-floor", p.floor, { rough: venue.id === "vault" ? 0.9 : 0.5 }),
-        wall: cut("poured-wall", p.wall, { relief: 1.7 }),
-        ceiling: cut("poured-wall", p.ceiling, { relief: 1.7 }),
-        timber: cut("steel", p.timber, { metal, rough: 0.75 }),
-        back: cut("steel", dim(p.timber, 0.6), { metal }),
-        crate: cut("steel", dim(p.timber, 0.8), { metal }),
+        floor: mirrors(cut("power-floated", p.floor, { relief: 0.35, rough: 0.52, extra: { ior: 1.75 } }), { floor: true }),
+        wall: cut("board-marked", p.wall, { relief: 2 }),
+        ceiling: cut("poured-wall", p.ceiling, { relief: 1.4 }),
+        timber: steel(p.timber),
+        back: steel(dim(p.timber, 0.45), { rough: 0.6 }),
+        crate: cut("worn-timber", "#a08058", { relief: 1.2 }),
+      };
+    }
+    case "seedbank": {
+      const gone = keep(passesLight(new THREE.MeshStandardMaterial({ visible: false, transparent: true, opacity: 0 })));
+      // where the rock is frosted and where the floor is dirty is in the vertex colours seedbank.ts gives them
+      return {
+        floor: cut("frosted-floor", p.floor, { rough: 0.7, extra: { vertexColors: true } }),
+        wall: cut("shotcrete", p.wall, { relief: 0.95, extra: { vertexColors: true } }),
+        ceiling: cut("shotcrete", p.ceiling, { relief: 0.95, extra: { vertexColors: true } }),
+        // nothing: its shelves, its strongbox and the board's frame are steel, and seedbank.ts stands them where these would be
+        timber: gone,
+        back: gone,
+        // a slatted crate somebody brought from home
+        crate: cut("worn-timber", "#9a8266", { relief: 1.2 }),
       };
     }
     case "cinema":
       return {
-        floor: cut("carpet", p.floor, { relief: 1.2 }),
-        wall: cut("jacquard", p.wall, { relief: 2.4, extra: { sheen: 0.4, sheenRoughness: 0.4, sheenColor: new THREE.Color(p.rugB) } }),
-        ceiling: cut("plaster", p.ceiling),
-        timber: cut("walnut", p.timber, { rough: 0.6 }),
-        back: cut("walnut", dim(p.timber, 0.5), { rough: 0.7 }),
-        crate: cut("walnut", p.timber, { rough: 0.7 }),
+        floor: cut("carpet", p.floor, { pattern: keep(axminster(p)), relief: 1.4, extra: { specularIntensity: 0.3 } }),
+        // cloth has next to no gloss: any more and oxblood goes pink by a lamp
+        wall: cut("jacquard", p.wall, { relief: 1.4, rough: 1.3, extra: { specularIntensity: 0.12 } }),
+        ceiling: cut("plaster", p.ceiling, { extra: coveLight(p, keep) }),
+        timber: cut("mahogany", p.timber, { rough: 1.35, relief: 0.6, extra: { specularIntensity: 0.55 } }),
+        back: cut("mahogany", dim(p.timber, 0.5), { rough: 2 }),
+        crate: cut("mahogany", p.timber, { rough: 2 }),
       };
     default: {
       const paper = wallpaperTexture(p.wall);
@@ -511,7 +527,7 @@ export function buildStage(
 
   /* ---------- what the building is made of ---------- */
   const { floor: floorMat, wall: wallMat, ceiling: ceilMat, timber: timberMat, back: backMat, crate: crateMat } = fabricOf(venue, scans, keep);
-  const metal = keep(new THREE.MeshStandardMaterial({ color: world.home ? "#c1924c" : "#8d9298", roughness: 0.3, metalness: 1 }));
+  const metal = keep(new THREE.MeshStandardMaterial({ color: venue.id === "cinema" ? "#c2a669" : world.home ? "#c1924c" : "#8d9298", roughness: 0.3, metalness: 1 }));
   const black = keep(new THREE.MeshStandardMaterial({ color: "#101112", roughness: 0.42 }));
 
   /* ---------- the shell ---------- */
@@ -784,6 +800,8 @@ export function buildStage(
   );
   // the picture is light, not paint — behind glass that gives a little of the room back
   const screenMat = keep(lightSource("#ffffff", 1.15, { emissiveMap: standby, roughness: 0.12 }));
+  // lit by tubes, it shows you tubes, as much as a set lets anything show
+  if (venue.fixture === "strip") mirrors(screenMat, { dull: 0.4 });
   const { set } = world;
   const tv = new THREE.Group();
   tv.add(put(slab(SET.width + 14, SET.height + 14, 13, { ease: 3 }), black));
@@ -824,7 +842,8 @@ export function buildStage(
   tv.updateMatrixWorld(true);
   const air: Air = buildAir({
     world,
-    light: new THREE.Color(p.light),
+    // a vault has clean air
+    light: new THREE.Color(p.light).multiplyScalar(venue.fixture === "strip" ? 0.3 : 1),
     camera,
     anchors: homeParts?.anchors ?? null,
     screen: {

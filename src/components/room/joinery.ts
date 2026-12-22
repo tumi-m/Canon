@@ -21,12 +21,10 @@ const SURFACE: Record<SurfaceName, { readonly tile: number; readonly average: re
   // boards and stone are laid a little larger than life: this is a big room
   boards: { tile: 1.9, average: [0.347, 0.192, 0.123] },
   flagstones: { tile: 2.6, average: [0.297, 0.205, 0.142] },
-  "poured-floor": { tile: 2.8, average: [0.238, 0.218, 0.184] },
   "poured-wall": { tile: 2.71, average: [0.233, 0.22, 0.185] },
   "frosted-floor": { tile: 3, average: [0.219, 0.221, 0.209] },
   plaster: { tile: 1.6, average: [0.228, 0.219, 0.202] },
   masonry: { tile: 2.9, average: [0.261, 0.216, 0.143] },
-  steel: { tile: 2, average: [0.25, 0.214, 0.186] },
   mahogany: { tile: 1.5, average: [0.386, 0.179, 0.14] },
   walnut: { tile: 0.9, average: [0.312, 0.201, 0.135] },
   "worn-timber": { tile: 1, average: [0.352, 0.19, 0.131] },
@@ -35,7 +33,13 @@ const SURFACE: Record<SurfaceName, { readonly tile: number; readonly average: re
   bark: { tile: 0.6, average: [0.246, 0.218, 0.166] },
   carpet: { tile: 0.6, average: [0.234, 0.218, 0.196] },
   linen: { tile: 0.42, average: [0.22, 0.22, 0.22] },
-  jacquard: { tile: 0.7, average: [0.22, 0.22, 0.22] },
+  "board-marked": { tile: 1.8, average: [0.233, 0.218, 0.2] },
+  "power-floated": { tile: 4, average: [0.224, 0.22, 0.211] },
+  shotcrete: { tile: 1.9, average: [0.221, 0.22, 0.213] },
+  // woven at the size of a wall covering, not of a cushion
+  jacquard: { tile: 1.25, average: [0.22, 0.22, 0.22] },
+  velvet: { tile: 0.5, average: [0.22, 0.22, 0.22] },
+  veneer: { tile: 1.35, average: [0.408, 0.174, 0.121] },
 };
 
 export type Finish = {
