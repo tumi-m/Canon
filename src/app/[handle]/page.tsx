@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { allHandles, getCanon } from "@/lib/canon";
 import { accountCanon, type AccountCanon } from "@/lib/profiles";
 import type { Entry } from "@/lib/schema";
-import { isKnownRegion, PROVIDERS } from "@/lib/availability";
+import { isKnownRegion } from "@/lib/availability";
 import { letter } from "@/lib/lettering";
 import { inWords, sayTotal, toMinutes } from "@/lib/runtime";
 import CanonList from "@/components/CanonList";
@@ -83,7 +83,6 @@ export default async function CanonPage({
         <RoomLauncher
           entries={entries}
           region={region}
-          services={Object.keys(PROVIDERS)}
           displayName={displayName}
           handle={canon.handle}
           listHref={`/${canon.handle}?region=${region}&view=list`}

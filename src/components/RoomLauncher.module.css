@@ -34,11 +34,9 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  font-family: var(--mono);
-  font-size: 0.72rem;
-  letter-spacing: 0.14em;
-  color: var(--room-label);
-  background: var(--room-void);
+  background: var(--night);
+  color: var(--phos-dim);
+  font: 400 13px/1.5 var(--mono);
   animation: pendingIn 0.3s ease-out both;
 }
 @keyframes pendingIn {

@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { PROVIDERS } from "@/lib/availability";
 import { isUnderLede, LINE, OUT, shown } from "@/lib/front";
 import { totalMinutes } from "@/lib/runtime";
 import { WEIGHT_LABEL, type Weight } from "@/lib/schema";
@@ -63,7 +62,6 @@ export default function Home() {
             on="night"
             entries={canon.entries}
             region={canon.region}
-            services={Object.keys(PROVIDERS)}
             displayName={canon.displayName}
             handle={canon.handle}
             listHref={`/${canon.handle}?view=list`}

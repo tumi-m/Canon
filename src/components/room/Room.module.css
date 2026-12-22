@@ -1,8 +1,10 @@
 /* ============================================================
-   THE ROOM — somebody's den, drawn by three.js
+   THE ROOM: somebody's den, drawn by three.js.
    Geometry lives in world.ts, meshes and light in scene.ts.
-   This file dresses only what sits on top: the hud, the reticle,
-   the card you take off the shelf, and the big screen.
+   This file dresses only what is between you and it: the two boards
+   it hangs between, a card for what you are looking at, and the
+   piece you took off the shelf. All of it is flat printed stock, so
+   that the photograph is the only thing with any light in it.
    ============================================================ */
 
 .room {
@@ -28,7 +30,6 @@
   cursor: none;
 }
 
-
 /* the gpu draws the whole room into this */
 .canvas {
   position: absolute;
@@ -36,6 +37,12 @@
   width: 100%;
   height: 100%;
   display: block;
+}
+
+/* the page, while the room is over it */
+.behind,
+.behind body {
+  background: var(--room-void);
 }
 
 /* no webgl: say so, and offer the list, which is always there */
@@ -46,331 +53,248 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 18px;
+  gap: 22px;
   padding: 24px;
+  background: var(--night);
+  color: var(--card);
+  font: 400 22px/1.35 var(--serif);
   text-align: center;
-  font-family: var(--mono);
-  font-size: 0.8rem;
-  letter-spacing: 0.04em;
-  color: #f0e2cb;
-}
-.noGl button {
-  border: 1px solid rgba(240, 226, 203, 0.4);
-  padding: 10px 18px;
-  border-radius: 99px;
-  color: #f0e2cb;
-  background: rgba(0, 0, 0, 0.4);
-}
-.noGl button:hover {
-  background: var(--red);
-  border-color: var(--red);
-  color: #fff;
 }
 
-/* the big screen: the set on a desk against a dark wall, lit by its own glow */
-.theatre {
-  position: fixed;
-  inset: 0;
-  z-index: 207;
-  padding: 16px 12px 10px;
-  background:
-    radial-gradient(70% 60% at 50% 45%, rgba(70, 110, 190, 0.18), transparent 70%),
-    linear-gradient(180deg, #0b0a0c 0%, #141012 70%, #2a1c12 70.5%, #1b120c 100%);
-}
+/* ---------- the two boards ---------- */
 
-.hud {
-  position: fixed;
-  z-index: 206;
-  font-family: var(--mono);
-  color: #f0e2cb;
-  letter-spacing: 0.1em;
-  font-size: 0.7rem;
-}
-.hudTop {
-  top: 18px;
-  left: 0;
-  right: 0;
+.board {
+  --gutter: 20px;
+  position: relative;
   display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 22px;
-  align-items: flex-start;
-  pointer-events: none;
+  align-items: stretch;
+  min-height: 50px;
+  padding: 0 var(--gutter);
+  background: var(--night);
+  color: var(--phos-dim);
+  font: 620 15px/1 var(--spine);
+  font-stretch: 70%;
 }
-.hudTop > * {
-  pointer-events: auto;
+.board button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 50px;
+  /* the rule under the one that is on, and as much over the words so that they stay in the middle */
+  padding: 4px 9px 0;
+  border-bottom: 3px solid transparent;
+  white-space: nowrap;
+  cursor: pointer;
 }
-.exit {
-  border: 1px solid rgba(240, 226, 203, 0.6);
-  padding: 11px 20px;
-  border-radius: 99px;
-  background: rgba(0, 0, 0, 0.62);
-  color: #fff;
-  font-size: 0.74rem;
-  letter-spacing: 0.12em;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+.board button:hover:not(:disabled) {
+  color: var(--phos);
 }
-.exit:hover {
-  background: var(--red);
-  border-color: var(--red);
-  color: #fff;
+.board button[aria-pressed="true"],
+.board button[aria-current] {
+  color: var(--phos);
+  border-bottom-color: currentColor;
 }
-/* The way out is focused from the moment you walk in, so a keyboard user can
-   always reach it — and with a filled red focus style it glowed like an alarm
-   for the whole visit. Focus is a ring; red is for the hand on it. */
-.exit:focus-visible {
-  outline: 2px solid var(--red);
-  outline-offset: 3px;
+.board button:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
-.exitHint {
-  display: block;
-  font-size: 0.7rem;
-  letter-spacing: 0.18em;
+.board button:focus-visible,
+.board select:focus-visible,
+.reach button:focus-visible {
+  outline: 2px solid var(--phos);
+  outline-offset: -4px;
+}
+.board kbd,
+.aimLabel kbd {
+  font: 500 12px/1 var(--mono);
+}
+/* on the letters' line: the two faces do not sit at the same height in theirs */
+.board kbd {
+  translate: 0 -1px;
+}
+
+.arrow {
+  width: 11px;
+  height: 11px;
+  fill: currentColor;
+}
+.arrow[data-way="right"] {
+  rotate: 90deg;
+}
+.arrow[data-way="down"] {
+  rotate: 180deg;
+}
+.arrow[data-way="left"] {
+  rotate: -90deg;
+}
+
+/* the buildings, and on a narrow screen the places: the browser's own list, in the board's lettering */
+.board select {
+  min-height: 50px;
+  /* as wide as what it says, where the browser can: not as its longest answer */
+  field-sizing: content;
+  padding: 4px 22px 0 9px;
+  border-bottom: 3px solid transparent;
+  color: inherit;
+  color-scheme: dark;
+  font: inherit;
+  font-stretch: inherit;
+  text-overflow: ellipsis;
+  appearance: none;
+  cursor: pointer;
+  background:
+    linear-gradient(45deg, transparent 50%, currentColor 50%) right 10px top 54% / 6px 6px no-repeat,
+    linear-gradient(-45deg, transparent 50%, currentColor 50%) right 4px top 54% / 6px 6px no-repeat;
+}
+.board select:hover {
+  color: var(--phos);
+}
+.board option {
+  background: var(--night);
+  color: var(--card);
+}
+
+.hudTop {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 206;
+  gap: 6px;
+}
+.board .exit {
+  margin-left: -9px;
+  color: var(--card);
+  font-weight: 760;
+  font-stretch: 84%;
+}
+.exit kbd {
+  color: var(--phos-dim);
+}
+.places {
+  display: flex;
+  margin: 0 auto;
+}
+.places kbd {
   opacity: 0.7;
-  margin-top: 3px;
 }
-.now {
-  background: rgba(0, 0, 0, 0.48);
-  padding: 8px 14px;
-  border-radius: 99px;
-  border: 1px solid rgba(240, 226, 203, 0.18);
+.walkTo {
+  display: none;
+}
+.building {
+  color: var(--card);
+}
+
+/* everything along the bottom, stacked on the lower board so that nothing has to know how tall it is */
+.foot {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 206;
+  /* mostly air, and it must not take what is meant for the room */
+  pointer-events: none;
 }
 .hudBot {
-  bottom: 20px;
-  left: 0;
-  right: 0;
-  display: flex;
-  justify-content: center;
-  gap: 8px 22px;
-  align-items: center;
-  flex-wrap: wrap;
-  padding: 0 16px;
-  /* the width of the screen, and mostly air: it lay over the walking pad and took every touch meant for it */
-  pointer-events: none;
-}
-.hudBot > * {
+  gap: 0 14px;
   pointer-events: auto;
 }
-/* controls travel in the groups they belong to: walking, the set, the room */
 .pad,
 .group {
   display: flex;
-  gap: 6px;
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: center;
+}
+.pad {
+  margin-left: -9px;
 }
 .pad button {
-  min-width: 42px;
-  padding: 0;
+  padding-inline: 10px;
 }
-/* touch: the stick owns the bottom-left corner, so the controls keep clear of it */
-.hudTouch {
-  justify-content: flex-end;
-  padding-left: 168px;
-  padding-right: 12px;
-  bottom: 14px;
-  gap: 6px;
+.switches {
+  margin-left: auto;
+  margin-right: -9px;
 }
-.hudTouch .group {
-  justify-content: flex-end;
-}
-.hudTouch .venueLabel {
-  display: none;
-}
-.hudTouch .venuePick select {
-  padding: 9px 6px;
-  font-size: 0.7rem;
-}
-.hudBot button {
-  min-width: 50px;
-  height: 42px;
-  padding: 0 12px;
-  border: 1px solid rgba(240, 226, 203, 0.35);
-  border-radius: 5px;
-  background: rgba(0, 0, 0, 0.55);
-  color: #f0e2cb;
-  font-size: 0.72rem;
-}
-.hudTouch button {
-  height: 38px;
+/* what is on: the one thing on the boards that is lit */
+.tuner {
+  display: flex;
+  align-items: center;
   min-width: 0;
-  padding: 0 10px;
-  font-size: 0.7rem;
+  color: var(--phos);
 }
-.hudBot button:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-}
-.hudBot button:hover:not(:disabled) {
-  background: var(--red);
-  border-color: var(--red);
-  color: #fff;
-}
-/* how to move, said once at the top and then out of the way */
-.hint {
-  align-self: center;
-  opacity: 0.55;
-  max-width: min(64ch, 60vw);
-  text-align: center;
-  pointer-events: none !important;
-  animation: hintAway 1.2s 14s var(--ease) forwards;
-}
-@keyframes hintAway {
-  to {
-    opacity: 0;
-    transform: translateY(-6px);
-  }
+.now {
+  overflow: hidden;
+  max-width: 34ch;
+  padding: 4px 4px 0;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.retic {
-  position: fixed;
-  z-index: 205;
-  left: 50%;
-  top: 50%;
-  width: 18px;
-  height: 18px;
-  margin: -9px 0 0 -9px;
-  pointer-events: none;
-  opacity: 0.7;
-  transition:
-    opacity 0.2s,
-    transform 0.28s var(--ease);
-}
-.retic::before,
-.retic::after {
-  content: "";
-  position: absolute;
-  background: rgba(255, 238, 214, 0.8);
-}
-.retic::before {
-  left: 50%;
-  top: 0;
-  bottom: 0;
-  width: 1px;
-  margin-left: -0.5px;
-}
-.retic::after {
-  top: 50%;
-  left: 0;
-  right: 0;
-  height: 1px;
-  margin-top: -0.5px;
-}
-.reticHot {
-  opacity: 1;
-  transform: scale(1.5);
-}
-.reticHot::before,
-.reticHot::after {
-  background: var(--red);
-  box-shadow: 0 0 8px var(--red);
+/* ---------- what you are looking at ---------- */
+
+.reach {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 16px;
+  padding: 0 20px 18px;
 }
 
+/* a card in front of it, in the paper of the band that is round it.
+   set low, clear of the very thing it is naming */
 .aimLabel {
-  position: fixed;
-  z-index: 205;
-  left: 50%;
-  /* in the lower third, not over the very thing it is naming, and clear of the controls when they take two rows */
-  bottom: 128px;
-  transform: translateX(-50%);
-  font-family: var(--mono);
-  font-size: 0.7rem;
-  letter-spacing: 0.08em;
-  color: #fff2e0;
-  text-align: center;
-  background: rgba(0, 0, 0, 0.6);
-  padding: 7px 14px;
-  border-radius: 4px;
-  border: 1px solid rgba(240, 226, 203, 0.2);
-  pointer-events: none;
-  max-width: min(44ch, 86vw);
-  /* keyed on the title, so it rises in afresh each time the reticle moves on */
-  animation: aimIn 0.32s var(--ease) both;
+  max-width: min(460px, 100%);
+  padding: 13px 18px 12px;
+  background: var(--band);
+  color: var(--band-let);
+  text-align: left;
+  box-shadow: 0 12px 30px color-mix(in srgb, black 45%, transparent);
+  animation: set 0.32s var(--ease) both;
 }
-@keyframes aimIn {
-  from {
-    opacity: 0;
-    transform: translate(-50%, 8px);
-    letter-spacing: 0.16em;
-  }
+/* a thing of the room's, not a piece: the board's own colours */
+.plate {
+  --band: var(--night);
+  --band-let: var(--card);
 }
-/* on touch the label is what you tap, so it sits by the reticle and looks it */
-.aimTap {
-  bottom: auto;
-  top: calc(50% + 30px);
-  pointer-events: auto;
-  cursor: pointer;
-  padding: 11px 18px;
-  font-size: 0.74rem;
-  border-color: var(--red);
-  box-shadow: 0 0 0 4px rgba(0, 0, 0, 0.25);
+.aimLabel b {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font: 740 21px/1.04 var(--spine);
+  font-stretch: 84%;
+  text-wrap: balance;
 }
 .aimLabel small {
   display: block;
-  opacity: 0.6;
-  font-size: 0.7rem;
-  letter-spacing: 0.16em;
-  margin-top: 3px;
+  margin-top: 6px;
+  font: 500 12.5px/1.3 var(--mono);
+}
+.aimLabel kbd {
+  padding: 1px 5px 2px;
+  border: 1px solid;
+}
+@keyframes set {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
 }
 
-.shelfList {
-  position: fixed;
-  z-index: 205;
-  right: 22px;
-  /* under the "where you are" badge, clear of the controls whatever they wrap to */
-  top: 70px;
-  width: 190px;
-  background: rgba(0, 0, 0, 0.52);
-  border: 1px solid rgba(240, 226, 203, 0.2);
-  border-radius: 5px;
-  padding: 10px;
-  font-family: var(--mono);
-  font-size: 0.7rem;
-  letter-spacing: 0.08em;
-  color: #d6c8ae;
+/* touch: one thumb walks and the other takes */
+.thumbs {
+  justify-content: space-between;
+  padding-inline: 16px;
 }
-.shelfRow {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  gap: 7px;
-  padding: 4px 4px;
-  border-radius: 3px;
-  text-align: left;
-  font: inherit;
-  letter-spacing: inherit;
-  color: inherit;
-  cursor: pointer;
-  opacity: 0.75;
-  transition:
-    opacity 0.3s,
-    color 0.3s,
-    transform 0.35s var(--ease);
+.thumbs .aimLabel {
+  margin-left: auto;
+  pointer-events: auto;
 }
-.shelfRow.shelfOn {
-  opacity: 1;
-  color: #ffd9a8;
-  transform: translateX(-4px);
-}
-.shelfDot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-  flex: none;
-}
-
 .stick {
-  position: fixed;
-  z-index: 205;
-  bottom: 96px;
-  left: 26px;
-  width: 120px;
-  height: 120px;
+  position: relative;
+  flex: none;
+  width: 116px;
+  height: 116px;
   border-radius: 50%;
-  border: 1px solid rgba(240, 226, 203, 0.28);
-  background: rgba(0, 0, 0, 0.34);
+  border: 2px solid var(--card);
+  background: color-mix(in srgb, var(--night) 42%, transparent);
+  opacity: 0.8;
+  pointer-events: auto;
   touch-action: none;
 }
 .stick i {
@@ -381,109 +305,72 @@
   height: 46px;
   margin: -23px 0 0 -23px;
   border-radius: 50%;
-  background: rgba(240, 226, 203, 0.34);
-  border: 1px solid rgba(240, 226, 203, 0.45);
+  background: var(--card);
 }
 
+/* the middle of the view, for whoever is aiming with it: a mouse has a pointer of its own */
+.retic {
+  position: fixed;
+  z-index: 205;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: var(--card);
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--night) 60%, transparent);
+  pointer-events: none;
+  transition:
+    scale 0.28s var(--ease),
+    opacity 0.2s;
+}
+.reticHot {
+  scale: 1.7;
+}
+.pointed ~ .retic {
+  opacity: 0;
+}
+
+/* a lens is a little darker into its corners */
 .vign {
   position: fixed;
   inset: 0;
   z-index: 204;
   pointer-events: none;
-  background: radial-gradient(ellipse at 50% 50%, transparent 46%, rgba(0, 0, 0, 0.72) 100%);
+  background: radial-gradient(ellipse at 50% 50%, transparent 58%, color-mix(in srgb, black 38%, transparent) 100%);
 }
-/* the darkroom's safelight, under the top of the hud: how far the print has come */
+
+/* the darkroom: how far the print has come */
 .print {
   position: fixed;
-  top: 66px;
+  top: 50px;
   left: 0;
   right: 0;
+  z-index: 206;
   width: max-content;
   margin: 0 auto;
-  z-index: 206;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 12px 9px;
-  border-radius: 6px;
-  background: rgba(0, 0, 0, 0.5);
-  border: 1px solid rgba(240, 226, 203, 0.16);
-  color: #f0e2cb;
-  font-family: var(--mono);
-  font-size: 0.7rem;
-  letter-spacing: 0.14em;
+  padding: 9px 14px 11px;
+  background: var(--night);
+  color: var(--phos-dim);
+  font: 500 12.5px/1.2 var(--mono);
   pointer-events: none;
-  overflow: hidden;
-  animation: printIn 0.5s var(--ease) both;
-}
-@keyframes printIn {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-}
-.safelight {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--red);
-  box-shadow: 0 0 10px var(--red);
-  animation: safelight 1.6s ease-in-out infinite;
-}
-@keyframes safelight {
-  50% {
-    opacity: 0.35;
-  }
-}
-.safelightDone {
-  animation: none;
-  background: var(--phos);
-  box-shadow: 0 0 10px var(--phos);
+  animation: set 0.5s var(--ease) both;
 }
 .printBar {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 2px;
-  background: var(--red);
+  inset: auto 0 0;
+  height: 3px;
+  background: var(--amber);
   transform-origin: left;
   transition: transform 0.4s linear;
 }
-.safelightDone ~ .printBar {
+.printDone {
   background: var(--phos);
 }
-@media (prefers-reduced-motion: reduce) {
-  .safelight {
-    animation: none;
-  }
-}
-/* narrow, the places run across the top: the print sits under them */
-@media (max-width: 760px) {
-  .print {
-    top: 108px;
-  }
-}
-.dust {
-  position: fixed;
-  inset: 0;
-  z-index: 203;
-  pointer-events: none;
-  opacity: 0.5;
-  background-image:
-    radial-gradient(1.4px 1.4px at 20% 30%, rgba(255, 226, 180, 0.6), transparent),
-    radial-gradient(1.2px 1.2px at 70% 60%, rgba(255, 226, 180, 0.45), transparent),
-    radial-gradient(1.6px 1.6px at 45% 80%, rgba(255, 226, 180, 0.32), transparent),
-    radial-gradient(1.1px 1.1px at 86% 22%, rgba(255, 226, 180, 0.34), transparent);
-  animation: dustdrift 16s ease-in-out infinite alternate;
-}
-@keyframes dustdrift {
-  to {
-    transform: translate3d(20px, -16px, 0);
-  }
-}
 
-/* ---------- the sleeve you pulled out ---------- */
+/* ---------- in your hands ---------- */
+
 .inspect {
   position: fixed;
   inset: 0;
@@ -491,345 +378,47 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(12, 8, 5, 0.76);
-  backdrop-filter: blur(3px);
-}
-.flip {
-  /* as tall as the window has room for, with its own buttons under it and not over it */
-  width: min(330px, 80vw, calc((100dvh - 150px) * 2 / 3));
-  aspect-ratio: 2/3;
-  perspective: 1200px;
-  cursor: pointer;
-  padding: 0;
-  border: none;
-  background: none;
-}
-.flipIn {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  transform-style: preserve-3d;
-  transition: transform 0.7s var(--ease);
-}
-.flipped .flipIn {
-  transform: rotateY(180deg);
-}
-.face {
-  position: absolute;
-  inset: 0;
-  backface-visibility: hidden;
-  border-radius: 4px;
-  overflow: hidden;
-  box-shadow: 0 30px 70px rgba(0, 0, 0, 0.7);
-}
-.faceFront {
-  background: #120e0b;
-  display: flex;
-  flex-direction: column;
-}
-.big {
-  position: relative;
-  overflow: hidden;
-  flex: 1;
-  margin: 8px 8px 0;
-  border-radius: 2px;
-  display: flex;
-  align-items: flex-end;
-  padding: 14px;
-}
-/* the title is printed over the foot of the picture: enough dark behind it to read by */
-.big::before {
-  content: "";
-  position: absolute;
-  inset: 45% 0 0;
-  background: linear-gradient(transparent, rgba(0, 0, 0, 0.72));
-}
-.big span {
-  position: relative;
-  font-family: var(--mono);
-  font-size: 0.86rem;
-  color: #fff;
-  line-height: 1.35;
-  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
-}
-.frontWhy {
-  margin: 10px 12px 0;
-  font-family: var(--serif);
-  font-style: italic;
-  font-size: 0.92rem;
-  line-height: 1.4;
-  color: #f0e2cb;
-  text-align: left;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-/* a word at a time, inked in: quick to start, never longer than a breath in all */
-.ink {
-  display: inline-block;
-  animation: ink 0.7s var(--ease) both;
-  animation-delay: min(calc(var(--i) * 55ms + 160ms), 1.8s);
-}
-@keyframes ink {
-  from {
-    opacity: 0;
-    filter: blur(3px);
-    transform: translateY(3px);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ink {
-    animation: none;
-  }
-}
-.frontWhy::before {
-  content: "“";
-  color: var(--red);
-  margin-right: 1px;
-}
-.strip {
-  background: #e8dcc0;
-  margin: 8px;
-  padding: 7px 9px;
-  border-radius: 2px;
-  font-family: var(--mono);
-  font-size: 0.7rem;
-  color: #2a2118;
-  letter-spacing: 0.06em;
-}
-.faceBack {
-  background: #17120e;
-  transform: rotateY(180deg);
-  padding: 22px 20px;
-  color: #f0e2cb;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  gap: 52px;
+  padding: 24px;
   overflow: auto;
-  text-align: left;
-}
-.faceBack h3 {
-  font-family: var(--serif);
-  font-size: 1.1rem;
-  font-weight: 500;
-  color: #fff;
-}
-.quote {
-  font-family: var(--serif);
-  font-style: italic;
-  font-size: 0.9rem;
-  line-height: 1.5;
-  border-left: 2px solid var(--red);
-  padding-left: 11px;
-}
-.rt {
-  font-family: var(--mono);
-  font-size: 0.7rem;
-  letter-spacing: 0.1em;
-  opacity: 0.65;
-}
-.offers {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.offer {
-  font-family: var(--mono);
-  font-size: 0.7rem;
-  letter-spacing: 0.04em;
-  padding: 5px 9px;
-  border-radius: 3px;
-  color: #fff;
-  text-decoration: none;
-}
-.tools {
-  position: absolute;
-  bottom: 34px;
-  display: flex;
-  gap: 10px;
-  font-family: var(--mono);
-  font-size: 0.7rem;
-  flex-wrap: wrap;
-  justify-content: center;
-  padding: 0 12px;
-}
-.tools button {
-  border: 1px solid rgba(240, 226, 203, 0.4);
-  padding: 9px 15px;
-  border-radius: 99px;
-  color: #f0e2cb;
-  background: rgba(0, 0, 0, 0.4);
-}
-.tools button:hover {
-  background: var(--red);
-  border-color: var(--red);
-  color: #fff;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .dust {
-    animation: none;
-  }
-  .sleeve,
-  .flipIn {
-    transition: none;
-  }
-}
-
-@media (max-width: 760px) {
-  .hint {
-    display: none;
-  }
-  /* on a phone the shelves are a row of chips under the top bar: walking
-     across a room with a thumbstick is the hard way to reach one */
-  .shelfList {
-    top: 62px;
-    left: 12px;
-    right: 12px;
-    width: auto;
-    display: flex;
-    gap: 6px;
-    padding: 0;
-    border: 0;
-    background: none;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .shelfRow {
-    flex: none;
-    width: auto;
-    padding: 7px 10px;
-    border-radius: 99px;
-    border: 1px solid rgba(240, 226, 203, 0.25);
-    background: rgba(0, 0, 0, 0.5);
-    opacity: 0.8;
-  }
-  .shelfRow.shelfOn {
-    transform: none;
-    border-color: #ffd9a8;
-  }
-  .shelfKey {
-    display: none;
-  }
-  .shelfBreak {
-    margin: 0 0 0 8px;
-    padding-top: 7px;
-    border-top: 1px solid rgba(240, 226, 203, 0.25);
-  }
-}
-
-/* change building without leaving */
-.venuePick {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
-.venueLabel {
-  opacity: 0.55;
-}
-.venuePick select {
-  font-family: var(--mono);
-  font-size: 0.7rem;
-  letter-spacing: 0.06em;
-  color: #f0e2cb;
-  background: rgba(0, 0, 0, 0.62);
-  border: 1px solid rgba(240, 226, 203, 0.35);
-  border-radius: 5px;
-  padding: 11px 10px;
-}
-
-
-/* ---------- motion ----------
-   All of it is decoration on top of something that already works, and all of
-   it is switched off by the reduced-motion rule in globals.css. */
-
-/* the curtain: down while the room builds, lifted once it can be seen */
-.curtain {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  background: var(--room-void);
-  color: #f0e2cb;
-  pointer-events: none;
-}
-.curtainName {
-  font-family: var(--serif);
-  font-size: clamp(1.6rem, 4vw, 2.8rem);
-  letter-spacing: -0.01em;
-  animation: curtainName 1.2s var(--ease) both;
-}
-.curtainNote {
-  font-family: var(--mono);
-  font-size: 0.7rem;
-  letter-spacing: 0.14em;
-  opacity: 0.6;
-  animation: breathe 1.6s ease-in-out infinite;
-}
-/* how much of the furniture has been carried in */
-.curtainLine {
-  width: min(220px, 40vw);
-  height: 1px;
-  background: currentColor;
-  opacity: 0.5;
-  transform: scaleX(var(--carried, 0));
-  transition: transform 0.4s var(--ease);
-}
-.curtainLift {
-  animation: curtainLift 1.15s var(--ease) forwards;
-}
-.curtainLift .curtainName {
-  animation: curtainNameOut 0.9s var(--ease) forwards;
-}
-@keyframes curtainName {
-  from {
-    opacity: 0;
-    transform: translateY(14px);
-    filter: blur(6px);
-  }
-}
-@keyframes curtainNameOut {
-  to {
-    opacity: 0;
-    transform: translateY(-18px) scale(1.04);
-    filter: blur(4px);
-  }
-}
-@keyframes curtainLift {
-  0% {
-    opacity: 1;
-    clip-path: inset(0 0 0 0);
-  }
-  100% {
-    opacity: 0;
-    clip-path: inset(0 0 100% 0);
-  }
-}
-@keyframes breathe {
-  50% {
-    opacity: 0.25;
-  }
-}
-
-/* taking a case off the shelf: it comes up into your hands, not onto a page */
-.inspect {
+  background: color-mix(in srgb, var(--night) 76%, transparent);
+  color: var(--card);
   animation: dim 0.35s ease-out both;
 }
-.inspect .flip {
+/* as large as the window has room for */
+.hold {
+  flex: none;
+  width: min(420px, 84vw, calc((100dvh - 96px) * 0.8));
+  perspective: 1400px;
   animation: pickUp 0.62s var(--ease) both;
 }
-.inspect .tools {
-  animation: rise 0.5s 0.22s var(--ease) both;
+.turn {
+  filter: drop-shadow(0 26px 34px color-mix(in srgb, black 55%, transparent));
+  transform: rotateY(calc(var(--lx, 0) * 14deg)) rotateX(calc(var(--ly, 0) * -10deg));
+  transition: transform 0.35s var(--ease);
+}
+/* the why arrives last: the band goes round it from the spine */
+.turn [data-part="band"] {
+  animation: wrap 0.75s 0.42s var(--ease) both;
+}
+.beside {
+  width: 300px;
+  --ink-soft: var(--phos-dim);
+  animation: rise 0.5s 0.3s var(--ease) both;
+}
+.where {
+  margin-bottom: 26px;
+  font-size: 23px;
+  line-height: 1.32;
+}
+.draft {
+  margin-bottom: 14px;
+  font: 400 13px/1.45 var(--mono);
+  color: var(--phos-dim);
 }
 @keyframes dim {
   from {
-    background: rgba(12, 8, 5, 0);
-    backdrop-filter: blur(0);
+    background: transparent;
   }
 }
 @keyframes pickUp {
@@ -841,6 +430,14 @@
     opacity: 1;
   }
 }
+@keyframes wrap {
+  from {
+    clip-path: inset(-4px 100% -4px 0);
+  }
+  to {
+    clip-path: inset(-4px 0 -4px 0);
+  }
+}
 @keyframes rise {
   from {
     opacity: 0;
@@ -848,14 +445,135 @@
   }
 }
 
-/* the big screen switches on like a tube: a line, then the picture */
+/* the capsule: a parcel nobody has opened, brown paper and two turns of string */
+.parcel {
+  --string: color-mix(in srgb, var(--card) 72%, var(--wrap));
+  max-width: 470px;
+  padding: 46px 40px;
+  background:
+    linear-gradient(var(--string), var(--string)) 22% 0 / 3px 100% no-repeat,
+    linear-gradient(var(--string), var(--string)) 0 22px / 100% 3px no-repeat,
+    var(--wrap);
+  box-shadow: 0 26px 60px color-mix(in srgb, black 55%, transparent);
+  animation: pickUp 0.62s var(--ease) both;
+}
+.parcelLabel {
+  padding: 24px 26px 26px;
+  background: var(--card);
+  color: var(--press);
+  font: 400 17px/1.45 var(--serif);
+}
+.parcelLabel h2 {
+  font: 760 31px/0.98 var(--spine);
+  font-stretch: 84%;
+  text-wrap: balance;
+}
+.parcelLabel p {
+  margin-top: 13px;
+}
+
+/* the big screen: the set on a desk against a dark wall, lit by its own glow */
 .theatre {
+  position: fixed;
+  inset: 0;
+  z-index: 207;
+  padding: 16px 12px 10px;
+  --wood: color-mix(in srgb, var(--timber) 26%, black);
+  background:
+    radial-gradient(70% 60% at 50% 45%, color-mix(in srgb, var(--stone) 34%, transparent), transparent 70%),
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--night) 60%, black) 0%,
+      var(--night) 70%,
+      var(--wood) 70.5%,
+      color-mix(in srgb, var(--wood) 62%, black) 100%
+    );
   animation: dim 0.3s ease-out both;
 }
-/* the hud arrives after the room does */
-.hud,
-.shelfList {
-  animation: rise 0.7s 0.5s var(--ease) both;
+
+/* ---------- the way in ----------
+   Decoration on top of something that already works, and all of it is
+   switched off by the reduced-motion rule in globals.css. */
+
+.curtain {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: var(--night);
+  color: var(--card);
+  text-align: center;
+  pointer-events: none;
+}
+.curtainDoor {
+  --wall: color-mix(in srgb, var(--phos-dim) 44%, var(--night));
+  /* its light comes up as the furniture is carried in */
+  --opening: color-mix(in srgb, var(--amber) calc(var(--carried, 0) * 100%), var(--night));
+  position: absolute;
+  left: 50%;
+  top: 41%;
+  width: auto;
+  max-width: none;
+  height: 36%;
+  translate: -50% -50%;
+}
+.curtainName,
+.curtainNote {
+  position: absolute;
+  inset-inline: 24px;
+}
+.curtainName {
+  top: 63%;
+  font: 780 clamp(30px, 5.4vh + 1vw, 64px) / 1 var(--spine);
+  font-stretch: 88%;
+  letter-spacing: -0.01em;
+}
+.curtainNote {
+  top: calc(64.5% + clamp(30px, 5.4vh + 1vw, 64px));
+  max-width: 44ch;
+  margin-inline: auto;
+  color: var(--phos-dim);
+  font: 400 13px/1.55 var(--mono);
+  text-wrap: balance;
+}
+/* and then you go through it: the dark has a hole in it the shape of a doorway, and it is getting nearer */
+.curtainLift {
+  animation: walkIn 1.25s cubic-bezier(0.62, 0, 0.3, 1) forwards;
+}
+.curtainLift .curtainDoor {
+  animation: nearer 1.25s cubic-bezier(0.62, 0, 0.3, 1) forwards;
+}
+.curtainLift .curtainName,
+.curtainLift .curtainNote {
+  animation: gone 0.3s ease-out forwards;
+}
+@keyframes walkIn {
+  from {
+    clip-path: polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, 50% 41%, 50% 41%, 50% 41%, 50% 41%, 50% 41%);
+  }
+  80% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    clip-path: polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, -10% -20%, -10% 120%, 110% 120%, 110% -20%, -10% -20%);
+  }
+}
+@keyframes nearer {
+  to {
+    scale: 7;
+  }
+}
+@keyframes gone {
+  to {
+    opacity: 0;
+  }
+}
+
+/* the rest of what you steer with arrives after the room does */
+.foot,
+.places,
+.walkTo {
+  animation: rise 0.6s 0.7s var(--ease) both;
 }
 /* until then it is not to be seen, but it keeps its place: whoever changed
    building from the keyboard still has the menu they did it with */
@@ -864,142 +582,123 @@
   opacity: 0;
 }
 .waiting,
-.waiting > * {
+.waiting * {
   pointer-events: none;
 }
-/* the page, while the room is over it */
-.behind,
-.behind body {
-  background: var(--room-void);
-}
 
-@media (max-width: 760px) {
-  .exit {
-    padding: 8px 14px;
-    font-size: 0.7rem;
-  }
-  .exitHint {
+/* ---------- narrower ---------- */
+
+/* nine places do not fit beside the way out: they fold into a list */
+@media (max-width: 1180px) {
+  .places {
     display: none;
   }
+  .walkTo {
+    display: block;
+    margin-left: auto;
+  }
+}
+@media (max-width: 1080px) {
+  .hudBot {
+    flex-wrap: wrap;
+  }
+  .tuner {
+    order: -1;
+    flex-basis: 100%;
+    margin: 0 -9px;
+    border-bottom: 1px solid var(--night-worn);
+  }
   .now {
-    font-size: 0.7rem;
-    max-width: 52vw;
+    flex: 1;
+    max-width: none;
+  }
+}
+@media (max-width: 860px) {
+  .board {
+    --gutter: 14px;
+    font-size: 16px;
+  }
+  /* said in full to whoever is listening, and in a word to whoever is looking */
+  .whole {
+    position: absolute;
+    width: 1px;
+    height: 1px;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    clip-path: inset(50%);
+  }
+  .exit kbd {
+    display: none;
+  }
+  .hudTop {
+    justify-content: space-between;
+  }
+  .hudTop select {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .hudBot {
+    justify-content: space-between;
+  }
+  .inspect {
+    flex-direction: column;
+    justify-content: safe center;
+    gap: 26px;
+  }
+  .hold {
+    width: min(420px, 84vw, calc((100dvh - 270px) * 0.8));
+  }
+  .beside {
+    width: min(420px, 84vw);
+  }
+  .where {
+    margin-bottom: 18px;
+    font-size: 19px;
+  }
+  .parcel {
+    padding: 38px 20px 24px;
+  }
+  .parcelLabel {
+    padding: 20px;
+    font-size: 16px;
+  }
+  .parcelLabel h2 {
+    font-size: 27px;
   }
 }
 
-/* the capsule's card: brass and paper, and deliberately nothing inside */
-.capsuleCard {
-  position: relative;
-  width: min(380px, 86vw);
-  padding: 34px 28px 26px;
-  border-radius: 6px;
-  background:
-    linear-gradient(160deg, rgba(255, 236, 200, 0.07), transparent 60%),
-    #17110d;
-  border: 1px solid rgba(214, 170, 96, 0.45);
-  box-shadow:
-    0 0 0 6px rgba(214, 170, 96, 0.06),
-    0 30px 70px rgba(0, 0, 0, 0.7);
-  color: #f0e2cb;
-  text-align: left;
-  animation: pickUp 0.62s var(--ease) both;
-}
-.seal {
-  position: absolute;
-  top: -22px;
-  right: 24px;
-  width: 44px;
-  height: 44px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #e0503a, var(--red) 55%, #7a2012);
-  color: #ffd9c8;
-  font-size: 1.1rem;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5);
-}
-.capsuleKicker {
-  font-family: var(--mono);
-  font-size: 0.7rem;
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-  color: #d6aa60;
-}
-.capsuleTitle {
-  margin-top: 10px;
-  font-family: var(--serif);
-  font-weight: 400;
-  font-size: 1.5rem;
-  line-height: 1.2;
-}
-.capsuleBody {
-  margin-top: 14px;
-  font-family: var(--serif);
-  font-size: 0.98rem;
-  line-height: 1.5;
-  color: #e3d3b6;
-}
-.capsuleNote {
-  margin-top: 14px;
-  font-family: var(--mono);
-  font-size: 0.7rem;
-  line-height: 1.7;
-  letter-spacing: 0.04em;
-  opacity: 0.6;
-}
-
-/* the shelf list is a way to get places now: it answers the hand */
-.shelfRow:hover,
-.shelfRow:focus-visible {
-  opacity: 1;
-  background: rgba(240, 226, 203, 0.08);
-}
-.shelfName {
-  flex: 1;
-}
-/* the shelves, then the other things in the room worth walking to */
-.shelfBreak {
-  margin-top: 6px;
-  border-top: 1px solid rgba(240, 226, 203, 0.12);
-  padding-top: 8px;
-}
-.shelfKey {
-  font-family: var(--mono);
-  font-size: 0.7rem;
-  padding: 1px 5px;
-  border: 1px solid rgba(240, 226, 203, 0.3);
-  border-radius: 3px;
-  opacity: 0.7;
-}
-
-/* narrow enough for the controls to take three rows: the label clears those too */
-@media (max-width: 800px) {
-  .aimLabel:not(.aimTap) {
-    bottom: 176px;
-  }
-}
-
-/* a phone on its side: what is in your hands beside its buttons, not under them */
+/* a phone on its side: what is in your hands beside its buttons, not over them */
 @media (max-height: 520px) {
+  .board,
+  .board button,
+  .board select {
+    min-height: 44px;
+  }
+  .print {
+    top: 44px;
+  }
+  .reach {
+    padding-bottom: 12px;
+  }
+  .stick {
+    width: 100px;
+    height: 100px;
+  }
   .theatre {
     padding: 0;
   }
   .inspect {
-    gap: 16px;
+    flex-direction: row;
+    gap: 32px;
+    padding: 12px 20px;
   }
-  .flip {
-    width: min(330px, 60vw, calc((100dvh - 24px) * 2 / 3));
+  .hold {
+    width: calc((100dvh - 32px) * 0.8);
   }
-  .tools {
-    position: static;
-    flex-direction: column;
-    padding: 0;
+  .beside {
+    width: 260px;
   }
-  .capsuleCard {
-    max-height: calc(100dvh - 32px);
+  .parcel {
+    max-height: calc(100dvh - 24px);
     overflow-y: auto;
   }
 }

@@ -38,7 +38,6 @@ const Room = dynamic(loadRoom, {
 export default function RoomLauncher({
   entries: given,
   region,
-  services,
   displayName,
   handle,
   listHref,
@@ -46,7 +45,6 @@ export default function RoomLauncher({
 }: {
   entries: readonly Entry[];
   region: Region;
-  services: readonly string[];
   displayName: string;
   /** whose canon: what drafts added here are kept under */
   handle: string;
@@ -100,7 +98,6 @@ export default function RoomLauncher({
             return true;
           }}
           region={region}
-          services={services}
           displayName={displayName}
           venue={venue}
           onVenue={setVenue}

@@ -1,15 +1,16 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import * as THREE from "three";
-import type { Entry, Region } from "@/lib/schema";
-import { WEIGHT_LABEL } from "@/lib/schema";
-import { offersFor, regionName } from "@/lib/availability";
-import { channelLabel, channelsFrom, MISSING, posterFor, posterForEntry, surf, thumbnailFor, thumbnailForEntry } from "@/lib/youtube";
+import type { Entry, Region, Weight } from "@/lib/schema";
+import { offersFor } from "@/lib/availability";
+import { typeset } from "@/lib/lettering";
+import { draw, spanOf } from "@/lib/spine";
+import { channelLabel, channelsFrom, MISSING, posterFor, surf, thumbnailFor } from "@/lib/youtube";
 import { createRoomSound, STRIDE, type RoomSound } from "@/lib/roomSound";
 import {
-  alongWay, artFor, buildWorld, clearAt, collide, G, nearestUnit, routeTo, standAt, viewpointFor,
+  alongWay, buildWorld, clearAt, collide, G, nearestUnit, routeTo, standAt, viewpointFor,
   type Face, type Pose,
 } from "./world";
 import { buildStage, hitOf, type Hit, type Screen, type Stage } from "./scene";
@@ -19,6 +20,11 @@ import { loadScans, wantedFor, type Scans } from "./scans";
 import { loadBounce } from "./light";
 import { createPace } from "./pace";
 import { AddLinkForm } from "../AddLink";
+import { clothOf, paperOf } from "../cloth";
+import controls from "../controls.module.css";
+import Cover from "../Cover";
+import { Door } from "../Doors";
+import Where from "../Where";
 import Monitor from "./Monitor";
 import { isDraft, type newLinkSchema } from "@/lib/drafts";
 import type { Accepts } from "./world";
@@ -27,7 +33,6 @@ import styles from "./Room.module.css";
 type Props = {
   entries: readonly Entry[];
   region: Region;
-  services: readonly string[];
   displayName: string;
   venue: VenueId;
   onVenue: (venue: VenueId) => void;
@@ -139,25 +144,15 @@ const graphicsHere = (): "card" | "software" | null => {
   return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name) ? "software" : "card";
 };
 
-/**
- * The why, written out as you look at it: a word at a time, each inking in
- * from a blur, the way a hand puts it down. All of it is on the page from the
- * first frame — only the ink arrives late — so it reads in full to a screen
- * reader and a slow machine never shows half a sentence.
- */
-function Written({ text }: { text: string }) {
-  return text
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((word, i) => (
-      <Fragment key={i}>
-        {i ? " " : null}
-        <span className={styles.ink} style={{ ["--i" as string]: i }}>
-          {word}
-        </span>
-      </Fragment>
-    ));
-}
+/** What you steer with, drawn: a triangle, turned to where it points. */
+const Arrow = ({ way }: { way: "up" | "right" | "down" | "left" }) => (
+  <svg className={styles.arrow} data-way={way} viewBox="0 0 10 10" aria-hidden="true">
+    <path d="M0.8 8.6 5 1.4 9.2 8.6Z" />
+  </svg>
+);
+
+/** What you are looking at, and what pressing will do about it. */
+type Aimed = { readonly title: string; readonly how: string; readonly does: string; readonly weight: Weight | null };
 
 /**
  * The room is portalled to <body> rather than rendered where it is mounted.
@@ -186,12 +181,11 @@ export default function Room(props: Props) {
 }
 
 function RoomScene({
-  entries, region, services, displayName, venue, onVenue,
+  entries, region, displayName, venue, onVenue,
   onLeave, onBrowseList, onAdd, host, opener,
 }: Props & { host: HTMLElement; opener: React.RefObject<HTMLElement | null> }) {
   const place = useMemo(() => venueById(venue), [venue]);
   const world = useMemo(() => buildWorld(entries, place.shelves, place.furnished, place.standing), [entries, place]);
-  const paid = useMemo(() => new Set(services), [services]);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -207,9 +201,8 @@ function RoomScene({
   const screenState = useRef<Screen>({ on: false });
 
   const [at, setAt] = useState<string | null>(null);
-  const [aimLabel, setAimLabel] = useState<{ title: string; hint: string } | null>(null);
+  const [aimLabel, setAimLabel] = useState<Aimed | null>(null);
   const [opened, setOpened] = useState<number | null>(null);
-  const [flipped, setFlipped] = useState(false);
   const [coarse, setCoarse] = useState(false);
   /** mouse look: the pointer captured, first-person style — only if asked for */
   const [captured, setCaptured] = useState(false);
@@ -318,7 +311,6 @@ function RoomScene({
       }
       if (hit.entry !== null) {
         setOpened(hit.entry);
-        setFlipped(false);
         sound.current?.pick();
       }
     },
@@ -624,23 +616,28 @@ function RoomScene({
           const how = touch.current ? "tap" : L.pointer ? "click" : "key";
           if (hit?.key !== L.aim?.key || how !== aimedWith) {
             aimedWith = how;
+            rootRef.current?.classList.toggle(styles.pointed!, how === "click");
             L.aim = hit ?? null;
             stage.highlight(hit && hit.kind === "sleeve" ? (first?.object ?? null) : null);
             // the cursor says it can be clicked; the label says what clicking does
             if (!document.pointerLockElement) {
               rootRef.current?.classList.toggle(styles.over!, !!hit && !!L.pointer);
             }
-            const key = touch.current ? "TAP" : L.pointer ? "CLICK" : "E";
-            const does =
-              hit?.kind === "capsule"
-                ? "SEALED UNTIL ITS DATE"
-                : hit?.kind === "sign"
-                  ? "ADD SOMETHING HERE"
-                  : hit?.kind === "tv"
-                    ? "SIT DOWN AND WATCH"
-                    : "TAKE IT OFF THE SHELF";
             if (!hit) setAimLabel(null);
-            else setAimLabel({ title: hit.label, hint: `${key} · ${does}` });
+            else
+              setAimLabel({
+                title: hit.label,
+                how: how === "key" ? "e" : how,
+                does:
+                  hit.kind === "capsule"
+                    ? "sealed until its date"
+                    : hit.kind === "sign"
+                      ? "add something here"
+                      : hit.kind === "tv"
+                        ? "sit down and watch"
+                        : "take it off the shelf",
+                weight: hit.entry === null ? null : (entries[hit.entry]?.weight ?? null),
+              });
           }
           /* what you are looking at beats what happens to be nearest: a small
              crate in the middle of the floor is closer to most of the room than
@@ -1126,22 +1123,18 @@ function RoomScene({
   /** the way out is there from the start; the rest of what you steer with waits for a room to steer in */
   const inside = gl === "ready";
   const openedEntry = opened === null ? undefined : entries[opened];
-  const offers = openedEntry ? (offersFor(openedEntry.work, region) ?? []) : [];
-  const openedThumb = openedEntry ? thumbnailForEntry(openedEntry) : undefined;
-  /** the large version of its picture, once it has turned up: this close, the small one is soft */
-  const [poster, setPoster] = useState<{ of: string; src: string } | null>(null);
-  const wantedPoster = openedEntry ? posterForEntry(openedEntry) : null;
-  useEffect(() => {
-    if (!wantedPoster || !openedThumb) return;
-    const image = new Image();
-    image.onload = () => {
-      if (image.naturalWidth > MISSING) setPoster({ of: openedThumb, src: wantedPoster });
-    };
-    image.src = wantedPoster;
-    return () => {
-      image.onload = null;
-    };
-  }, [wantedPoster, openedThumb]);
+  const held = useMemo(() => (openedEntry ? draw(openedEntry) : null), [openedEntry]);
+  /** it leans a little towards the hand that is over it */
+  const lean = (e: React.PointerEvent<HTMLElement>) => {
+    if (e.pointerType !== "mouse") return;
+    const box = e.currentTarget.getBoundingClientRect();
+    e.currentTarget.style.setProperty("--lx", ((e.clientX - box.left) / box.width - 0.5).toFixed(3));
+    e.currentTarget.style.setProperty("--ly", ((e.clientY - box.top) / box.height - 0.5).toFixed(3));
+  };
+  const level = (e: React.PointerEvent<HTMLElement>) => {
+    e.currentTarget.style.removeProperty("--lx");
+    e.currentTarget.style.removeProperty("--ly");
+  };
 
   return (
     <>
@@ -1157,10 +1150,14 @@ function RoomScene({
         {gl === "failed" ? (
           <div className={styles.noGl}>
             <p>this browser would not draw the room.</p>
-            <button onClick={onBrowseList}>☰ read it as a list instead</button>
+            <button className={controls.press} onClick={onBrowseList}>
+              read it as a list instead
+            </button>
           </div>
         ) : null}
         {curtainUp || gl === "failed" ? null : (
+          /* the door you picked, in the dark: its light comes up as the
+             furniture is carried in, and then you go through it */
           <div
             ref={curtainRef}
             className={`${styles.curtain} ${gl === "ready" ? styles.curtainLift : ""}`}
@@ -1170,189 +1167,207 @@ function RoomScene({
               if (e.target === e.currentTarget && gl === "ready") setCurtainUp(true);
             }}
           >
+            <Door venue={place.id} className={styles.curtainDoor} />
             <span className={styles.curtainName}>
               {displayName}&apos;s {place.noun}
             </span>
-            <span className={styles.curtainNote}>letting you in…</span>
-            <span className={styles.curtainLine} aria-hidden />
+            <span className={styles.curtainNote}>
+              {coarse
+                ? "the pad walks you about. drag the room to look round it, and tap what you want."
+                : "w a s d to walk, drag to look round, click what you want."}
+            </span>
           </div>
         )}
       </div>
 
       {inside ? (
         <>
-          <div className={styles.dust} />
           <div className={styles.vign} />
           <div className={`${styles.retic} ${aimLabel ? styles.reticHot : ""}`} />
         </>
       ) : null}
-      {/* the darkroom's safelight: how far the print has come */}
+      {/* the darkroom: how far the print has come */}
       {print && !covered ? (
         <div className={styles.print} aria-hidden="true">
-          <span className={`${styles.safelight} ${print.state === "developed" ? styles.safelightDone : ""}`} />
-          {print.state === "developed" ? "ray traced" : "developing"} · {print.samples}{" "}
+          {print.state === "developed" ? "ray traced" : "developing"}, {print.samples}{" "}
           {print.samples === 1 ? "pass" : "passes"}
           <span
-            className={styles.printBar}
+            className={`${styles.printBar} ${print.state === "developed" ? styles.printDone : ""}`}
             style={{ transform: `scaleX(${Math.min(print.samples, FULL_EXPOSURE) / FULL_EXPOSURE})` }}
           />
         </div>
       ) : null}
-      {aimLabel && !covered && inside ? (
-        coarse ? (
-          // on touch the label is the button: there is no E key to press
-          <button
-            key={aimLabel.title}
-            className={`${styles.aimLabel} ${styles.aimTap}`}
-            onClick={() => activate(live.current.aim)}
-          >
-            {aimLabel.title}
-            <small>{aimLabel.hint.replace(/^E · /, "TAP · ")}</small>
-          </button>
-        ) : (
-          <div key={aimLabel.title} className={styles.aimLabel}>
-            {aimLabel.title}
-            <small>{aimLabel.hint}</small>
-          </div>
-        )
-      ) : null}
 
-      {/* the shelves, and the way to each: click one, or press its number */}
-      <nav className={`${styles.shelfList} ${inside ? "" : styles.waiting}`} aria-label="places in the room" inert={covered ? true : undefined}>
-        {places.map((place, i) => (
-          <button
-            key={place.key}
-            className={[
-              styles.shelfRow,
-              at === place.label ? styles.shelfOn : "",
-              i === world.units.length ? styles.shelfBreak : "",
-            ].join(" ")}
-            aria-current={at === place.label ? "location" : undefined}
-            onClick={() => goTo(place.face)}
-            title={`walk over to ${place.label} (${i + 1})`}
-          >
-            <span className={styles.shelfDot} />
-            <span className={styles.shelfName}>{place.label}</span>
-            {i < 9 ? <kbd className={styles.shelfKey}>{i + 1}</kbd> : null}
-          </button>
-        ))}
-      </nav>
-
-      {coarse && inside ? (
-        <div className={styles.stick} {...stickHandlers}>
-          <i ref={nubRef} />
-        </div>
-      ) : null}
-
-      <div className={`${styles.hud} ${styles.hudTop}`} inert={covered ? true : undefined}>
+      {/* the two boards a page hangs between, and here a room does */}
+      <div className={`${styles.board} ${styles.hudTop}`} inert={covered ? true : undefined}>
         <button ref={exitRef} className={styles.exit} onClick={onLeave}>
-          ✕ let yourself out
-          <span className={styles.exitHint}>OR PRESS ESC</span>
+          <span>
+            <span className={styles.whole}>let yourself </span>out
+          </span>
+          <kbd>esc</kbd>
         </button>
-        <span className={styles.hint}>
-          {coarse
-            ? "drag the pad to walk · drag the room to look · tap what you are aiming at"
-            : captured
-              ? "mouse look is on · esc gives the pointer back"
-              : `wasd to walk · drag or arrows to look · click a thing to take it · 1–${Math.min(9, places.length)} walk you there`}
-        </span>
-        <span className={styles.now}>
-          {playing
-            ? `${channelLabel(channel)} · ${playing.title}`
-            : (at ?? `${displayName}'s ${place.noun}`)}
-        </span>
+        {/* the shelves, and the way to each: click one, or press its number */}
+        <nav className={`${styles.places} ${inside ? "" : styles.waiting}`} aria-label="places in the room">
+          {places.map((place, i) => (
+            <button
+              key={place.key}
+              aria-current={at === place.label ? "location" : undefined}
+              onClick={() => goTo(place.face)}
+              title={`walk over to ${place.label} (${i + 1})`}
+            >
+              {i < 9 ? <kbd aria-hidden="true">{i + 1}</kbd> : null}
+              {place.label}
+            </button>
+          ))}
+        </nav>
+        {/* the same, where there is not the width to lay them out */}
+        <select
+          className={`${styles.walkTo} ${inside ? "" : styles.waiting}`}
+          aria-label="walk to"
+          value={places.some((p) => p.label === at) ? (at ?? "") : ""}
+          onChange={(e) => {
+            const to = places.find((p) => p.label === e.target.value);
+            if (to) goTo(to.face);
+          }}
+        >
+          <option value="" disabled>
+            walk to
+          </option>
+          {places.map((p) => (
+            <option key={p.key} value={p.label}>
+              {p.label}
+            </option>
+          ))}
+        </select>
+        <select
+          className={styles.building}
+          value={place.id}
+          onChange={(e) => onVenue(e.target.value as VenueId)}
+          aria-label="where you keep it"
+        >
+          {VENUES.map((v) => (
+            <option key={v.id} value={v.id}>
+              {v.name}
+            </option>
+          ))}
+        </select>
       </div>
 
-      <div
-        className={`${styles.hud} ${styles.hudBot} ${coarse ? styles.hudTouch : ""} ${inside ? "" : styles.waiting}`}
-        inert={covered ? true : undefined}
-      >
-        {/* on a touch screen the stick walks you; the pad would sit under it */}
-        {coarse ? null : (
-          <div className={styles.pad} role="group" aria-label="walk">
-            <button aria-label="step left" title="step left (a)" {...hold("a")}>◀</button>
-            <button aria-label="step back" title="step back (s)" {...hold("s")}>▼</button>
-            <button aria-label="step forward" title="step forward (w)" {...hold("w")}>▲</button>
-            <button aria-label="step right" title="step right (d)" {...hold("d")}>▶</button>
-          </div>
-        )}
-        <div className={styles.group} role="group" aria-label="the television">
-          <button
-            onClick={() => {
-              setTvOn(true);
-              setTheatre(true);
-            }}
-            disabled={channels.length === 0}
-            title={channels.length ? "watch full size (t)" : "nothing on this canon plays on a screen"}
-          >
-            ▶ watch
-          </button>
-          <button
-            onClick={() => setTvOn((on) => !on)}
-            disabled={channels.length === 0}
-            title={channels.length ? "the set in the room" : "nothing on this canon plays on a screen"}
-            aria-pressed={tvOn}
-          >
-            {tvOn ? "◼ set off" : "◻ set on"}
-          </button>
-          {tvOn && channels.length > 0 ? (
-            <>
-              <button onClick={() => tune(-1)} aria-label="previous channel" title="previous channel ([)">
-                ⏮
+      <div className={`${styles.foot} ${inside ? "" : styles.waiting}`} inert={covered ? true : undefined}>
+        <div className={`${styles.reach} ${coarse ? styles.thumbs : ""}`}>
+          {coarse && inside ? (
+            <div className={styles.stick} {...stickHandlers}>
+              <i ref={nubRef} />
+            </div>
+          ) : null}
+          {aimLabel && !covered && inside ? (
+            // keyed, so that it is a new card for each new thing
+            coarse ? (
+              // on touch the caption is the button: there is no key to press
+              <button
+                key={aimLabel.title}
+                className={`${styles.aimLabel} ${aimLabel.weight ? paperOf(aimLabel.weight) : styles.plate}`}
+                onClick={() => activate(live.current.aim)}
+              >
+                <b>{typeset(aimLabel.title)}</b>
+                <small>tap, {aimLabel.does}</small>
               </button>
-              <button onClick={() => tune(1)} aria-label="next channel" title="next channel (])">
-                ⏭
-              </button>
-              <button onClick={() => setMuted((m) => !m)} title="mute (m)" aria-pressed={!muted}>
-                {muted ? "🔇 unmute" : "🔊 mute"}
-              </button>
-            </>
+            ) : (
+              <div
+                key={aimLabel.title}
+                className={`${styles.aimLabel} ${aimLabel.weight ? paperOf(aimLabel.weight) : styles.plate}`}
+              >
+                <b>{typeset(aimLabel.title)}</b>
+                <small>
+                  <kbd>{aimLabel.how}</kbd> {aimLabel.does}
+                </small>
+              </div>
+            )
           ) : null}
         </div>
-        <div className={styles.group}>
+
+        <div className={`${styles.board} ${styles.hudBot}`}>
+          {/* on a touch screen the stick walks you */}
           {coarse ? null : (
-            <button
-              onClick={() =>
-                captured ? document.exitPointerLock() : rootRef.current?.requestPointerLock?.()
-              }
-              title="mouse look: the pointer turns your head until you press esc (l)"
-              aria-pressed={captured}
-            >
-              {captured ? "◉ mouse look" : "◎ mouse look"}
-            </button>
+            <div className={styles.pad} role="group" aria-label="walk">
+              <button aria-label="step left" title="step left (a)" {...hold("a")}><Arrow way="left" /></button>
+              <button aria-label="step back" title="step back (s)" {...hold("s")}><Arrow way="down" /></button>
+              <button aria-label="step forward" title="step forward (w)" {...hold("w")}><Arrow way="up" /></button>
+              <button aria-label="step right" title="step right (d)" {...hold("d")}><Arrow way="right" /></button>
+            </div>
           )}
-          {/* a phone would spend its battery on it: the tracer is for machines on a desk */}
-          {coarse ? null : (
+          <div className={styles.group} role="group" aria-label="the television">
             <button
-              onClick={toggleStills}
-              title="stand still for a moment and the room is path traced: real light, bounced round the room (p)"
-              aria-pressed={stills}
+              onClick={() => {
+                setTvOn(true);
+                setTheatre(true);
+              }}
+              disabled={channels.length === 0}
+              title={channels.length ? "watch full size (t)" : "nothing on this canon plays on a screen"}
             >
-              {stills ? "◉ ray tracing" : "○ ray tracing"}
+              watch
             </button>
-          )}
-          <button
-            onClick={toggleSound}
-            title="room sound — footsteps, not a soundtrack"
-            aria-pressed={audible}
-          >
-            {audible ? "◉ sound" : "○ sound"}
-          </button>
-          <label className={styles.venuePick}>
-            <span className={styles.venueLabel}>where</span>
-            <select
-              value={place.id}
-              onChange={(e) => onVenue(e.target.value as VenueId)}
-              aria-label="where you keep it"
+            <button
+              onClick={() => setTvOn((on) => !on)}
+              disabled={channels.length === 0}
+              title={channels.length ? "the set in the room" : "nothing on this canon plays on a screen"}
+              aria-pressed={tvOn}
             >
-              {VENUES.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button onClick={onBrowseList}>☰ read it as a list</button>
+              {tvOn ? "set off" : "set on"}
+            </button>
+          </div>
+          {/* what is on, when something is; otherwise where you are, which the top board shows */}
+          <div className={playing ? styles.tuner : "sr-only"} role="group" aria-label="the channel">
+            {playing ? (
+              <button onClick={() => tune(-1)} aria-label="previous channel" title="previous channel ([)">
+                <Arrow way="left" />
+              </button>
+            ) : null}
+            <span className={styles.now}>
+              {playing ? `${channelLabel(channel)} ${playing.title}` : (at ?? `${displayName}'s ${place.noun}`)}
+            </span>
+            {playing ? (
+              <>
+                <button onClick={() => tune(1)} aria-label="next channel" title="next channel (])">
+                  <Arrow way="right" />
+                </button>
+                <button onClick={() => setMuted((m) => !m)} title="mute (m)">
+                  {muted ? "unmute" : "mute"}
+                </button>
+              </>
+            ) : null}
+          </div>
+          <div className={`${styles.group} ${styles.switches}`} role="group" aria-label="how the room behaves">
+            {coarse ? null : (
+              <button
+                onClick={() =>
+                  captured ? document.exitPointerLock() : rootRef.current?.requestPointerLock?.()
+                }
+                title="mouse look: the pointer turns your head until you press esc (l)"
+                aria-pressed={captured}
+              >
+                mouse look
+              </button>
+            )}
+            {/* a phone would spend its battery on it: the tracer is for machines on a desk */}
+            {coarse ? null : (
+              <button
+                onClick={toggleStills}
+                title="stand still for a moment and the room is path traced: real light, bounced round the room (p)"
+                aria-pressed={stills}
+              >
+                ray tracing
+              </button>
+            )}
+            <button onClick={toggleSound} title="room sound: footsteps, not a soundtrack" aria-pressed={audible}>
+              sound
+            </button>
+            <button onClick={onBrowseList}>
+              <span>
+                <span className={styles.whole}>read it as a </span>list
+              </span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1393,104 +1408,38 @@ function RoomScene({
 
       {capsule ? (
         <div className={styles.inspect} role="dialog" aria-modal="true" aria-label="the capsule">
-          <div className={styles.capsuleCard}>
-            <span className={styles.seal} aria-hidden="true">
-              ✦
-            </span>
-            <p className={styles.capsuleKicker}>the capsule · sealed</p>
-            <h3 className={styles.capsuleTitle}>kept for the ones who come after</h3>
-            <p className={styles.capsuleBody}>
-              a shelf {displayName} can seal and address to named people, to be opened on a
-              date — a birthday, a year from now, after they are gone. until then nobody sees
-              what is inside, not even a blurred cover.
-            </p>
-            <p className={styles.capsuleNote}>
-              sealing one needs accounts and the database, which come next. this one is empty
-              and stays shut.
-            </p>
+          {/* brown paper and string, and a label on it */}
+          <div className={styles.parcel}>
+            <div className={styles.parcelLabel}>
+              <h2>kept for the ones who come after</h2>
+              <p>
+                a shelf {displayName} can seal and address to named people, to be opened on a date: a birthday, a
+                year from now, after they are gone. until then nobody sees what is inside, not even a blurred cover.
+              </p>
+              <p>nobody can seal one yet. this one is empty, and stays shut.</p>
+            </div>
           </div>
-          <div className={styles.tools}>
-            <button onClick={() => setCapsule(false)} autoFocus>
-              ✕ leave it sealed
-            </button>
-          </div>
+          <button className={controls.go} onClick={() => setCapsule(false)} autoFocus>
+            leave it sealed
+          </button>
         </div>
       ) : null}
 
-      {openedEntry ? (
-        <div
-          className={styles.inspect}
-          role="dialog"
-          aria-modal="true"
-          aria-label={openedEntry.work.title}
-        >
-          {/* turned by the button under it; a click anywhere on it turns it too, except on a link */}
-          <div
-            className={`${styles.flip} ${flipped ? styles.flipped : ""}`}
-            onClick={(e) => {
-              if (!(e.target as Element).closest("a")) setFlipped((f) => !f);
-            }}
-          >
-            <div className={styles.flipIn}>
-              <div className={`${styles.face} ${styles.faceFront}`} inert={flipped}>
-                <div
-                  className={styles.big}
-                  style={{
-                    // the small one has black bars above and below: a third as tall again puts them out of sight
-                    background: openedThumb
-                      ? `${poster?.of === openedThumb ? `center / cover no-repeat url("${poster.src}"), ` : ""}center / auto 134% no-repeat url("${openedThumb}"), ${artFor(openedEntry.work.title)}`
-                      : artFor(openedEntry.work.title),
-                  }}
-                >
-                  <span>{openedEntry.work.title}</span>
-                </div>
-                {/* the why is the point of the product; it should not need a flip */}
-                <p className={styles.frontWhy}>
-                  <Written text={openedEntry.why} />
-                </p>
-                <div className={styles.strip}>
-                  {openedEntry.work.runtime} ·{" "}
-                  {isDraft(openedEntry)
-                    ? "DRAFT · ON THIS DEVICE ONLY"
-                    : (offers[0]?.provider.name.toUpperCase() ?? "NOT STREAMING HERE")}
-                </div>
-              </div>
-              <div className={`${styles.face} ${styles.faceBack}`} inert={!flipped}>
-                <h3>{openedEntry.work.title}</h3>
-                <div className={styles.rt}>
-                  {openedEntry.work.runtime} · {WEIGHT_LABEL[openedEntry.weight]} ·{" "}
-                  {regionName(region)}
-                </div>
-                <p className={styles.quote}>{openedEntry.why}</p>
-                <div className={styles.rt}>where to watch</div>
-                <div className={styles.offers}>
-                  {offers.length ? (
-                    offers.map((offer) => (
-                      <a
-                        key={offer.provider.id}
-                        className={styles.offer}
-                        style={{ background: offer.provider.colour }}
-                        href={offer.watchUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        {offer.provider.name}
-                        {paid.has(offer.provider.id) ? " ✓" : ""}
-                      </a>
-                    ))
-                  ) : (
-                    <span className={styles.rt}>not streaming in {regionName(region)}</span>
-                  )}
-                </div>
-                {/* plan §6: the justwatch credit is per item, never a footer */}
-                <div className={styles.rt}>{offers[0]?.attribution ?? "via JustWatch / TMDB"}</div>
-              </div>
+      {openedEntry && held ? (
+        <div className={styles.inspect} role="dialog" aria-modal="true" aria-label={openedEntry.work.title}>
+          {/* the piece itself, the same one that is on the page: its sleeve, and the band that says why */}
+          <div className={styles.hold} onPointerMove={lean} onPointerLeave={level}>
+            <div
+              className={`${styles.turn} ${clothOf(held)}`}
+            >
+              <Cover piece={held} heading="h2" thick={spanOf(held) * 1.6} />
             </div>
           </div>
-          <div className={styles.tools}>
-            <button onClick={() => setFlipped((f) => !f)}>↻ turn it over</button>
-            <button onClick={() => setOpened(null)} autoFocus>
-              ✕ put it back
+          <div className={styles.beside}>
+            {isDraft(openedEntry) ? <p className={styles.draft}>a draft. it is on this device and nowhere else.</p> : null}
+            <Where work={openedEntry.work} region={region} className={styles.where} />
+            <button className={controls.go} onClick={() => setOpened(null)} autoFocus>
+              put it back
             </button>
           </div>
         </div>
