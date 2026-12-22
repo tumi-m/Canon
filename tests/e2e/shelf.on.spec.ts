@@ -148,6 +148,27 @@ test.describe("somebody's own canon", () => {
     await expect(form(page).getByLabel("why it is here")).toBeFocused();
   });
 
+  test("one that is too long to keep opens it as well, with what is wrong with it", async ({ page }) => {
+    await page.goto(`/${me.handle}`);
+    const long = `https://example.invalid/${"a".repeat(2100)}`;
+    await expect(async () => {
+      if (!(await form(page).count()))
+        await page.evaluate((text) => {
+          const clipboardData = new DataTransfer();
+          clipboardData.setData("text", text);
+          document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true }));
+        }, long);
+      await expect(form(page)).toBeVisible({ timeout: 1_000 });
+    }).toPass({ timeout: 20_000 });
+    await expect(form(page).getByLabel("the link")).toHaveValue(long);
+    await expect(form(page).getByRole("alert")).toHaveText("that address is too long to keep.");
+    await expect(form(page).getByLabel("the link")).toBeFocused();
+    await expect(form(page).getByLabel("the link")).toHaveAccessibleDescription("that address is too long to keep.");
+    // another address in its place, and there is nothing wrong any more
+    await form(page).getByLabel("the link").fill("https://example.invalid/shorter");
+    await expect(form(page).getByRole("alert")).toHaveCount(0);
+  });
+
   test("what is found never goes over what somebody has typed, and what is wrong is said beside it", async ({ page }) => {
     await page.goto(`/${me.handle}`);
     await page.getByRole("button", { name: "+ add a link" }).click();

@@ -8,7 +8,7 @@ import { loadDrafts, newLinkSchema, saveDrafts } from "@/lib/drafts";
 import { after, arriving, asKept, isPending, linkFrom, moved, placeOf } from "@/lib/keeping";
 import { addressIn } from "@/lib/links";
 import { inWords } from "@/lib/runtime";
-import type { Entry } from "@/lib/schema";
+import { linkSchema, type Entry } from "@/lib/schema";
 import type { Kept, Link } from "@/lib/shelf";
 import { AddLinkForm, keepDraft } from "./AddLink";
 import type { Landing } from "./OwnShelf";
@@ -292,7 +292,8 @@ export default function Keeping({
       if (at?.closest("input, textarea, select, dialog, [contenteditable]") || document.querySelector("dialog[open], [data-canon-room]")) return;
       const text = e.clipboardData?.getData("text") ?? "";
       const url = addressIn(text);
-      if (/https?:\/\//i.test(text) && newLinkSchema.shape.url.safeParse(url).success) beginNow.current({ link: { url } });
+      // any link, and not only one that can be kept: the form says what is wrong with it. turned away here, pasting it did nothing and said nothing
+      if (/https?:\/\//i.test(text) && linkSchema.safeParse(url).success) beginNow.current({ link: { url } });
     };
     document.addEventListener("paste", onPaste);
     return () => document.removeEventListener("paste", onPaste);

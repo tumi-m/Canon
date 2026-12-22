@@ -130,7 +130,11 @@ export function AddLinkForm({
   const [shelf, setShelf] = useState<Accepts>(
     written?.weight ? { weight: written.weight, highlighted: written.highlighted ?? false } : accepts,
   );
-  const [errors, setErrors] = useState<Partial<Record<Field, string>>>(problem ? { form: problem } : {});
+  const [errors, setErrors] = useState<Partial<Record<Field, string>>>(() => {
+    // a link can be pasted that cannot be kept, and that is better known before the why than after it
+    const unkept = from?.url ? newLinkSchema.shape.url.safeParse(from.url).error?.issues[0]?.message : undefined;
+    return { ...(unkept ? { url: unkept } : {}), ...(problem ? { form: problem } : {}) };
+  });
   const [found, setFound] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const [put, setPut] = useState<string | null>(null);
@@ -187,7 +191,7 @@ export function AddLinkForm({
     // a link it came with is asked about at once, and the why is what is left to write
     if (written?.url) void askNow.current(written.url);
     const say = form.current?.querySelector("textarea");
-    (written?.url ? say : first.current)?.focus();
+    (written?.url && !first.current?.matches("[aria-invalid]") ? say : first.current)?.focus();
     // on the end of what is there, to go on from
     say?.setSelectionRange(say.value.length, say.value.length);
     return () => {
