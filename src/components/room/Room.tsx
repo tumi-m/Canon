@@ -154,12 +154,24 @@ const Arrow = ({ way }: { way: "up" | "right" | "down" | "left" }) => (
 type Aimed = { readonly title: string; readonly how: string; readonly does: string; readonly weight: Weight | null };
 
 /**
+ * The same array for as long as it says the same things. An owner's shelf is a
+ * new one whenever the server answers, usually with what was already up, and
+ * each new one takes the whole room down and builds it again around you.
+ */
+function useSettled(entries: readonly Entry[]): readonly Entry[] {
+  // not the name the database gave each one, which is all that arrives with most answers
+  const said = JSON.stringify(entries.map(({ work, why, weight, highlighted }) => ({ work, why, weight, highlighted })));
+  return useMemo(() => JSON.parse(said) as readonly Entry[], [said]);
+}
+
+/**
  * The room is portalled to <body> rather than rendered where it is mounted.
  * It has to be: making the rest of the page inert means walking body's
  * children, and a room nested inside <main> is *inside* the thing it needs to
  * switch off — so focus walks straight out of the den into the canon behind it.
  */
-export default function Room(props: Props) {
+export default function Room({ entries: given, ...props }: Props) {
+  const entries = useSettled(given);
   const [host, setHost] = useState<HTMLElement | null>(null);
   /* captured out here, because it has to be read before the scene mounts and
      moves focus to its own exit button */
@@ -176,7 +188,7 @@ export default function Room(props: Props) {
   }, []);
 
   if (!host) return null;
-  return createPortal(<RoomScene {...props} host={host} opener={opener} />, host);
+  return createPortal(<RoomScene {...props} entries={entries} host={host} opener={opener} />, host);
 }
 
 function RoomScene({
@@ -389,6 +401,9 @@ function RoomScene({
         cancelAnimationFrame(L.raf);
         away = true;
         if (++losses.current > LOSSES) return setGl("failed");
+        // whatever it was doing was too much for it, and this is the most that it can be asked for
+        stillsRef.current = false;
+        setStills(false);
         setGl("loading");
         waiting = window.setTimeout(again, PATIENCE);
       };
@@ -412,7 +427,13 @@ function RoomScene({
          pass on a desktop with a graphics card, bloom without occlusion on a
          phone, the plain room on a software rasteriser. Then it follows the
          frame rate: see pace.ts. */
-      const pace = createPace({ sharpest: sharpestNow(), software, quality: software ? 0 : touch.current ? 1 : 2 });
+      const shaken = losses.current > 0;
+      const pace = createPace({
+        sharpest: sharpestNow(),
+        software,
+        quality: software || shaken ? 0 : touch.current ? 1 : 2,
+        gently: shaken,
+      });
       stage.setQuality(pace.picture.quality);
       // a new size empties the buffers: whatever was drawn last has to be drawn again
       let resized = false;
@@ -699,6 +720,10 @@ function RoomScene({
         darkroom?.dispose();
         setPrint(null);
         stage.dispose();
+        /* A canvas that is going for good gives its graphics back now. three
+           holds on to every renderer it ever made, so each visit used to keep
+           one until the page was reloaded. */
+        if (!canvas.isConnected) stage.renderer.forceContextLoss();
         stageRef.current = null;
       };
     };
@@ -732,8 +757,9 @@ function RoomScene({
       }
       const leave = mount(scans, bounce, graphics === "software");
       unmount = () => {
-        leave();
+        // before the renderer that put them on the card: after it, nothing knows how to take them off
         scans.dispose();
+        leave();
       };
     };
     open().catch(() => {
@@ -746,6 +772,11 @@ function RoomScene({
       // what you were looking at went with the room: its name does not stay up on the curtain
       L.aim = null;
       setAimLabel(null);
+      /* And so did the pad. A thumb that was on it as it went was never seen
+         to lift, and you walked off by yourself into the next room. */
+      L.stick = { x: 0, y: 0 };
+      L.keys.clear();
+      L.look = { x: 0, y: 0 };
     };
   }, [world, place, entries, attempt]);
 

@@ -101,8 +101,8 @@ export type Scans = {
 /** World units to a metre. The eye is at 290, which is about a metre sixty. */
 export const METRE = 181;
 
-/** How long the curtain waits for the furniture before opening on what there is. */
-const PATIENCE = 20_000;
+/** How long the curtain waits for anything at all before opening on what there is. */
+export const PATIENCE = 20_000;
 
 const inTime = <T,>(work: Promise<T>, signal: AbortSignal): Promise<T | null> =>
   new Promise((resolve) => {

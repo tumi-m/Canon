@@ -24,11 +24,22 @@ const SLOW = 1 / 28;
 /** at least this quick and there is room to be sharper */
 const QUICK = 1 / 55;
 
-export function createPace({ sharpest, software, quality }: { sharpest: number; software: boolean; quality: Quality }) {
+export function createPace({
+  sharpest,
+  software,
+  quality,
+  gently = false,
+}: {
+  sharpest: number;
+  software: boolean;
+  quality: Quality;
+  /** the card has just given up on this room: start from the least it can be, and let it earn more */
+  gently?: boolean;
+}) {
   // a software rasteriser is seconds a frame at full size: there, blocks are the better trade
   const least = software ? 0.6 : 1;
   // and to start from, or the first look round is at a frame every few seconds
-  let picture: Picture = { quality, dpr: software ? Math.min(sharpest, least) : sharpest };
+  let picture: Picture = { quality, dpr: software || gently ? Math.min(sharpest, least) : sharpest };
   let frames: number[] = [];
   let spent = 0;
   // the first moments are shaders and covers arriving, not the machine's pace

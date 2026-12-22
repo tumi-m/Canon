@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
 import { G } from "./world";
+import { PATIENCE } from "./scans";
 import type { VenueId } from "./venues";
 
 /**
@@ -432,16 +433,28 @@ export function flatBounce(light: THREE.Color, ground: THREE.Color, much: number
   return probes;
 }
 
-/** The measurements for a building, or null if they did not arrive. */
+/**
+ * The measurements for a building, or null if they did not arrive in time.
+ * They used to be the one thing the curtain waited for without a limit: a
+ * connection that went quiet left it down for good.
+ */
 export async function loadBounce(venue: VenueId, signal?: AbortSignal): Promise<Float32Array | null> {
+  const stopping = new AbortController();
+  const halt = () => stopping.abort();
+  const late = setTimeout(halt, PATIENCE);
+  if (signal?.aborted) halt();
+  signal?.addEventListener("abort", halt, { once: true });
   try {
-    const response = await fetch(`/room/light/${venue}.bin`, signal ? { signal } : {});
+    const response = await fetch(`/room/light/${venue}.bin`, { signal: stopping.signal });
     if (!response.ok) return null;
     const half = new Uint16Array(await response.arrayBuffer());
     if (half.length !== PROBE_COUNT * PER_PROBE) return null;
     return Float32Array.from(half, (h) => THREE.DataUtils.fromHalfFloat(h));
   } catch {
     return null;
+  } finally {
+    clearTimeout(late);
+    signal?.removeEventListener("abort", halt);
   }
 }
 

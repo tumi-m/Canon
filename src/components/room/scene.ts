@@ -1123,9 +1123,15 @@ export function buildStage(
     async warm() {
       // compiled for the buffer they will be drawn into: a program for one is not a program for the other
       renderer.setRenderTarget(chainFor().frame.room);
-      const compiled = renderer.compileAsync(scene, camera);
+      // asked for and waited for by hand: three's own waiting goes on after the room has gone, and throws
+      const waiting = [...renderer.compile(scene, camera)];
       renderer.setRenderTarget(null);
-      await Promise.race([compiled, new Promise((late) => setTimeout(late, 12_000))]).catch(() => {});
+      const compiling = (material: THREE.Material) => {
+        const { currentProgram } = renderer.properties.get(material) as { currentProgram?: { isReady(): boolean } };
+        return !!currentProgram && !currentProgram.isReady();
+      };
+      for (const late = performance.now() + 12_000; !disposed && performance.now() < late && waiting.some(compiling); )
+        await new Promise((next) => setTimeout(next, 10));
       if (disposed) return;
       /* And drawn once, where nobody can see. A card puts off half the work of
          a shader until it is first used: the curtain went up on a picture that
@@ -1229,6 +1235,8 @@ export function buildStage(
       scene.traverse((object) => {
         const mesh = object as THREE.Mesh;
         if (mesh.geometry) mesh.geometry.dispose();
+        // a lamp's shadow map goes with the lamp, and with nothing else: it is the largest thing in here
+        if ((object as THREE.Light).isLight) (object as THREE.Light).dispose();
       });
       disposeTextures();
       if (chain) {

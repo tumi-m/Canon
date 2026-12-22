@@ -37,6 +37,14 @@ describe("the room's pace", () => {
     expect(createPace({ sharpest: 0.5, software: true, quality: 0 }).picture.dpr).toBe(0.5);
   });
 
+  it("goes gently on a card that has just given up, and still lets it earn its way back", () => {
+    // it was handed the whole load again, and gave up again, until the room refused to open
+    const pace = createPace({ sharpest: 2, software: false, quality: 0, gently: true });
+    expect(pace.picture).toEqual({ quality: 0, dpr: 1 });
+    run(pace, 60, () => 1 / 60);
+    expect(pace.picture.dpr).toBe(2);
+  });
+
   it("gives up occlusion before sharpness, and sharpness before bloom", () => {
     const pace = createPace({ sharpest: 2, software: false, quality: 2 });
     const changes = run(pace, 60, () => 0.08);
