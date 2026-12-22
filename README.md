@@ -170,11 +170,11 @@ not make every visitor download three.js to read a list.
 | walk | `W A S D`, the on-screen pad, or the stick on a touch screen |
 | look | arrow keys, or drag; touch drags to look. `L` captures the mouse for mouse look, `Esc` lets it go |
 | take something off the shelf | point at it and click, or `E` / `Enter` with the reticle on it, or tap the label on touch |
-| go somewhere | click a place in the list top right, or press its number — it walks you round the furniture |
+| go somewhere | pick a place on the top board, or press its number — it walks you round the furniture |
 | add something | look at a shelf's name board or the noticeboard and press `E` |
 | watch full size | `T`, or look at the set and press `E` |
 | change channel | `[` and `]` · `M` mutes |
-| ray tracing | `P` or the hud button, then stand still. Off until you ask |
+| ray tracing | `P` or the button on the bottom board, then stand still. Off until you ask |
 | leave | `Esc`, or the button top-left. `Esc` unwinds one layer at a time |
 
 It is three.js (`three@0.181`), with `three-gpu-pathtracer` and
@@ -265,6 +265,14 @@ session:
     still a white pixel, and every bright edge is a staircase.
 11. **Walk in small slices.** A slow frame is a long step, and a long step
     lands on the far side of a lamp.
+12. **Give the card everything back, in order.** A lamp's shadow map goes only
+    when the lamp is disposed of, the scans must go before the renderer that
+    uploaded them, and a canvas that is leaving for good has its context lost
+    on purpose. Miss one and every visit keeps its share until the page is
+    reloaded.
+13. **The vault's tubes are the first four spotlights in it, in order.** Its
+    floor, steel and glass draw each as a line of light and not a dot, by
+    changing three.js's own shader; a new spotlight goes after them.
 
 ### Adding to it
 
@@ -317,7 +325,7 @@ you go in, or change without leaving.
 - **the vault** — a strong-room under fluorescent tubes: board-marked
   concrete, a steel desk, a wall of deposit boxes, a round door.
 - **the seed bank** — a tunnel blasted in rock and sprayed white, racked with
-  labelled boxes, at eighteen below.
+  labelled boxes, kept well below freezing.
 - **the cinema** — a private screening room of about 1950 with the lights at
   half: velvet seats, figured carpet, sconces.
 
@@ -353,15 +361,16 @@ second on a page should be noise — it can only start from a user gesture
 because browsers require one, and it ducks itself out of the way whenever the
 television is on.
 
-**Getting out.** The room is an enhancement, never a requirement. `☰ read it as
-a list` returns you to the canon, and if the browser will not draw WebGL — or
+**Getting out.** The room is an enhancement, never a requirement. `read it as a
+list` returns you to the canon, and if the browser will not draw WebGL — or
 loses the context mid-visit — the room says so and offers the list.
 
 **Motion.** On the page, a piece slides up as you take it off the shelf and
 its sleeve follows; a piece you add drops into its place. In the room: the
-walk in through the door, the fire and its embers, steam off the mug, motes
-in the moonbeam, the curtains in a draught, the clock's second hand, the case
-coming up into your hands, its why written out a word at a time. All of it is
+door you picked lighting up as the room arrives and opening in front of you,
+the fire and its embers, steam off the mug, motes in the moonbeam, the
+curtains in a draught, the clock's second hand, the sleeve coming up into your
+hands and turning to follow the pointer. All of it is
 decoration on top of something that already works, and all of it is off under
 `prefers-reduced-motion`. The clock still tells the time; its second hand
 does not go round.
@@ -374,8 +383,10 @@ card, then mouse capture, then the room — and leaving returns focus to whateve
 opened it. Contained while you are in it, never a trap.
 
 **Every sleeve is real.** Every case on screen is a real canon entry; there
-is no filler. The furniture holds nothing — it is why the room feels kept
-rather than displayed. What you see and what you bump into come from the same
+is no filler. It is the sleeve you see on the page, too: `src/lib/cover.ts`
+decides how a piece is dressed, the page sets it in type and `textures.ts`
+prints it on card, with the why on a paper band round it. The furniture holds
+nothing — it is why the room feels kept rather than displayed. What you see and what you bump into come from the same
 numbers in `world.ts`.
 
 ---

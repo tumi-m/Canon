@@ -37,7 +37,7 @@ with javascript off. README → Design has the rules.
 **The room.** `src/components/room/`, mounted on demand. Everything it is
 made of comes from Poly Haven under CC0 by way of `scripts/room-assets.mjs`;
 its bounced light is measured by `scripts/room-light.mjs` and committed. README
-→ The room says how it is lit and lists eleven traps.
+→ The room says how it is lit and lists the traps.
 
 **Accounts (M2), behind the Supabase keys.** Sign in with Google, Apple or an
 email link; claim a handle, checked in the browser, on the server and by the
@@ -51,7 +51,7 @@ level security proved against a real Postgres in `tests/rls/`.
 change before it is saved and takes it back if it is not.
 
 **The television.** Every embeddable entry is a channel you can surf from
-inside the room (official iframe, muted start, HUD dial). Room sound is
+inside the room (official iframe, muted start, a dial on the bottom board). Room sound is
 synthesised, off by default, and ducks under the television.
 
 ## What is deliberately *not* built
