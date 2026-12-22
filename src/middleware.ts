@@ -33,6 +33,7 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  // pages and actions; never the build's own files or images
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|brands/|.*\\.(?:png|jpg|jpeg|svg|webp|ico)$).*)"],
+  // pages and actions; never the build's own files, images or the room's furniture. every piece of that used to
+  // ask the auth server who was looking, and with an old session and no answer the room stood empty for half a minute
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|brands/|.*\\.(?:png|jpg|jpeg|svg|webp|ico|glb|bin)$).*)"],
 };
