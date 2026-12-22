@@ -63,8 +63,11 @@ test.describe("with accounts switched on", () => {
   }
 
   test("never carries somebody off-site after signing in", async ({ page }) => {
-    await page.goto("/signin?next=%2F%2Fevil.example%2Faccount");
-    await expect(page.locator('input[name="next"]').first()).toHaveValue("/account");
+    // the second is only somewhere else once the dots in it have been followed
+    for (const next of ["//evil.example/account", "/.//evil.example/account"]) {
+      await page.goto(`/signin?next=${encodeURIComponent(next)}`);
+      await expect(page.locator('input[name="next"]').first()).toHaveValue("/account");
+    }
     const authorize = await authorizeRequest(page, "Continue with Google");
     expect(new URL(authorize.searchParams.get("redirect_to")!).searchParams.get("next")).toBe("/account");
   });

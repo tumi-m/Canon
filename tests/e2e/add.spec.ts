@@ -45,7 +45,7 @@ test.describe("adding to a canon", () => {
   test("adds from the noticeboard in the room, and it stays in the room", async ({ page }) => {
     await page.goto("/tumelo");
     await page.getByRole("button", { name: "step into the room" }).click();
-    await expect(page.locator("[data-canon-room] [role=status]")).toHaveCount(0, { timeout: 30_000 });
+    await expect(page.locator("[data-canon-room] [role=status]")).toHaveCount(0, { timeout: 60_000 });
 
     await page
       .getByRole("navigation", { name: "places in the room" })

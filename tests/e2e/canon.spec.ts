@@ -1,3 +1,5 @@
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 
 test.describe("a canon", () => {
@@ -26,7 +28,34 @@ test.describe("a canon", () => {
     await expect(page.getByText("nobody has claimed that handle yet.")).toBeVisible();
   });
 
-  test("shows different providers per region, with the credit on every item", async ({ page }) => {
+  test("gives an address as a path, and claims nothing it does not know or do", async ({ page }) => {
+    // nobody has said which domain this will be at, and people would have handed out the one that was printed
+    await page.goto("/nobody_yet");
+    await expect(page.locator("main")).toContainText("/nobody_yet");
+    await expect(page.locator("main")).toContainText("canons live at /<handle>. there is one at /tumelo");
+    expect(await page.content()).not.toContain("canon.so");
+    await page.goto("/");
+    await expect(page.getByRole("link", { name: "/tumelo", exact: true })).toBeVisible();
+    const html = await page.content();
+    expect(html).not.toContain("canon.so");
+    // it is the owner's region that is shown, and what is in it was written in by hand
+    expect(html).not.toMatch(/where you are/);
+    await expect(page.locator("main")).toContainText("where to watch things is an example for now, not looked up");
+  });
+
+  test("keeps the room's files for a day, and no page", async ({ request }) => {
+    const kept = async (path: string) => /max-age=86400/.test((await request.head(path)).headers()["cache-control"] ?? "");
+    const files = readdirSync(join(__dirname, "../../public/room"), { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
+    expect(files.length).toBeGreaterThan(50);
+    for (const file of files) {
+      const path = join(file.parentPath, file.name).split("/public")[1]!;
+      expect(await kept(path), path).toBe(true);
+    }
+    // whoever had this handle, what is on their shelf was kept with the furniture
+    for (const page of ["/room", "/room/opengraph-image", "/tumelo"]) expect(await kept(page), page).toBe(false);
+  });
+
+  test("shows different providers per region, and says on every item where that came from", async ({ page }) => {
     await page.goto("/tumelo?region=us");
     // where to watch a piece is said once it is off the shelf
     await page.getByRole("link", { name: "the kingdom of dreams and madness" }).click();
@@ -36,13 +65,14 @@ test.describe("a canon", () => {
     await expect(page.getByText("prime video").first()).toBeVisible();
     await expect(page.getByText("hbo max")).toHaveCount(0);
 
-    // plan §6: attribution is per item, not once in a footer. every piece that shows
-    // JustWatch's data owes it, and a video that is only on youtube does not
+    // plan §6: attribution is per item, not once in a footer. until TMDB is asked, what every
+    // piece out of the table owes is saying that nobody was; a video that is only on youtube does not
     const owing = page.locator("main article", { has: page.locator('a[href*="themoviedb.org"]') });
-    const credits = page.locator("main article").getByText("via JustWatch / TMDB");
+    const credits = page.locator("main article").getByText("an example, not looked up");
     expect(await owing.count()).toBeGreaterThan(3);
     await expect(credits).toHaveCount(await owing.count());
-    await expect(owing.filter({ hasNotText: "via JustWatch / TMDB" })).toHaveCount(0);
+    await expect(owing.filter({ hasNotText: "an example, not looked up" })).toHaveCount(0);
+    expect(await page.content()).not.toMatch(/JustWatch/i);
   });
 
   test("never synthesises a provider deep link", async ({ page }) => {

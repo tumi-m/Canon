@@ -28,7 +28,7 @@ const plexMono = IBM_Plex_Mono({
 export const metadata: Metadata = {
   title: "canon. — the content that made you",
   description:
-    "a personal curated content network. the content that shaped you, with a line on why, and where to watch it where you are.",
+    "a personal curated content network. the content that shaped you, with a line on why, and where to watch it.",
   openGraph: {
     title: "canon.",
     description: "the content that made you",

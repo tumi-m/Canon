@@ -32,7 +32,7 @@ export default function Home() {
     <>
       <Masthead>
         <nav className={styles.masthead} aria-label="canons">
-          <Link href={`/${canon.handle}`}>canon.so/{canon.handle}</Link>
+          <Link href={`/${canon.handle}`}>/{canon.handle}</Link>
         </nav>
       </Masthead>
 
@@ -42,7 +42,7 @@ export default function Home() {
           <div className={styles.lede}>
             <p>
               the films, videos, records and essays that actually changed you, each with a line on why, and where to
-              watch it from where you are standing. not a feed.
+              watch it. not a feed.
             </p>
             <p>
               this shelf is <Link href={`/${canon.handle}`}>{canon.displayName}’s</Link>. <a href="#yours">yours</a>{" "}
@@ -90,8 +90,8 @@ export default function Home() {
 
         <p className={styles.state}>
           {accounts
-            ? "early build. sign in, claim an address and put things on it. inviting people, and leaving it to them, comes next. until then a shelf is open to anyone with the link, or only to you."
-            : "early build. the shelves, where to watch things and the room all work. accounts are not switched on for this copy yet, so nobody can start one here."}
+            ? "early build. sign in, claim an address and put things on it. inviting people, and leaving it to them, comes next. until then a shelf is open to anyone with the link, or only to you. either way its titles and links go in a catalogue every canon shares, so put nothing secret in those."
+            : "early build. the shelves and the room work. where to watch things is an example for now, not looked up. accounts are not switched on for this copy yet, so nobody can start one here."}
         </p>
       </main>
       <Footer />

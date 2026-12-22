@@ -32,7 +32,7 @@ export default function NotFound() {
           </div>
         </EmptyShelf>
         <p className={styles.back}>
-          canons live at canon.so/&lt;handle&gt;. there is one at <Link href="/tumelo">canon.so/tumelo</Link>, or go{" "}
+          canons live at /&lt;handle&gt;. there is one at <Link href="/tumelo">/tumelo</Link>, or go{" "}
           <Link href="/">back to the front</Link>.
         </p>
       </main>

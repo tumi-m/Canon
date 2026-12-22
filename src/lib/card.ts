@@ -218,7 +218,7 @@ export function canonCard({ handle, displayName, entries }: Whose): string {
   if (!entries.length) {
     // closed, or empty: the card does not say which, because it does not know who is looking at it
     const set = letter(called, { length: W - 3 * GUTTER - PLACE.width, depth: 400, lines: 3 });
-    return card(written(set) + place(`canon.so/${handle}`) + shelf([]));
+    return card(written(set) + place(`/${handle}`) + shelf([]));
   }
 
   const room = { length: W - 2 * GUTTER, depth: 124 };

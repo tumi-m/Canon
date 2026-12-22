@@ -10,13 +10,13 @@ milestone; update it before finishing one.
 | Milestone | State |
 |---|---|
 | **M0 · Foundation** | ✅ done |
-| **M1 · Schema & RLS** | 🟡 the migration is **approved**, and its row level security is **proved against a real Postgres** (`tests/rls/`, 28 tests, in CI). **Not applied to Supabase yet** — that is `npx supabase db push`, by hand, once a project exists; then generate `database.types.ts` |
+| **M1 · Schema & RLS** | 🟡 the migration is **approved**, and its row level security is **proved against a real Postgres** (`tests/rls/`, 30 tests, in CI). **Not applied to Supabase yet** — that is `npx supabase db push`, by hand, once a project exists; then generate `database.types.ts` |
 | **M2 · Auth & profile** | 🟡 **built**: Google, Apple and email-link sign-in, claiming a handle, the account page, `/[handle]` resolving accounts. **Switched off until the Supabase keys are set** in Vercel and the providers configured (README → Accounts) |
-| **M3 · Entries & the text view** | 🟡 **built**: adding, rewriting, reordering, moving, taking off and putting back, open or closed, moving drafts in, titles and lengths looked up from the link, link previews. Proved end to end against a real Postgres. **Live when M2 is** — and the plan's own bar, a ten-piece canon in under five minutes with a stopwatch, has not been timed with a person |
+| **M3 · Entries & the text view** | 🟡 **built**: adding, rewriting, reordering, moving, taking off and putting back, open or closed, moving drafts in, titles looked up from the link (and lengths where a page states one, which YouTube's answer does not), link previews. Proved end to end against a real Postgres. **Live when M2 is** — and the plan's own bar, a ten-piece canon in under five minutes with a stopwatch, has not been timed with a person |
 | **M3.5 · YouTube** | ✅ id parsing, embeds, thumbnails, and the channel dial in the room |
-| **M4 · Availability layer** | 🟡 the shape is built (per-region offers, per-item attribution, no synthesised deep links); the live TMDB fetch and Redis cache are not — **blocked**: needs `TMDB_API_KEY` |
+| **M4 · Availability layer** | 🟡 the shape is built (per-region offers, a credit on every item, no synthesised deep links). **The data in it is a sample written by hand** and says so on every item; the live TMDB fetch and Redis cache are not built — **blocked**: needs `TMDB_API_KEY` |
 | **M5 · The room** | ✅ shipping — five buildings made of scanned furniture and photographed materials, lit by their own lamps with measured bounced light, reflections and soft shadows; the memory palace over the mantel; the television on a 90s monitor; a path-traced still on request. Loaded only when opened. **Not yet seen on a real graphics card** |
-| **M6 · Audiences, invites, capsules** | 🟡 the database enforces all four audiences and the capsule's date; the page offers only the first and last — closed, or anyone with the link. Inviting by name, households and making a capsule have no interface |
+| **M6 · Audiences, invites, capsules** | 🟡 the database enforces all four audiences and the capsule's date; the page offers only the second and the last — closed, which is `invited` with nobody invited, or anyone with the link. Inviting by name, households and making a capsule have no interface |
 | **M7 · Membership** | ⬜ not started — **blocked**: needs Stripe keys |
 | **M8 · Regional archive** | ⬜ not started |
 | **M9 · Launch hardening** | ⬜ not started |
@@ -56,9 +56,11 @@ synthesised, off by default, and ducks under the television.
 
 ## What is deliberately *not* built
 
-Everything that needs a credential I do not have. There are no Stripe or TMDB
-stubs pretending to work, and accounts stay switched off — no sign-in link
-anywhere — until a real Supabase project's keys are set.
+Everything that needs a credential I do not have. There is no Stripe, and
+nobody has asked TMDB anything: where to watch the example canon is a small
+table written by hand, each answer says "an example, not looked up", and
+JustWatch and TMDB are credited with none of it. Accounts stay switched off — no
+sign-in link anywhere — until a real Supabase project's keys are set.
 
 Specifically: the migration is not applied to any Supabase project; no account
 deletion (it needs the service-role key, which belongs in
@@ -69,20 +71,32 @@ payments; no notes on a piece, though the database has room for them.
 security, not by the app.** Nothing in `src/lib/` keeps anybody out of
 anything, by design.
 
-**Three limits the app keeps and the database does not yet.** Proposed, not
-written: a length cap on `works.runtime` (20), a place on `entries` for the
-owner's own runtime where the shared one is wrong or missing, and a check that
-`works.canonical_url` is a web address. They want a migration, so they want
-sign-off first.
+**Accounts must not be switched on for real people until two things in the
+schema change.** Both want a migration, so both want sign-off first, and they
+go together:
+
+- **`works_read` has to be narrowed.** It is `using (true)`, so anybody with the
+  public key can read the title, the full address and the time it was added of
+  everything on a closed canon. The page says so where a canon is closed.
+- **Titles have to move on to `entries`**, with the kind and the length. On
+  `works` they are shared, so whoever adds an address first decides, for good,
+  what it is called on everybody else's canon.
+
+**Limits the app keeps and the database does not yet**, for the same migration:
+an address is a web address of at most 2,048 characters, a length is at most 20,
+and nobody may have a reserved handle. `RESERVED` in `src/lib/account.ts` is
+refused by the form alone; asked directly the database hands one over, and until
+it does not, `accountCanon` shows no page at it.
 
 ## What the next session needs to know
 
 1. **Accounts are built and waiting on the project's owner**, in this order:
-   a Supabase project, the migration applied (`npx supabase db push` — in the
-   agent's deny list on purpose), the two public keys in Vercel and a
-   redeploy, the redirect URLs, then the Google and Apple providers. README →
-   Accounts has each step. The Apple client secret expires after at most six
-   months; somebody has to renew it.
+   the second migration asked for above, read and signed off; a Supabase
+   project; both migrations applied (`npx supabase db push` — in the agent's
+   deny list on purpose); the two public keys in Vercel and a redeploy; the
+   redirect URLs; then the Google and Apple providers. README → Accounts has
+   each step. The Apple client secret expires after at most six months; somebody
+   has to renew it.
 2. **Then regenerate the types.** `src/lib/database.types.ts` is written by
    hand from the migration because there was no project to generate it from.
    Replace it with `npx supabase gen types typescript --linked` and fix what
@@ -90,30 +104,34 @@ sign-off first.
 3. **M3 has never met a real Supabase.** It runs in tests against PostgREST
    over a real Postgres, which is what Supabase is made of, but the first real
    sign-in should be followed by adding a piece, reordering and reloading.
-4. **The RLS suite runs anywhere with Postgres** — `RLS_DATABASE_URL` points it
-   at a server, and it makes and drops a database of its own there, so it
-   never reads or touches existing data. Any change to access control gets a
+4. **The RLS suite runs anywhere with Postgres** and `psql`, which it talks to
+   it through — `RLS_DATABASE_URL`, set in the shell and not in `.env.local`,
+   points it at a server, and it makes and drops a database of its own there, so
+   it never reads or touches existing data. Any change to access control gets a
    negative test there first; check it goes red against a broken policy before
    trusting it green.
 5. **M1 is the one that matters.** Nothing in
    `src/lib/schema.ts` is the security boundary — RLS is. The zod schemas exist
    so the API and the UI agree with the DB, not instead of it.
 6. **The audience model needs the RLS predicate, not a component.** The four
-   audiences map onto the `tier` column and `can_view_shelf` in PLAN §7:
+   audiences are the `audience` column on `shelves`, read by `can_view_shelf`:
    `private` → owner only, `invited` → the invite list, `household` → a shared
-   canon's members, `everyone` → tier 0. The capsule adds the `unseal_at` clause
-   the plan already has — and the negative test that matters is that an invitee
-   gets **zero rows** from a capsule before its date, not a blurred teaser.
+   canon's members, `everyone` → anyone. A capsule's date is `opens_at`. (PLAN §7
+   was written first and calls them `tier` and `unseal_at`.) The negative test
+   that matters is that an invitee gets **zero rows** from a capsule before its
+   date, not a blurred teaser. Whoever sealed it can still see it.
 7. **The three-place rule is wired.** `WHY_MAX` (200) and `NOTE_MAX` (300)
    live in `src/lib/schema.ts` and are used by the schema and the UI; the
    migration carries the same numbers as `CHECK` constraints, and the RLS
    suite checks the database refuses 201 and 301. Handles follow the same
    rule: input attributes, `claimHandleSchema`, and the database.
 8. **`src/lib/availability.ts` is shaped for the real TMDB response.** M4
-   replaces the seed table, not the callers. Two things must survive that swap:
-   the per-item JustWatch credit (`ATTRIBUTION`, asserted in both the unit and
-   e2e suites) and the rule that a click target is a TMDB watch page, never a
-   synthesised provider deep link.
+   replaces the table written by hand, not the callers. Until then its offers
+   carry `EXAMPLE`; from then on they owe `ATTRIBUTION`, the JustWatch / TMDB
+   credit, and the unit and e2e suites check that every item carries what it
+   owes. The other thing to survive the swap: a click goes to TMDB (a search for
+   the title now, its watch page then) or to the piece's own link, as a video on
+   YouTube does, and never to a synthesised provider deep link.
 9. **The room's model is pure and tested** (`world.ts`) and everything it is
    made of is recorded in two scripts. After moving a lamp, a wall or a large
    piece of furniture, run `node scripts/room-light.mjs <building>` or the
@@ -144,8 +162,9 @@ sign-off first.
     by a software rasteriser, at seconds a frame: that it looks right was
     checked closely, how fast it is on a graphics card or a phone was not, and
     neither was Safari, Firefox or a screen reader.
-15. **Running the owner tests here** needs three things: a Postgres in
-    `RLS_DATABASE_URL`, the PostgREST binary on the path or in `POSTGREST`
-    (the version and checksum are in `ci.yml`), and `npm run build` first.
+15. **Running the owner tests here** needs four things: a Postgres in
+    `RLS_DATABASE_URL`, `psql` on the path, the PostgREST binary there too or in
+    `POSTGREST` (the version and checksum are in `ci.yml`), and `npm run build`
+    first.
     `tests/stack/supabase.ts` wipes its own `canon_e2e` database when it
     starts, so do not start a second one beside a running suite.

@@ -3,8 +3,8 @@
 **the content that made you.**
 
 One page per person listing the content that shaped them — each item a link, a
-one-line *why*, a weight, and where it is actually streamable in that visitor's
-region. Not a feed. A profile.
+one-line *why*, a weight, and where to watch it: in the owner's region, until
+you pick another. Not a feed. A profile.
 
 The one-sentence pitch: *Letterboxd for everything, Linktree for taste.*
 
@@ -28,7 +28,7 @@ matters. Copy `.env.example` to `.env.local` to switch them on (see
 | `npm run build` · `npm start` | production build and serve |
 | `npm run typecheck` · `npm run lint` | tsc strict, eslint |
 | `npm test` | vitest — the pure layer |
-| `npm run test:rls` | row level security, against a real Postgres (`RLS_DATABASE_URL`) |
+| `npm run test:rls` | row level security, against a real Postgres: `RLS_DATABASE_URL` in the shell, `psql` and PostgREST on the path (or PostgREST in `POSTGREST`) |
 | `npm run test:e2e` | playwright — the critical paths, with accounts off and on. Run `npm run build` first |
 
 Deploying to Vercel: import the repo and it builds. `vercel.json` pins
@@ -36,8 +36,9 @@ Deploying to Vercel: import the repo and it builds. `vercel.json` pins
 set to "Other" takes `public/` for the whole site and deploys the room's
 furniture with no app round it. Next builds to `.next`.
 
-CI runs typecheck → lint → test → build → e2e on every push and PR, and the
-row level security suite against a Postgres 16 service alongside.
+CI runs typecheck → lint → test → build → e2e on pull requests and on pushes to
+`main`, and the row level security suite against a Postgres 16 service
+alongside.
 
 ---
 
@@ -45,21 +46,22 @@ row level security suite against a Postgres 16 service alongside.
 
 - **`/`** — the front: a real canon standing on a shelf, what a band and a
   sleeve are, the room, and a place kept for yours.
-- **`/[handle]`** — a canon, drawn to scale. Every piece is a spine as thick
-  as it is long, standing on a board with a ruler on it, so six minutes is a
+- **`/[handle]`** — a canon, drawn to scale. Every piece is a spine as thick as
+  it is long, standing on a board with a ruler on it, so six minutes is a
   sliver and six hours is a brick. Pull one out and its sleeve comes with it:
-  the title, the picture, the *why* on its band, and where to watch it from
-  where you are. **The wall** is the shelf; **the list** is the same shelf
-  with every *why* beside it. Both are server-rendered and readable with
-  javascript switched off — view and region are query params, so any way of
-  looking at a canon is a URL you can send somebody. Sent, it unfurls as that
-  shelf.
+  the title, the picture, the *why* on its band, and where to watch it, in the
+  owner's region until you pick another. **The wall** is the shelf; **the
+  list** is the same shelf with every *why* beside it. Both are server-rendered
+  and readable with javascript switched off — view and region are query params,
+  so any way of looking at a canon is a URL you can send somebody. Sent, it
+  unfurls as that shelf.
 - **your own canon** — signed in, the page is where you keep it. Paste a link
-  anywhere on it and the form opens with the title and length already looked
-  up; say why, pick what it did to you, and it is on the shelf. Drag pieces
-  into order, rewrite a why, move one to another shelf, take one off and put
-  it back, and decide whether anyone with the link can see it. What you added
-  before you had an account moves in.
+  anywhere on it and the form opens with the title already looked up, and the
+  length where the page gives one, which YouTube does not; say why, pick what
+  it did to you, and it is on the shelf. Drag pieces into order, rewrite a why,
+  move one to another shelf, take one off and put it back, and decide whether
+  anyone with the link can see it. What you added before you had an account
+  moves in.
 - **the room** — the same canon, shelved through a building you can walk
   round: a den with a fire in it, a castle library, a vault, a seed bank, a
   small cinema. Photographed materials and scanned furniture, lit by the
@@ -69,10 +71,12 @@ row level security suite against a Postgres 16 service alongside.
   and region (`/account`). Switched on by the Supabase settings; see
   [Accounts](#accounts).
 
-**What is deliberately not built yet:** inviting people by name, households
-and capsules (M6) — a canon is closed or open to anyone with the link — and
-anything needing a credential this build does not have: Stripe, TMDB. There
-are no stubs pretending to work.
+**What is deliberately not built yet:** inviting people by name, households and
+capsules (M6) — a canon is closed or open to anyone with the link — and
+anything needing a credential this build does not have: Stripe, TMDB. So where
+a film can be watched is not looked up. The example canon has a few answers
+written in by hand, each marked *an example, not looked up*. A video on YouTube
+is on YouTube; anything else says *find it*, and links to the piece itself.
 
 `docs/PROGRESS.md` has the milestone-by-milestone state and what the next
 session needs to know. `docs/PLAN.md` is the spec; `docs/BUSINESS.md` the case.
@@ -121,15 +125,19 @@ TMDB's provider data is powered by JustWatch, and two of its constraints are
 built into the shape of `src/lib/availability.ts` rather than bolted on later,
 because retrofitting them across a 3D room is miserable:
 
-1. **No deep links.** TMDB returns none, so an offer carries a TMDB watch page
-   and never a synthesised `netflix.com` URL. A test asserts this.
+1. **No deep links.** TMDB returns none, so an offer goes to TMDB — a search
+   for the title for now, its watch page once there is an answer to take that
+   from — and never to a synthesised `netflix.com` URL. A test asserts this. A
+   video on YouTube is known from its own link, and goes to the video.
 2. **Per-item attribution.** The JustWatch/TMDB credit is required on *every*
-   item showing provider data, not once in a footer — non-compliance costs API
+   item showing their data, not once in a footer — non-compliance costs API
    access. The credit rides on the offer object so a later refactor cannot drop
-   it, and both the unit and e2e suites check it.
+   it, and both the unit and e2e suites check that every item carries one.
 
-The seed table stands in for the live response. M4 replaces the data, not the
-callers.
+**Nobody has been asked yet.** What it answers from is a sample, sixteen pieces
+typed in by hand, so the credit those offers carry is `EXAMPLE`: *an example,
+not looked up*. `ATTRIBUTION`, the real one, is written and waiting. M4 replaces
+the data and which of the two it carries, not the callers.
 
 ### Keeping a canon
 
@@ -140,7 +148,11 @@ callers.
   finds out who is asking; whether they may is row level security's answer,
   and only its. No server code filters by owner to keep anybody out.
 - **One row per thing.** `works` is shared by everyone who keeps a piece, so
-  `canonicalUrl` gives a video one address however it was copied.
+  `canonicalUrl` gives a video one address however it was copied. For now what
+  it is called is shared too, and anybody can read the lot, which is why
+  accounts are not to be switched on yet: see [Accounts](#accounts).
+- **An address has a longest length**, 2,048 characters as it will be kept:
+  Postgres will not index much more, and a link past that failed as a mystery.
 - **Looking up a link is this server fetching an address a stranger typed.**
   `lookup.ts` checks the address it is actually connecting to, after the name
   has resolved and at every redirect, and reads only the start of the page. A
@@ -404,13 +416,28 @@ auth code of our own to get wrong.
   attributes in the browser, by `claimHandleSchema` on the server, and by the
   database's unique constraint and `CHECK` — the one that decides. Handles that
   would shadow a page of the site (`signin`, `account`…) or a seed canon are
-  refused.
+  refused — by the form only, for now. Somebody who asks the database directly
+  can still have `support`; there is no page at it for them.
 - **Nothing off-site.** Where a sign-in sends you afterwards arrives in a query
   string, so `safeNext` follows only plain local paths; `//elsewhere`, full URLs
   and the rest fall back to your account.
 - **Static pages stay static.** The masthead decides between *sign in* and
   *your account* from whether a session cookie is there; the middleware only
   calls Supabase for a visitor who has a session to refresh.
+
+**Do not switch this on for real people yet.** Two things in the schema have
+to change first, together, and both need a migration:
+
+1. **`works_read` has to be narrowed.** It lets anybody read all of `works`, so
+   the title, the full address and the time it was added of everything on a
+   *closed* canon can be read by anyone with the public key. The *why* cannot,
+   nor whose it is. The page says so where a canon is closed; it should not
+   have to.
+2. **Titles have to move on to `entries`**, with the kind and the length. They
+   are on the shared row, so whoever adds an address first decides, for good,
+   what it is called on everybody else's canon.
+
+Until then this is for trying out, with nothing in it that matters.
 
 **Switching it on** — the parts only the project's owner can do:
 
@@ -456,8 +483,8 @@ name who walks into it. `src/lib/schema.ts` carries the four audiences —
 
 Alongside them is the capsule: a shelf sealed until a date and addressed to
 named people. A capsule for a child's eighteenth, or for whoever is still here
-afterwards. Sealed means sealed — before its date nobody sees the contents,
-including the people it is for.
+afterwards. Sealed means sealed — before its date nobody sees the contents but
+the person who sealed it, and that includes the people it is for.
 
 **Row level security is the security boundary, and it is proved, not
 assumed.** `supabase/migrations/0001_canon_init.sql` turns it on for every
@@ -469,9 +496,10 @@ capsule all get zero rows. The app's own reads and writes (`shelf.ts`) are run
 there too, through PostgREST, as the owner and as a stranger. The zod shapes
 exist so the UI and the API agree with the database, not instead of it.
 
-What is on the page today is the first and last of the four: a canon is
-closed, or open to anyone with the link. Naming people, households and
-capsules are M6; the rules for them are already in the database.
+What is on the page today is the second and the last of the four: a closed canon
+is `invited`, with no way yet to invite anybody, and an open one is `everyone`,
+which is anyone with the link. Naming people, households and capsules are M6;
+the rules for them are already in the database.
 
 ---
 
@@ -515,10 +543,11 @@ reads and writes through it, against a real Postgres (`RLS_DATABASE_URL`) and
 PostgREST: negative cases first, each with a positive control, and checked to
 go red when the migration is deliberately broken.
 
-`npm run test:e2e` builds the app twice. With accounts off: reading a canon,
-the shelf and the list, per-region providers with attribution, drafts, the
-room from the door to the way out. With accounts on, against `tests/stack` —
-PostgREST over a real Postgres holding the real migration, with sessions
+`npm run test:e2e` runs the app twice: the copy you built, with accounts off,
+and one it builds itself with accounts on. With accounts off: reading a canon,
+the shelf and the list, per-region providers and where they came from, drafts,
+the room from the door to the way out. With accounts on, against `tests/stack`
+— PostgREST over a real Postgres holding the real migration, with sessions
 signed by the test — starting a canon, adding, rewriting, reordering, taking
 off and putting back, closing it to strangers, moving drafts in, and what
 happens when a save fails or a session has ended. Without `RLS_DATABASE_URL`

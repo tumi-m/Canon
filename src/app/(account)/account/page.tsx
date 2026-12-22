@@ -45,7 +45,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
       about={
         <>
           <p>
-            your canon is at <Link href={`/${profile.handle}`}>canon.so/{profile.handle}</Link>
+            your canon is at <Link href={`/${profile.handle}`}>/{profile.handle}</Link>
           </p>
           <p className={styles.facts}>
             you sign in with {providers.join(" or ") || "a link"}

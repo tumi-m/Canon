@@ -22,16 +22,16 @@ function either(offers: readonly Offer[]) {
  * Where to watch it, said as a sentence.
  *
  * Three different things can be true and each is said differently: we do not
- * know (so here is the piece itself), it is not streaming where you are, or
- * it is, here and here. The credit rides along with the offers it is owed
- * for, on every piece that shows one and on none that does not.
+ * know (so here is the piece itself), it is not streaming in that place, or
+ * it is, here and here. Where the answer came from rides along with it, on
+ * every piece that shows one and on none that does not.
  */
 export default function Where({ work, region, className }: { work: Work; region: Region; className?: string | undefined }) {
   const offers = offersFor(work, region);
   const credit = creditFor(offers);
   const streaming = offers?.filter((o) => o.provider.kind !== "rent") ?? [];
   const rented = offers?.find((o) => o.provider.kind === "rent");
-  // a video on youtube is on youtube wherever you are; only what came from TMDB is about a place
+  // a video on youtube is on youtube wherever you are; only what came out of the table is about a place
   const place = credit ? `, in ${regionName(region)}` : "";
 
   return (

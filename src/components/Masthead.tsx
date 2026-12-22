@@ -33,12 +33,11 @@ export default function Masthead({
   );
 }
 
-/** The bottom board. The credit here is for the site; every piece that owes one carries its own. */
+/** The bottom board. No credit on it: a piece that owes one carries its own. */
 export function Footer() {
   return (
     <footer className={styles.footer} data-on="night">
       <Wordmark />
-      <span>streaming data via JustWatch / TMDB</span>
     </footer>
   );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ATTRIBUTION, creditFor, isKnownRegion, offersFor, onYourServices, regionName } from "./availability";
+import { ATTRIBUTION, creditFor, EXAMPLE, isKnownRegion, offersFor, onYourServices, regionName } from "./availability";
 import { getCanon } from "./canon";
 
 const pieces = getCanon("tumelo")!.entries.map((e) => e.work);
@@ -21,18 +21,21 @@ describe("offersFor", () => {
     }
   });
 
-  it("carries the mandatory credit on every offer that came from TMDB, and on nothing else", () => {
-    // plan §6: TMDB revokes access when the JustWatch credit is not per-item.
+  it("says of every offer written in by hand that it is an example, and credits nobody who was not asked", () => {
+    // on the item and not once in a footer, which is where plan §6 wants the real credit when there is one
     for (const work of pieces) {
       for (const region of ["nz", "za", "jp", "us"] as const) {
         const offers = offersFor(work, region)!;
         for (const offer of offers) {
-          expect(offer.attribution, `${work.id} ${offer.provider.id}`).toBe(offer.watchUrl === work.url ? null : ATTRIBUTION);
+          expect(offer.attribution, `${work.id} ${offer.provider.id}`).toBe(offer.watchUrl === work.url ? null : EXAMPLE);
         }
-        expect(creditFor(offers)).toBe(offers.some((o) => o.watchUrl !== work.url) ? ATTRIBUTION : null);
+        expect(creditFor(offers)).toBe(offers.some((o) => o.watchUrl !== work.url) ? EXAMPLE : null);
       }
     }
-    expect(creditFor(offersFor(piece("senn"), "us"))).toBe(ATTRIBUTION);
+    expect(creditFor(offersFor(piece("senn"), "us"))).toBe(EXAMPLE);
+    // and the one they are owed is there for the day they are, naming both
+    expect(ATTRIBUTION).toMatch(/JustWatch.*TMDB/);
+    expect(EXAMPLE).not.toMatch(/JustWatch|TMDB/i);
   });
 
   it("sends a youtube piece to the video itself, once", () => {

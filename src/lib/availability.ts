@@ -6,18 +6,24 @@
  * this module rather than bolted on later:
  *
  *  1. TMDB returns no deep links to Netflix/Prime/etc. The honest click target
- *     is the TMDB watch page, so an offer carries `watchUrl`, never a
+ *     is TMDB: a search for the title for now, and its watch page once there is
+ *     an answer to take that from. So an offer carries `watchUrl`, never a
  *     synthesised provider URL.
  *  2. Attribution is mandatory *per item*, not once in a footer, and both TMDB
- *     and JustWatch must be credited. `ATTRIBUTION` is exported so every
- *     surface that renders an offer renders the credit with it.
+ *     and JustWatch must be credited. It is on the offer, so every surface that
+ *     renders one renders the credit with it.
  *
- * Until the API key exists this reads from a seeded table. The shape is the
- * shape the normaliser will return, so M4 replaces the data, not the callers.
+ * Nobody has been asked yet. Until the API key exists this reads from a small
+ * table written by hand, and what comes out of it is credited to nobody and
+ * says that it is an example. The shape is the shape the normaliser will
+ * return, so M4 replaces the data, not the callers.
  */
 import type { Region, Work } from "./schema";
 
+/** What M4 owes on every offer it gets from TMDB, and nothing may say before then. */
 export const ATTRIBUTION = "via JustWatch / TMDB";
+/** What an offer out of the table below says instead. It used to be credited to them, and they had never been asked. */
+export const EXAMPLE = "an example, not looked up";
 
 export type OfferKind = "free" | "sub" | "rent";
 
@@ -44,9 +50,9 @@ export type ProviderId = keyof typeof PROVIDERS;
 
 export type Offer = {
   readonly provider: Provider;
-  /** TMDB's page for the title, or the piece's own link. Never a synthesised provider deep link. */
+  /** TMDB, for the title, or the piece's own link. Never a synthesised provider deep link. */
   readonly watchUrl: string;
-  /** the credit this offer must be shown with; null when it did not come from TMDB */
+  /** where this offer came from, which it must be shown with; null when that is the piece's own link */
   readonly attribution: string | null;
 };
 
@@ -69,7 +75,7 @@ export function regionName(region: Region): string {
 }
 
 /**
- * Seeded provider data, standing in for the TMDB response.
+ * Provider data written by hand, standing in for the TMDB response.
  * `"*"` means the same everywhere — true for anything on youtube.
  */
 type RegionTable = Partial<Record<KnownRegion | "*", readonly ProviderId[]>>;
@@ -110,8 +116,8 @@ function watchUrl(title: string, region: Region): string {
  * making it up.
  *
  * A link to a video on youtube is on youtube. That much is known from the
- * link itself, so it goes to the video and carries nobody's credit; what came
- * from TMDB goes to TMDB, with the credit it requires.
+ * link itself, so it goes to the video and carries nobody's credit; anything
+ * else goes to TMDB, and says where it came from.
  */
 export function offersFor(work: Watchable, region: Region): readonly Offer[] | null {
   const table = SEED[work.id];
@@ -122,11 +128,11 @@ export function offersFor(work: Watchable, region: Region): readonly Offer[] | n
     ...own,
     ...ids
       .filter((id) => id !== "youtube" || !own.length)
-      .map((id) => ({ provider: PROVIDERS[id], watchUrl: watchUrl(work.title, region), attribution: ATTRIBUTION })),
+      .map((id) => ({ provider: PROVIDERS[id], watchUrl: watchUrl(work.title, region), attribution: EXAMPLE })),
   ];
 }
 
-/** The credit an item owes, if anything on it came from TMDB. */
+/** The credit an item has to carry, if anything on it needs one. */
 export const creditFor = (offers: readonly Offer[] | null): string | null =>
   offers?.find((offer) => offer.attribution)?.attribution ?? null;
 

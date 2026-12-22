@@ -76,7 +76,7 @@ export default async function Welcome({ searchParams }: { searchParams: Promise<
             your handle
           </label>
           <span className={styles.address}>
-            <span aria-hidden="true">canon.so/</span>
+            <span aria-hidden="true">/</span>
             {/* the browser checks the same rule the server and the database do */}
             <input
               id="handle"

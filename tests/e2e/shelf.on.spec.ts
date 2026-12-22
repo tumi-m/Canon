@@ -30,12 +30,12 @@ test.beforeAll(async () => {
 
 type Somebody = { handle: string; cookie: { name: string; value: string } };
 
-/** Somebody with a handle and nothing on their shelf. Asked for in a node of its own: the stack is a module playwright cannot load. */
-function somebody(): Somebody {
+/** Somebody with a handle and nothing on their shelf, or not even the handle. Asked for in a node of its own: the stack is a module playwright cannot load. */
+function somebody({ claimed = true } = {}): Somebody {
   const handle = `e2e_${Math.random().toString(36).slice(2, 10)}`;
   const code = `
     import { cookieFor, e2eDatabase, newPerson } from ${JSON.stringify(pathToFileURL(join(__dirname, "../stack/supabase.ts")).href)};
-    console.log(JSON.stringify(cookieFor(newPerson(e2eDatabase(), ${JSON.stringify(handle)}))));`;
+    console.log(JSON.stringify(cookieFor(newPerson(e2eDatabase()${claimed ? `, ${JSON.stringify(handle)}` : ""}))));`;
   const said = execFileSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", stdio: "pipe" });
   return { handle, cookie: JSON.parse(said) };
 }
@@ -234,6 +234,30 @@ test.describe("somebody's own canon", () => {
     expect(await titles(page)).toEqual(["the second"]);
   });
 
+  test("a piece they keep going back to is still one when its why is said better", async ({ page }) => {
+    await page.goto(`/${me.handle}`);
+    await page.getByRole("button", { name: "+ add a link" }).click();
+    await write(page, "worn out");
+    const marked = { name: /i keep going back to it/ };
+    await form(page).getByRole("checkbox", marked).check();
+    await form(page).getByRole("button", { name: "put it on the shelf" }).click();
+    await saved(page);
+
+    const change = page.getByRole("button", { name: "change it: worn out" });
+    const editor = page.getByRole("form", { name: "change worn out" });
+    await page.goto(`/${me.handle}?view=list`);
+    await change.click();
+    await expect(editor.getByRole("checkbox", marked)).toBeChecked();
+    await editor.getByLabel("why it is here").fill("i know it by heart.");
+    await editor.getByRole("button", { name: "save it" }).click();
+    await saved(page);
+
+    await page.reload();
+    await expect(shelf(page, CHANGED).getByText("i know it by heart.")).toBeVisible();
+    await change.click();
+    await expect(editor.getByRole("checkbox", marked)).toBeChecked();
+  });
+
   test("two tabs open: only what was changed is saved, and nothing disappears without a word", async ({ page, context }) => {
     await page.goto(`/${me.handle}`);
     await putOn(page, "one", "two", "three");
@@ -345,6 +369,8 @@ test.describe("somebody's own canon", () => {
     await page.goto(`/${me.handle}`);
     await putOn(page, "a private thing");
     await expect(page.getByText("only people you invite can see this")).toBeVisible();
+    // the shelf is closed. the catalogue behind it is not, and they are told before they put something in it
+    await expect(page.getByText("its titles and links go in a catalogue every canon shares, so put nothing secret in those.")).toBeVisible();
 
     const elsewhere = await browser.newContext({ baseURL: baseURL! });
     const passer = await elsewhere.newPage();
@@ -406,6 +432,35 @@ test.describe("somebody's own canon", () => {
     await expect(device).toHaveCount(0);
   });
 
+  test("one that cannot be moved in is left where it is, and does not hold up the ones behind it", async ({ page }) => {
+    const draft = (title: string, url: string) => ({
+      work: { id: `draft-${title}`, kind: "other", title, url, runtime: "—" },
+      why: `because of ${title}.`,
+      weight: 3,
+      highlighted: false,
+    });
+    const drafts = [
+      draft("the first", "https://example.invalid/the-first"),
+      // longer than an address can be kept, which it was not yet when it was typed
+      draft("the long one", `https://example.invalid/${"长".repeat(400)}`),
+      // and one that everything here lets through and the database does not
+      draft("the odd \u0000 one", "https://example.invalid/the-odd-one"),
+      draft("the last", "https://example.invalid/the-last"),
+    ];
+    await page.goto(`/${me.handle}`);
+    await page.evaluate(([key, kept]) => window.localStorage.setItem(key!, kept!), [`canon:drafts:${me.handle}`, JSON.stringify(drafts)]);
+    await page.reload();
+    const device = shelf(page, /on this device/);
+    await device.getByRole("button", { name: "move them in" }).click();
+    await expect(device.getByText("that address is too long to keep.")).toBeVisible();
+    await expect(device.getByText("this one would not go on the shelf.")).toBeVisible();
+    await saved(page);
+
+    await page.goto(`/${me.handle}?view=list`);
+    await expect.poll(() => titles(page)).toEqual(["the first", "the last"]);
+    await expect(device.getByText("draft", { exact: true })).toHaveCount(2);
+  });
+
   test("when it will not save, the shelf goes back to what is true and nothing written is lost", async ({ page }) => {
     await page.goto(`/${me.handle}`);
     await putOn(page, "one", "two");
@@ -464,5 +519,43 @@ test.describe("somebody's own canon", () => {
     await expect(problem(page).getByRole("link", { name: /sign in/ })).toHaveAttribute("href", `/signin?next=/${me.handle}`);
     await page.reload();
     await expect(shelf(page, /on this device/).getByRole("link", { name: "just in time" })).toBeVisible();
+  });
+});
+
+test.describe("an address of this site", () => {
+  test("is not somebody's who took it by asking the database instead of the form", async ({ page, request }) => {
+    const me = somebody();
+    const session = JSON.parse(Buffer.from(me.cookie.value.replace(/^base64-/, ""), "base64url").toString()) as { access_token: string };
+    const rename = (from: string, handle: string) =>
+      request.patch(`${STACK}/rest/v1/profiles?handle=eq.${from}`, {
+        headers: { authorization: `Bearer ${session.access_token}` },
+        data: { handle, display_name: `canon ${handle}` },
+      });
+    // it gives it to them until it has a rule of its own, or says it is somebody's already. neither makes it a page
+    expect([204, 400, 409]).toContain((await rename(me.handle, "support")).status());
+    try {
+      const seen = await page.goto("/support");
+      expect(seen?.status()).toBe(404);
+      await expect(page.locator("main")).not.toContainText("canon support");
+    } finally {
+      await rename("support", me.handle);
+    }
+  });
+
+  test("is given as a path, to somebody claiming one and to somebody who has", async ({ page, context, baseURL }) => {
+    const me = somebody();
+    await signIn(context, me, baseURL);
+    await page.goto("/account");
+    await expect(page.locator("main")).toContainText(`your canon is at /${me.handle}`);
+    expect(await page.content()).not.toContain("canon.so");
+    // and going in by the door again does not lead anywhere else
+    const door = await page.request.get("/signin?next=/.//evil.example/login", { maxRedirects: 0 });
+    expect(door.headers().location).toBe("/account");
+
+    await context.clearCookies();
+    await signIn(context, somebody({ claimed: false }), baseURL);
+    await page.goto("/welcome");
+    await expect(page.getByLabel("your handle")).toBeVisible();
+    expect(await page.content()).not.toContain("canon.so");
   });
 });

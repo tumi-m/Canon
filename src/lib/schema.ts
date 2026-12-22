@@ -59,8 +59,8 @@ export const handleSchema = z
  * the people you invite, and — for the shelves meant to outlast you — the
  * people a capsule is addressed to.
  *
- * This enum maps 1:1 to the `tier` column and to the `can_view_shelf` RLS
- * predicate in docs/PLAN.md §7. **None of it is enforced here.** These values
+ * This enum maps 1:1 to the `audience` column and to the `can_view_shelf` RLS
+ * predicate, which docs/PLAN.md §7 calls `tier`. **None of it is enforced here.** These values
  * describe intent so the UI and the API agree with the database; Row Level
  * Security is the security boundary — `can_view_shelf` in
  * supabase/migrations/0001_canon_init.sql, proved in tests/rls/.
@@ -77,9 +77,9 @@ export const AUDIENCE_LABEL: Record<Audience, string> = {
 
 /**
  * A shelf sealed until a date, addressed to named people — the thing a canon
- * leaves behind. Sealed means sealed: before `opensAt` nobody sees the
- * contents, including the people it is for. That rule belongs in the RLS
- * predicate, not in a component.
+ * leaves behind. Sealed means sealed: before `opensAt` nobody but whoever
+ * sealed it sees the contents, and that includes the people it is for. That
+ * rule belongs in the RLS predicate, not in a component.
  */
 export const capsuleSchema = z.object({
   title: z.string().min(1).max(120),
