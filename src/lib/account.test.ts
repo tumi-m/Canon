@@ -1,3 +1,4 @@
+import { readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   callbackUrl,
@@ -19,6 +20,10 @@ describe("where a sign-in may send you afterwards", () => {
       "https://evil.example",
       "//evil.example",
       "//evil.example/account",
+      // these only turn into //evil.example once the dots in them have been followed
+      "/.//evil.example/login",
+      "/x/..//evil.example",
+      "/%2e//evil.example",
       "/\\evil.example",
       "\\\\evil.example",
       "javascript:alert(1)",
@@ -73,6 +78,18 @@ describe("a handle", () => {
     }
     expect(isReserved("tumelo")).toBe(true);
     expect(isReserved("somebody_new")).toBe(false);
+  });
+
+  it("cannot be anything this site already answers at, whatever is added to it", () => {
+    // looked for rather than listed: /room is a folder of files, and somebody could have been /room
+    const inside = (path: string) => readdirSync(new URL(path, import.meta.url), { withFileTypes: true }).filter((f) => f.isDirectory()).map((f) => f.name);
+    const app = inside("../app");
+    const grouped = app.filter((name) => name.startsWith("(")).flatMap((name) => inside(`../app/${name}`));
+    const addresses = [...app, ...grouped, ...inside("../../public")].filter((name) => /^\w{3,20}$/.test(name));
+    expect(addresses).toEqual(expect.arrayContaining(["auth", "signin", "welcome", "account", "room", "brands"]));
+    for (const address of addresses) expect(isReserved(address), address).toBe(true);
+    // and next's own, which are nobody's page
+    for (const address of ["_next", "_error", "_app", "_document"]) expect(isReserved(address), address).toBe(true);
   });
 
   it("is suggested from the provider's name, or the front of the email, when one fits", () => {

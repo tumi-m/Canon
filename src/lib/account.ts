@@ -15,12 +15,13 @@ export const providerSchema = z.enum(["google", "apple"]);
 export type Provider = z.infer<typeof providerSchema>;
 
 /**
- * Handles that would collide with a page of the site, or with a seed canon
- * that is already being shown at that address.
+ * Handles that would collide with a page of the site or a folder of its files,
+ * that would speak for the site, or that a seed canon is already being shown at.
  */
 const RESERVED = new Set([
-  "about", "account", "admin", "api", "app", "auth", "callback", "canon", "help", "home",
-  "login", "logout", "me", "new", "settings", "signin", "signout", "signup", "support",
+  "_app", "_document", "_error", "_next",
+  "about", "account", "admin", "api", "app", "auth", "brands", "callback", "canon", "help", "home",
+  "login", "logout", "me", "new", "room", "settings", "signin", "signout", "signup", "support",
   "welcome", "www",
 ]);
 
@@ -60,6 +61,9 @@ export const emailSchema = z.string().trim().toLowerCase().pipe(z.email()).pipe(
  * not plainly a local path — `//elsewhere.com`, `/\elsewhere.com`, a full
  * URL, a `javascript:` — is ignored rather than followed. An open redirect
  * on a sign-in page is how a convincing phishing link is made.
+ *
+ * It is the path that comes out which has to be local, not only the one that
+ * went in: `/.//elsewhere.com` starts like a path and resolves to another site.
  */
 export function safeNext(next: unknown, fallback = "/account"): string {
   if (typeof next !== "string" || next.length > 512) return fallback;
@@ -68,7 +72,7 @@ export function safeNext(next: unknown, fallback = "/account"): string {
   if (/[\\\u0000-\u001f\u007f]/.test(next)) return fallback;
   try {
     const resolved = new URL(next, "https://canon.invalid");
-    if (resolved.origin !== "https://canon.invalid") return fallback;
+    if (resolved.origin !== "https://canon.invalid" || resolved.pathname.startsWith("//")) return fallback;
     return resolved.pathname + resolved.search + resolved.hash;
   } catch {
     return fallback;

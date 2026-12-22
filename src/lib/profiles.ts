@@ -2,6 +2,7 @@ import { cookies, headers } from "next/headers";
 import type { User } from "@supabase/supabase-js";
 import type { Profile } from "./schema";
 import { handleSchema } from "./schema";
+import { isReserved } from "./account";
 import type { ProfileRecord } from "./database.types";
 import { readShelf, type Kept } from "./shelf";
 import { isSession } from "./supabase/env";
@@ -46,10 +47,14 @@ export type AccountCanon = Omit<Profile, "entries"> & {
  *
  * Only a visitor with a session costs a question to the auth server; for
  * everybody else this is one or two reads as nobody in particular.
+ *
+ * A handle nobody may claim has nobody's canon at it. The form refuses one, but
+ * the database takes it from anybody who asks it directly, and then /support
+ * was a page of this site saying whatever they liked.
  */
 export async function accountCanon(handle: string, { asVisitor = true } = {}): Promise<AccountCanon | null> {
   const parsed = handleSchema.safeParse(handle.toLowerCase());
-  if (!parsed.success) return null;
+  if (!parsed.success || isReserved(parsed.data)) return null;
   const supabase = (asVisitor && (await hasSession()) ? await serverSupabase() : null) ?? publicSupabase();
   if (!supabase) return null;
   const { data, error } = await supabase.from("profiles").select("*").eq("handle", parsed.data).maybeSingle();
