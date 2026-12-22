@@ -150,6 +150,12 @@ export function buildHome(
      The near end: tea. The far end: a candelabrum. The middle is left for
      the pile of cases that lives there. */
   const table = furnish("coffee-table", scans.model("coffee-table", [1.2, TABLETOP / (0.525 * METRE), 1]), TABLETOP);
+  // the scan's own top is one flat brown: this is four boards of walnut let into the frame, end to end with the sofa
+  const boarded = keep(finished(scans, "walnut", { colour: "#5b3a24", rough: 0.55, relief: 1.6 }));
+  const PLANK = 37;
+  for (let i = 0; i < 4; i++) {
+    table.add(put(slab(296, 4, PLANK - 0.7, { ease: 0.7, grain: "x", at: [i * 610, 0, i * 230] }), boarded, 0, TABLETOP - 1.8, (i - 1.5) * PLANK));
+  }
   const onTable = (model: THREE.Group | null, x: number, z: number, turn: number) => {
     if (!model) return;
     model.position.set(x, TABLETOP, z);

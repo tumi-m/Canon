@@ -644,18 +644,18 @@ export function boardTexture(): THREE.Texture {
       { text: "add something", size: 48, colour: "#2a2118", font: "serif" },
       { text: "to the shelves", size: 48, colour: "#2a2118", font: "serif" },
       { text: "a video · a film · a record · an essay", size: 20, colour: "#6b5a44", gap: 18 },
-      { text: "E  or tap", size: 24, colour: "#c8402a", gap: 22 },
+      { text: "E  or tap", size: 24, colour: "#6b5a44", gap: 22 },
     ],
     460,
     320,
   );
   ctx.restore();
-  // pins
+  // two brass drawing pins: red in here is said of a piece, and only of a piece
   for (const [x, y] of [
     [w / 2 - 200, h / 2 - 140],
     [w / 2 + 200, h / 2 - 150],
   ] as const) {
-    ctx.fillStyle = "#c8402a";
+    ctx.fillStyle = "#a9813f";
     ctx.beginPath();
     ctx.arc(x, y, 12, 0, Math.PI * 2);
     ctx.fill();
