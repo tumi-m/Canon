@@ -3,20 +3,24 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import * as THREE from "three";
-import type { Entry, Region, Weight } from "@/lib/schema";
+import { loadArrangement, NOTHING_MOVED, pieceNames, saveArrangement, type Arrangement } from "@/lib/arrange";
+import { addressIn } from "@/lib/links";
+import { linkSchema, type Entry, type Region, type Weight } from "@/lib/schema";
 import { typeset } from "@/lib/lettering";
 import { channelLabel, channelsFrom, MISSING, posterFor, surf, thumbnailFor } from "@/lib/youtube";
 import { createRoomSound, STRIDE, type RoomSound } from "@/lib/roomSound";
 import {
   alongWay, buildWorld, clearAt, collide, G, nearestUnit, routeTo, standAt, viewpointFor,
-  type Face, type Pose,
+  type Face, type Pose, type World,
 } from "./world";
-import { buildStage, hitOf, type Hit, type Screen, type Stage } from "./scene";
+import { buildStage, hitOf, type Screen, type Stage } from "./scene";
 import { createDarkroom, FULL_EXPOSURE, type Darkroom, type DarkroomState } from "./trace";
 import { VENUES, venueById, type VenueId } from "./venues";
 import { loadScans, wantedFor, type Scans } from "./scans";
 import { loadBounce } from "./light";
 import { createPace } from "./pace";
+import { homeOf, isAsItCame, placing, shelving, shelfWords, standing, whereItIs } from "./arranging";
+import { createHandling, TURN as NOTCH, type Found, type Handling, type InArms, type Verdict } from "./handling";
 import { Focus } from "./focus";
 import Held from "./Held";
 import { AddLinkForm } from "../AddLink";
@@ -24,20 +28,39 @@ import { paperOf } from "../cloth";
 import controls from "../controls.module.css";
 import { Door } from "../Doors";
 import Monitor from "./Monitor";
-import type { newLinkSchema } from "@/lib/drafts";
+import { isDraft, type newLinkSchema, type NewLink } from "@/lib/drafts";
 import type { Accepts } from "./world";
 import styles from "./Room.module.css";
+
+/** What putting a piece on a shelf says about it, and where along it that is. */
+export type Filed = {
+  readonly entry: Entry;
+  /** null if it was on that shelf already, and only its place on it is different */
+  readonly says: Accepts | null;
+  /** what it goes in front of, or null for the end */
+  readonly before: Entry | null;
+  /** it was put on the pile, which is in no order */
+  readonly pile: boolean;
+  /** how many of the ones that changed them are over the fire, and so before anything on the shelf */
+  readonly overTheFire: number;
+};
 
 type Props = {
   entries: readonly Entry[];
   region: Region;
   displayName: string;
+  /** whose room it is: what has been moved in it is kept under that */
+  handle: string;
+  /** the person in it is the person whose it is */
+  own: boolean;
   venue: VenueId;
   onVenue: (venue: VenueId) => void;
   onLeave: () => void;
   onBrowseList: () => void;
-  /** keep something added from a sign in the room; false if it could not be kept */
-  onAdd: (link: ReturnType<typeof newLinkSchema.parse>) => boolean;
+  /** keep something added in the room, and say what it is now; null if it could not be kept */
+  onAdd: (link: ReturnType<typeof newLinkSchema.parse>) => Entry | null;
+  /** keep what putting a piece on a shelf says about it; false if it could not be */
+  onFile: (filed: Filed) => boolean;
 };
 
 /** Everything the frame loop mutates, kept out of React state. */
@@ -55,7 +78,7 @@ type Live = {
   /** which arrows are held: -1, 0 or 1 on each axis */
   look: { x: number; y: number };
   stick: { x: number; y: number };
-  aim: Hit | null;
+  aim: Found | null;
   raf: number;
   last: number;
   frame: number;
@@ -112,6 +135,9 @@ const PATIENCE = 3000;
 /** and how many times in one visit: past that, it is not coming back for long */
 const LOSSES = 3;
 
+/** how long the room goes on saying what has just happened in it, in ms */
+const SAYING = 6000;
+
 /** seconds of standing still before the room starts to develop */
 const STILL = 0.8;
 
@@ -157,6 +183,14 @@ const Arrow = ({ way }: { way: "up" | "right" | "down" | "left" }) => (
   </svg>
 );
 
+/** Most of the way round, and an arrow on the end of it. */
+const Turn = ({ way }: { way: "left" | "right" }) => (
+  <svg className={styles.turn} data-way={way} viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M6.2 6.6A8.2 8.2 0 1 1 3.8 12.4" />
+    <path d="M6.6 1.6 5.8 7.4 11.6 7.6" />
+  </svg>
+);
+
 /** A switch, and what it is at: said in words, because a colour only says that something is. */
 const Switch = ({ on, children }: { on: boolean; children: ReactNode }) => (
   <>
@@ -186,6 +220,9 @@ const onScreen = (box: THREE.Box3, camera: THREE.PerspectiveCamera): Rect | null
   }
   return at;
 };
+
+/** the case or the frame that has a gap in it, for what is in their arms */
+const takenBy = (arms: InArms | null) => (arms?.kind === "piece" ? arms.from : null);
 
 /** What you are looking at, and what pressing will do about it. */
 type Aimed = { readonly title: string; readonly how: string; readonly does: string; readonly weight: Weight | null };
@@ -229,11 +266,60 @@ export default function Room({ entries: given, ...props }: Props) {
 }
 
 function RoomScene({
-  entries, region, displayName, venue, onVenue,
-  onLeave, onBrowseList, onAdd, host, opener,
+  entries: given, region, displayName, handle, own, venue, onVenue,
+  onLeave, onBrowseList, onAdd, onFile, host, opener,
 }: Props & { host: HTMLElement; opener: React.RefObject<HTMLElement | null> }) {
   const place = useMemo(() => venueById(venue), [venue]);
-  const world = useMemo(() => buildWorld(entries, place.shelves, place.furnished, place.standing, place.plan), [entries, place]);
+
+  /* ---------- where everything is ---------- */
+  /** what is in their arms: a thing, or a piece. they have only the one pair */
+  const [arms, setArms] = useState<InArms | null>(null);
+  /** pressing something picks it up, rather than taking it off the shelf to look at */
+  const [arranging, setArranging] = useState(false);
+  /** what has been moved in this building, and how it was before it was all put back, for as long as that can be had again */
+  const [kept, setKept] = useState(() => ({ venue, now: loadArrangement(handle, venue), before: null as Arrangement | null }));
+  if (kept.venue !== venue) {
+    setKept({ venue, now: loadArrangement(handle, venue), before: null });
+    // what was in their arms is where it was, in the building they have left
+    setArms(null);
+  }
+  /**
+   * The pieces the room is built with. Something that has just been added is in
+   * their arms and not on a shelf, and building the whole room again to put it
+   * on one it is about to be taken off can wait until they have let go of it.
+   */
+  const [entries, setEntries] = useState(given);
+  if (!arms && entries !== given) setEntries(given);
+
+  /** the room as it comes. it is built like this, and then told where everything is: see arrange in scene.ts */
+  const came = useMemo(() => buildWorld(entries, place.shelves, place.furnished, place.standing, place.plan), [entries, place]);
+  /** and as it is, less the piece in their arms */
+  const lifted = arms?.kind === "piece" && arms.index !== null ? arms.name : null;
+  const world = useMemo(() => {
+    const now = lifted ? shelving(kept.now, lifted) : kept.now;
+    return isAsItCame(now) ? came : buildWorld(entries, place.shelves, place.furnished, place.standing, place.plan, now);
+  }, [came, entries, place, kept.now, lifted]);
+  /** what they can walk into: not the thing they are carrying */
+  const ground = useMemo(() => {
+    const thing = arms?.kind === "thing" ? world.things.find((t) => t.key === arms.key) : null;
+    return thing ? { ...world, boxes: world.boxes.filter((box) => !thing.boxes.includes(box)) } : world;
+  }, [world, arms]);
+  /** the same three, for the frame loop and whatever answers a press: always the ones on the screen now */
+  const now = useRef({ world, came, entries, ground, whose: displayName });
+  const armsRef = useRef(arms);
+  const arrangingRef = useRef(arranging);
+  /** the room as it came that the one on the screen was built from */
+  const builtFrom = useRef<World | null>(null);
+  const hands = useRef<Handling | null>(null);
+  /** what letting go would do. the same thing, once as it is drawn and once as it was last said */
+  const verdictRef = useRef<Verdict | null>(null);
+  const [verdict, setVerdict] = useState<{ readonly ok: boolean; readonly says: string } | null>(null);
+  /** what has just happened, for a few seconds */
+  const [said, setSaid] = useState<{ readonly words: string } | null>(null);
+  /** whoever moves something is told once that it is kept, and where */
+  const toldOfKeeping = useRef(false);
+  /** a finger is on one of the buttons that turn it: the next notch */
+  const turningRef = useRef(0);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -242,7 +328,7 @@ function RoomScene({
   const nubRef = useRef<HTMLElement>(null);
   const stageRef = useRef<Stage | null>(null);
   /** what is under a point on the screen, while there is a room to ask */
-  const pickRef = useRef<((x: number, y: number) => Hit | null) | null>(null);
+  const pickRef = useRef<((x: number, y: number) => Found | null) | null>(null);
   /** when mouse look last let go of the pointer: the Esc that did it is not a request to leave */
   const releasedAt = useRef(0);
   /** the card that names what you are looking at, and what puts it beside that */
@@ -270,7 +356,7 @@ function RoomScene({
   /** the capsule's card: what it is, and why it stays shut */
   const [capsule, setCapsule] = useState(false);
   /** adding something from a sign, and the shelf it starts on if the sign was on one */
-  const [adding, setAdding] = useState<{ readonly to: Accepts | null } | null>(null);
+  const [adding, setAdding] = useState<{ readonly to: Accepts | null; readonly from?: Partial<NewLink> } | null>(null);
   /** the room is drawn on the gpu; say which of the three states it is in */
   const [gl, setGl] = useState<"loading" | "ready" | "failed">("loading");
   /** goes up when a lost graphics card comes back, and the room is built again where you stood */
@@ -286,6 +372,10 @@ function RoomScene({
   const toggleStills = useCallback(() => setStills((on) => !on), []);
   /** how far the print has come, while there is one */
   const [print, setPrint] = useState<{ state: DarkroomState; samples: number } | null>(null);
+  /** the last picture of the room, over it while it is built again with something else in it */
+  const pictureRef = useRef<HTMLCanvasElement>(null);
+  /** which room is up. the same one again is built behind its picture, and any other behind the curtain */
+  const upRef = useRef<{ readonly place: typeof place; readonly attempt: number } | null>(null);
   /** the curtain stays down while the room builds, then lifts rather than vanishing */
   const [curtainUp, setCurtainUp] = useState(false);
   useEffect(() => {
@@ -340,9 +430,114 @@ function RoomScene({
     [channels],
   );
 
+  /* ---------- in their arms ---------- */
+  const focusRoom = useCallback(() => rootRef.current?.focus({ preventScroll: true }), []);
+
+  /** Keep it like this, and say so. */
+  const keep = useCallback(
+    (to: Arrangement, words: string, before: Arrangement | null = null) => {
+      setKept({ venue, now: to, before });
+      if (!saveArrangement(handle, venue, to)) {
+        setSaid({ words: `${words} this browser would not keep it, so it is like that until you leave.` });
+        return;
+      }
+      setSaid({ words: toldOfKeeping.current ? words : `${words} it is kept in this browser.` });
+      toldOfKeeping.current = true;
+    },
+    [handle, venue],
+  );
+
+  const pickUp = useCallback(
+    (what: InArms) => {
+      setInHand(null);
+      setSaid(null);
+      setArms(what);
+      sound.current?.pick();
+      // whatever was pressed to do it is about to go, and enter on the way out would be the way out
+      focusRoom();
+    },
+    [focusRoom],
+  );
+  /** A piece, by which it is, and the case or frame it was taken from if that is known. */
+  const pickUpPiece = useCallback(
+    (index: number, from?: string) => {
+      const { came, entries } = now.current;
+      const entry = entries[index];
+      const name = pieceNames(entries.map((e) => e.work.url))[index]!;
+      if (entry) pickUp({ kind: "piece", entry, name, index, from: homeOf(came, index, from)?.key ?? null, own: own || isDraft(entry) });
+    },
+    [own, pickUp],
+  );
+
+  /** Let go of it here, if it can be here. */
+  const putDown = useCallback(
+    (going: Verdict | null) => {
+      const what = armsRef.current;
+      if (!what || !going?.ok) return;
+      const { world, came, entries } = now.current;
+      const { to } = going;
+      if (what.kind === "thing") {
+        if (to.on !== "floor") return;
+        hands.current?.leave();
+        keep(standing(world.arrangement, what.key, to.stood), `${what.label} ${/ and /.test(what.label) ? "are" : "is"} down.`);
+      } else if (to.on === "place") {
+        // a new one is not in the room as it was built: it is left standing there for the last picture of it
+        if (what.index === null) hands.current?.leave();
+        keep(placing(world.arrangement, what.name, to.place), `it is ${whereItIs(world, to.place)}.`);
+      } else if (to.on === "shelf") {
+        const { filing, shelf } = to;
+        if (filing.does === "file") {
+          const filed = onFile({
+            entry: what.entry,
+            says: filing.says,
+            before: filing.before === null ? null : (entries[filing.before] ?? null),
+            pile: !!shelf?.accepts.highlighted,
+            overTheFire: came.loci.length,
+          });
+          if (!filed) {
+            setSaid({ words: "this browser would not keep it there." });
+            return;
+          }
+          hands.current?.leave();
+        }
+        const words = shelf ? `it is on ${shelfWords(shelf.label)}.` : "it is back where it was.";
+        if (what.name in kept.now.pieces) keep(shelving(world.arrangement, what.name), words);
+        else setSaid({ words });
+      }
+      setArms(null);
+      sound.current?.pick();
+      focusRoom();
+    },
+    [focusRoom, keep, kept.now, onFile],
+  );
+
+  /** Not after all: back where it was, or on its shelf if it has never been anywhere. */
+  const letGo = useCallback(() => {
+    const what = armsRef.current;
+    if (!what) return;
+    setSaid({ words: what.kind === "piece" && what.index === null ? "it is on its shelf." : `${what.kind === "thing" ? what.label : "it"} is back where it was.` });
+    setArms(null);
+    focusRoom();
+  }, [focusRoom]);
+
+  /** Let go of it where they are pointing at this moment, and not where they were when it was last drawn. */
+  const putDownThere = useCallback(() => {
+    const at = live.current.pointer;
+    const answer = hands.current?.follow(at?.x ?? 0, at?.y ?? 0, now.current, !at ? "eyes" : touch.current ? "finger" : "mouse", true) ?? null;
+    verdictRef.current = answer;
+    setVerdict(answer && { ok: answer.ok, says: answer.says });
+    putDown(answer);
+  }, [putDown]);
+
   const activate = useCallback(
-    (hit: Hit | null) => {
+    (hit: Found | null) => {
+      if (armsRef.current) return putDownThere();
       if (!hit) return;
+      if (hit.kind === "thing") return pickUp({ kind: "thing", key: hit.key, label: hit.label });
+      if (arrangingRef.current) {
+        if (hit.entry !== null) pickUpPiece(hit.entry, hit.key);
+        return;
+      }
       /* it used to close the room and say so on the page behind — thrown out
          of somebody's den for looking at the one thing in it that waits */
       if (hit.kind === "capsule") {
@@ -369,7 +564,7 @@ function RoomScene({
         sound.current?.pick();
       }
     },
-    [channels.length],
+    [channels.length, pickUp, pickUpPiece, putDownThere],
   );
   const putBack = useCallback(() => {
     setInHand((held) => (held ? { ...held, going: true } : null));
@@ -400,13 +595,13 @@ function RoomScene({
   const goTo = useCallback(
     (unit: Face) => {
       const L = live.current;
-      const to = viewpointFor(unit, world, window.innerWidth / Math.max(1, window.innerHeight));
+      const to = viewpointFor(unit, ground, window.innerWidth / Math.max(1, window.innerHeight));
       const from: Pose = { x: L.x, z: L.z, yaw: L.yaw, pitch: L.pitch };
       if (reduced.current) {
         Object.assign(L, { x: to.x, z: to.z, yaw: to.yaw, pitch: to.pitch, glide: null });
         return;
       }
-      const way = routeTo(from, to, world.boxes, world.bounds);
+      const way = routeTo(from, to, ground.boxes, ground.bounds);
       const distance = way.slice(1).reduce((sum, p, i) => sum + Math.hypot(p.x - way[i]!.x, p.z - way[i]!.z), 0);
       const turn = Math.abs(turnTo(from.yaw, to.yaw));
       // a walk takes as long as the walk, a turn on the spot not much less
@@ -415,7 +610,7 @@ function RoomScene({
       L.look = { x: 0, y: 0 };
       L.glide = { from, to, way, t: 0, seconds };
     },
-    [world],
+    [ground],
   );
 
   /* ---------- build the scene ---------- */
@@ -433,23 +628,30 @@ function RoomScene({
     const mount = (scans: Scans, bounce: Float32Array | null, software: boolean): (() => void) => {
       let stage: Stage;
       try {
-        stage = buildStage(canvas, world, place, entries, reduced.current, scans, bounce, software || touch.current);
+        stage = buildStage(canvas, came, place, entries, reduced.current, scans, bounce, software || touch.current);
       } catch {
         // the context was refused. the list is always there.
         setGl("failed");
         return () => {};
       }
       stageRef.current = stage;
+      builtFrom.current = came;
+      // built as it came, and then put as it was left
+      if (now.current.world !== came) stage.arrange(now.current.world);
       stage.setScreen(screenState.current);
-      if (handRef.current) stage.take(handRef.current.from, handRef.current.going);
+      const carrying = (hands.current = createHandling(stage, reduced.current));
       // whatever the reticle was holding belonged to the room that just went
       L.aim = null;
       setAimLabel(null);
 
       /* A rebuild — a different building, a different region — happens around
          you. It used to walk you back to the door every time. */
-      [L.x, L.z] = standAt(L.x, L.z, world.boxes, world.bounds);
+      {
+        const { boxes, bounds, start } = now.current.ground;
+        [L.x, L.z] = standAt(L.x, L.z, boxes, bounds, start);
+      }
       L.glide = null;
+      stage.take(handRef.current?.from ?? takenBy(armsRef.current), handRef.current?.going);
 
       /* A driver reset, a laptop waking or a phone switching apps can take the
          gpu away mid-visit, and it is usually back a moment later. The curtain
@@ -543,8 +745,8 @@ function RoomScene({
       /* ---------- your eyes ----------
          On the room, or on what you are holding up in front of it. */
       let focus: Focus | null = null;
-      /** how far they have come off the room, 0 to 1 */
-      let far = 0;
+      /** how far they have come off the room, 0 to 1. a room built again behind what is in your hands is as you left it */
+      let far = closeUp.current ? 1 : 0;
       // a page that comes back from behind another may have had its picture taken away
       const seenAgain = () => (resized ||= !document.hidden);
       document.addEventListener("visibilitychange", seenAgain);
@@ -597,10 +799,14 @@ function RoomScene({
       /** whatever the reticle covers, nearest first */
       const aimed = new THREE.Vector2();
       let aimedWith = "";
+      /** what was last said about letting go, and whether anything has been drawn yet */
+      let ruled = "";
+      let drawn = false;
       const pointerAt = new THREE.Vector2();
       /* what is under a point on the screen, asked once — for a click, which
          should take what the hand is on now, not what the last frame saw */
       pickRef.current = (x, y) => {
+        if (arrangingRef.current) return carrying.find(x, y, now.current.world);
         stage.camera.updateMatrixWorld();
         const first = aimAt(pointerAt.set(x, y));
         return first ? hitOf(first.object) : null;
@@ -664,9 +870,10 @@ function RoomScene({
             L.vx = 0;
             L.vz = 0;
           }
-          let [nx, nz] = collide(L.x + L.vx * dt, L.z + L.vz * dt, world.boxes, world.bounds);
+          const { boxes, bounds } = now.current.ground;
+          let [nx, nz] = collide(L.x + L.vx * dt, L.z + L.vz * dt, boxes, bounds);
           // wedged between two things that each push you into the other: stay where you were
-          if (!clearAt(nx, nz, world.boxes, world.bounds)) [nx, nz] = [L.x, L.z];
+          if (!clearAt(nx, nz, boxes, bounds)) [nx, nz] = [L.x, L.z];
           // the step you took, not the one you asked for: against a wall there is none
           moving = dt > 0 ? Math.hypot(nx - L.x, nz - L.z) / dt : 0;
           L.x = nx;
@@ -719,7 +926,33 @@ function RoomScene({
         // the reticle is a real ray now: no cones, no thresholds, no hysteresis.
         // every third frame, or every frame where a third one is a second away
         L.frame++;
-        if (close) {
+        const carried = armsRef.current;
+        if (carried) {
+          /* Where it would go is where you are pointing now. A press asks again
+             for itself; this is what you see before you press. */
+          const at = L.pointer ?? { x: 0, y: 0 };
+          const answer = carrying.follow(at.x, at.y, now.current, !L.pointer ? "eyes" : touch.current ? "finger" : "mouse");
+          verdictRef.current = answer;
+          carrying.ease(dt);
+          const words = answer ? `${answer.ok} ${answer.says}` : "";
+          if (words !== ruled) {
+            ruled = words;
+            setVerdict(answer && { ok: answer.ok, says: answer.says });
+          }
+        } else if (ruled) {
+          ruled = "";
+          setVerdict(null);
+        }
+        /* what you are looking at beats what happens to be nearest: a small
+           crate in the middle of the floor is closer to most of the room than
+           the bookcase you are standing at reading. */
+        const beside = () => {
+          const near = nearestUnit(now.current.world.units, L);
+          const close = near && Math.hypot(near.fx - L.x, near.fz - L.z) < NEAR_SHELF;
+          // across the room from everything, you are simply in the room
+          setAt(L.aim?.shelf ?? (close ? near.label : null));
+        };
+        if (close || carried) {
           // your eyes are not on the room, and nothing in it comes out to meet them
           if (L.aim) {
             L.aim = null;
@@ -727,23 +960,29 @@ function RoomScene({
             setAimLabel(null);
             rootRef.current?.classList.remove(styles.over!);
           }
+          // though you may be walking about with it
+          if (carried && L.frame % 3 === 0) beside();
         } else if (L.frame % 3 === 0 || elapsed > 0.05) {
           // the camera is not in the scene graph, so nothing else refreshes it;
           // without this the ray is aimed a frame behind where you are looking
           stage.camera.updateMatrixWorld();
           // under the mouse if the mouse was used last, else the middle of the view
-          const first = aimAt(L.pointer ? pointerAt.set(L.pointer.x, L.pointer.y) : pointerAt.set(0, 0));
-          const hit = first ? hitOf(first.object) : null;
+          const where = pointerAt.set(L.pointer?.x ?? 0, L.pointer?.y ?? 0);
+          const sorting = arrangingRef.current;
+          const first = sorting ? null : aimAt(where);
+          const hit = sorting ? carrying.find(where.x, where.y, now.current.world) : first ? hitOf(first.object) : null;
           // the target, and how you are pointing at it: the label names both
           const how = touch.current ? "tap" : L.pointer ? "click" : "key";
-          if (hit?.key !== L.aim?.key || how !== aimedWith) {
-            aimedWith = how;
+          const asking = `${how} ${sorting}`;
+          if (hit?.key !== L.aim?.key || asking !== aimedWith) {
+            aimedWith = asking;
             rootRef.current?.classList.toggle(styles.pointed!, how === "click");
             L.aim = hit ?? null;
             stage.highlight(hit && hit.kind === "sleeve" ? (first?.object ?? null) : null);
             aimBox.makeEmpty();
             signBox.makeEmpty();
-            for (const target of hit ? stage.targets : []) {
+            if (hit?.kind === "thing") aimBox.setFromObject(stage.movables.get(hit.key)!);
+            else for (const target of hit ? stage.targets : []) {
               const other = hitOf(target);
               if (other?.key === hit!.key) aimBox.setFromObject(target);
               else if (other?.kind === "sign" && other.shelf === hit!.shelf) signBox.setFromObject(target);
@@ -757,24 +996,21 @@ function RoomScene({
               setAimLabel({
                 title: hit.label,
                 how: how === "key" ? "e" : how,
-                does:
-                  hit.kind === "capsule"
+                does: sorting
+                  ? "pick it up"
+                  : hit.kind === "capsule"
                     ? "read its label"
                     : hit.kind === "sign"
                       ? "add something here"
                       : hit.kind === "tv"
                         ? "sit down and watch"
-                        : "take it off the shelf",
+                        : hit.key.startsWith("locus-put-")
+                          ? "pick it up"
+                          : "take it off the shelf",
                 weight: hit.entry === null ? null : (entries[hit.entry]?.weight ?? null),
               });
           }
-          /* what you are looking at beats what happens to be nearest: a small
-             crate in the middle of the floor is closer to most of the room than
-             the bookcase you are standing at reading. */
-          const near = nearestUnit(world.units, L);
-          const close = near && Math.hypot(near.fx - L.x, near.fz - L.z) < NEAR_SHELF;
-          // across the room from everything, you are simply in the room
-          setAt(L.aim?.shelf ?? (close ? near.label : null));
+          beside();
         }
 
         if (L.aim) hang();
@@ -809,7 +1045,7 @@ function RoomScene({
           return;
         }
         let developing = false;
-        if (stillsRef.current && stillFor > STILL && far === 0) {
+        if (stillsRef.current && stillFor > STILL && far === 0 && !carried) {
           darkroom ??= createDarkroom(stage, report);
           developing = darkroom.develop(dt);
           if (developing && L.frame % 10 === 0) report();
@@ -826,8 +1062,19 @@ function RoomScene({
         }
         stage.render(dt, developing && darkroom ? darkroom : undefined);
         if (far > 0) (focus ??= new Focus()).draw(stage.renderer, far * far * (3 - 2 * far));
+        // there is a room to look at again: the picture of it gives way
+        if (!drawn) {
+          drawn = true;
+          delete pictureRef.current?.dataset.up;
+        }
         L.raf = requestAnimationFrame(loop);
       };
+
+      // the graphics went and came back with something in their arms: it still is
+      if (armsRef.current) {
+        step(0);
+        carrying.hold(armsRef.current);
+      }
 
       /* Compiling the shaders takes a graphics card a moment, and drawing with
          one that is not ready takes the whole page with it: the curtain stays
@@ -836,6 +1083,7 @@ function RoomScene({
         if (gone.signal.aborted || away) return;
         L.last = performance.now();
         L.raf = requestAnimationFrame(loop);
+        upRef.current = { place, attempt };
         setGl("ready");
       }, () => {
         if (!gone.signal.aborted && !away) setGl("failed");
@@ -843,6 +1091,16 @@ function RoomScene({
 
       return () => {
         cancelAnimationFrame(L.raf);
+        /* The last picture of it, for if it is about to be built again. It has
+           to be drawn now to be copied: what a canvas shows is gone from it by
+           the time anybody asks. */
+        const picture = pictureRef.current;
+        if (picture && canvas.isConnected && !away && drawn) {
+          [picture.width, picture.height] = [canvas.width, canvas.height];
+          stage.render(0);
+          if (far > 0) (focus ??= new Focus()).draw(stage.renderer, far * far * (3 - 2 * far));
+          picture.getContext("2d")?.drawImage(canvas, 0, 0);
+        }
         window.clearTimeout(waiting);
         window.removeEventListener("resize", fit);
         density?.removeEventListener("change", watchDensity);
@@ -860,13 +1118,21 @@ function RoomScene({
            one until the page was reloaded. */
         if (!canvas.isConnected) stage.renderer.forceContextLoss();
         stageRef.current = null;
+        hands.current = null;
+        builtFrom.current = null;
       };
     };
 
     /* The furniture is fetched and the room built behind the curtain. Two
        frames' grace lets "letting you in" actually reach the screen first,
        instead of a click that appears to do nothing. */
-    setGl("loading");
+    if (upRef.current?.place === place && upRef.current.attempt === attempt) {
+      if (pictureRef.current) pictureRef.current.dataset.up = "";
+    } else {
+      upRef.current = null;
+      delete pictureRef.current?.dataset.up;
+      setGl("loading");
+    }
     let unmount: (() => void) | null = null;
     const open = async () => {
       await new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted)));
@@ -913,7 +1179,7 @@ function RoomScene({
       L.keys.clear();
       L.look = { x: 0, y: 0 };
     };
-  }, [world, place, entries, attempt]);
+  }, [came, place, entries, attempt]);
 
   /* The big screen pauses the room; nothing you were holding stays held.
      Paused only when there is a screen to look at: a canon with nothing
@@ -950,12 +1216,33 @@ function RoomScene({
     L.glide = null;
   }, [covering]);
 
+  /* Everything is where it has been put, in the same frame as it is on the
+     page. The room on the screen may still be the one before a piece was added
+     or filed: that one is about to go, and is left as it is. */
+  useLayoutEffect(() => {
+    const changed = now.current.world !== world;
+    now.current = { world, came, entries, ground, whose: displayName };
+    if (!changed || builtFrom.current !== came) return;
+    stageRef.current?.arrange(world);
+    hands.current?.changed();
+    // it may have been put down where you were standing, or across the way you were going
+    const L = live.current;
+    [L.x, L.z] = standAt(L.x, L.z, ground.boxes, ground.bounds, ground.start);
+    L.glide = null;
+  }, [world, came, entries, ground, displayName]);
+  useLayoutEffect(() => {
+    armsRef.current = arms;
+    arrangingRef.current = arranging;
+    const at = live.current.pointer;
+    hands.current?.hold(arms, at);
+    if (!arms) verdictRef.current = null;
+  }, [arms, arranging]);
   // before the next frame is drawn: the case goes from its shelf in the one that it turns up in your hands
   useLayoutEffect(() => {
     handRef.current = inHand;
     closeUp.current = opened !== null || capsule;
-    stageRef.current?.take(inHand?.from ?? null, inHand?.going);
-  }, [inHand, opened, capsule]);
+    stageRef.current?.take(inHand?.from ?? takenBy(arms), inHand?.going);
+  }, [inHand, opened, capsule, arms]);
   // and a new name is beside its thing before it is first seen
   useLayoutEffect(() => hangRef.current?.(), [aimLabel, low]);
 
@@ -974,6 +1261,12 @@ function RoomScene({
       document.removeEventListener("pointerdown", not, true);
     };
   }, [host]);
+
+  /* The board has other buttons on it now, and the one that was pressed is
+     gone. Whoever was on it is in the room, and not nowhere. */
+  useEffect(() => {
+    if (!host.contains(document.activeElement)) focusRoom();
+  }, [arranging, arms, host, focusRoom]);
 
   // the way out has focus from the moment you are in, not once the gpu is done
   useEffect(() => {
@@ -1059,16 +1352,31 @@ function RoomScene({
         e.preventDefault();
         return;
       }
+      // these two are held down to go on turning
+      if (arms?.kind === "thing" && (k === "[" || k === "]")) {
+        hands.current?.turn(k === "[" ? NOTCH : -NOTCH);
+        e.preventDefault();
+        return;
+      }
       // held down, the rest of these would open and shut like a door in the wind
       if (e.repeat) return;
+      if (k === "r") {
+        e.preventDefault();
+        if (theatre || capsule || adding || arms) return;
+        // with a piece in your hands it is that one that is to go somewhere else
+        if (inHand && !inHand.going) pickUpPiece(inHand.entry, inHand.from);
+        else setArranging((on) => !on);
+        return;
+      }
       if (k === "e" || k === "enter") {
-        if (opened === null && !theatre && !capsule && !adding) activate(L.aim);
+        // just after something was put back nothing has been looked at yet: a press looks for itself
+        if (opened === null && !theatre && !capsule && !adding) activate(L.aim ?? pickRef.current?.(L.pointer?.x ?? 0, L.pointer?.y ?? 0) ?? null);
         e.preventDefault();
         return;
       }
       if (k === "t") {
         e.preventDefault();
-        if (channels.length === 0) return;
+        if (channels.length === 0 || arms) return;
         setTvOn(true);
         setTheatre((on) => !on);
         return;
@@ -1093,6 +1401,7 @@ function RoomScene({
         // the Esc that let go of mouse look is not a request to leave the room
         if (performance.now() - releasedAt.current < 400) return;
         if (adding) setAdding(null);
+        else if (arms) letGo();
         else if (capsule) setCapsule(false);
         else if (theatre) setTheatre(false);
         else if (opened !== null) putBack();
@@ -1100,7 +1409,9 @@ function RoomScene({
           releasedAt.current = performance.now();
           document.exitPointerLock();
         }
-        else onLeave();
+        else if (arranging) setArranging(false);
+        // pressed twice while a piece is on its way back: that was about the piece, and not the way out
+        else if (!inHand) onLeave();
       }
     };
     const up = (e: KeyboardEvent) => {
@@ -1135,7 +1446,55 @@ function RoomScene({
       document.removeEventListener("keyup", up);
       window.removeEventListener("blur", blur);
     };
-  }, [activate, adding, capsule, channels.length, goTo, onLeave, opened, places, putBack, theatre, toggleStills, tune]);
+  }, [
+    activate, adding, arms, arranging, capsule, channels.length, goTo, inHand, letGo, onLeave, opened, pickUpPiece, places, putBack, theatre,
+    toggleStills, tune,
+  ]);
+
+  /* A link pasted anywhere in the room is something to add, the same as on the
+     page. Whatever was in their hands is put back first: they have only two. */
+  useEffect(() => {
+    const paste = (e: ClipboardEvent) => {
+      if (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]")) return;
+      const text = e.clipboardData?.getData("text") ?? "";
+      const url = addressIn(text);
+      if (adding || !/https?:\/\//i.test(text) || !linkSchema.safeParse(url).success) return;
+      letGo();
+      if (opened !== null) putBack();
+      setCapsule(false);
+      setTheatre(false);
+      setAdding({ to: null, from: { url } });
+    };
+    document.addEventListener("paste", paste);
+    return () => document.removeEventListener("paste", paste);
+  }, [adding, letGo, opened, putBack]);
+
+  /* The same for whoever is listening. Pointed about with, a thing fits and
+     does not fit several times a second: it is said once it has stopped. */
+  const holding = arms ? (arms.kind === "piece" ? arms.entry.work.title : arms.label) : null;
+  const fitting = verdict?.says;
+  const [aloud, setAloud] = useState("");
+  useEffect(() => {
+    const words = holding ? (fitting ? `${holding}: ${fitting}.` : `you have ${holding}.`) : (said?.words ?? "");
+    if (!words) return;
+    const settled = window.setTimeout(() => setAloud(words), holding && fitting ? 500 : 0);
+    return () => window.clearTimeout(settled);
+  }, [holding, fitting, said]);
+
+  // what has just happened is said for a moment, and not for the rest of the evening
+  useEffect(() => {
+    if (!said) return;
+    const quiet = window.setTimeout(() => setSaid(null), SAYING);
+    return () => window.clearTimeout(quiet);
+  }, [said]);
+  // and if nothing came of what was left for the next room to have in it, it goes
+  useEffect(() => {
+    // nor does a button go on turning what is not there any more, with the finger that was on it
+    window.clearTimeout(turningRef.current);
+    if (arms) return;
+    const tidy = window.setTimeout(() => hands.current?.tidy(), 3000);
+    return () => window.clearTimeout(tidy);
+  }, [arms]);
 
   /* ---------- the mouse ----------
      The mouse works the way it does on any page: point at something and it
@@ -1196,6 +1555,8 @@ function RoomScene({
         root.setPointerCapture?.(e.pointerId);
       }
       if (!dragged) return;
+      // a finger that looks round is not pointing at anything: what it carries goes with the middle of the view
+      if (e.pointerType !== "mouse") L.pointer = null;
       L.glide = null;
       L.yaw += (e.clientX - px) * 0.22;
       L.pitch = clamp(L.pitch - (e.clientY - py) * 0.16);
@@ -1209,6 +1570,8 @@ function RoomScene({
       root.classList.remove(styles.dragging!);
     };
     const leave = () => {
+      // gone to press a button about what they are carrying: that stays where they had it
+      if (armsRef.current) return;
       L.pointer = null;
       root.classList.remove(styles.over!);
     };
@@ -1220,11 +1583,29 @@ function RoomScene({
       // what stands in for the room when it cannot be drawn has buttons of its own
       if (dragged || !(e.target instanceof HTMLCanvasElement)) return;
       const at = ndc(e);
-      activate(pickRef.current?.(at.x, at.y) ?? (touch.current ? L.aim : null));
+      if (armsRef.current) {
+        L.pointer = at;
+        if (touch.current) hands.current?.exactly();
+      }
+      activate(armsRef.current ? null : pickRef.current?.(at.x, at.y) ?? (touch.current ? L.aim : null));
+    };
+
+    /* A wheel turns what they are carrying, a notch at a time. A trackpad says
+       the same thing in crumbs, which are saved up until there is a notch of them. */
+    let wound = 0;
+    const wheel = (e: WheelEvent) => {
+      if (armsRef.current?.kind !== "thing") return;
+      e.preventDefault();
+      wound += e.deltaY * (e.deltaMode ? 30 : 1);
+      while (Math.abs(wound) >= 60) {
+        hands.current?.turn(wound > 0 ? -NOTCH : NOTCH);
+        wound = Math.abs(wound) >= 90 ? 0 : wound - Math.sign(wound) * 60;
+      }
     };
 
     document.addEventListener("mousemove", lookLocked);
     document.addEventListener("pointerlockchange", onLock);
+    root.addEventListener("wheel", wheel, { passive: false });
     root.addEventListener("pointerdown", pointerDown);
     root.addEventListener("pointermove", pointerMove);
     root.addEventListener("pointerup", pointerUp);
@@ -1240,6 +1621,7 @@ function RoomScene({
       root.removeEventListener("pointercancel", pointerUp);
       root.removeEventListener("pointerleave", leave);
       root.removeEventListener("click", click);
+      root.removeEventListener("wheel", wheel);
       if (document.pointerLockElement === root) document.exitPointerLock();
     };
   }, [activate]);
@@ -1291,10 +1673,11 @@ function RoomScene({
       }
       if (nubRef.current) nubRef.current.style.transform = `translate(${dx}px,${dy}px)`;
       live.current.glide = null; // your own feet win over a walk you asked for
+      live.current.pointer = null;
       live.current.stick = { x: dx / 44, y: -dy / 44 };
   };
   // however the thumb goes — lifted, or taken by a swipe home or a call — you stop
-  const letGo = () => {
+  const thumbOff = () => {
     live.current.stick = { x: 0, y: 0 };
     if (nubRef.current) nubRef.current.style.transform = "";
   };
@@ -1306,9 +1689,44 @@ function RoomScene({
     onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
       if (e.currentTarget.hasPointerCapture(e.pointerId)) push(e);
     },
-    onPointerUp: letGo,
-    onPointerCancel: letGo,
-    onLostPointerCapture: letGo,
+    onPointerUp: thumbOff,
+    onPointerCancel: thumbOff,
+    onLostPointerCapture: thumbOff,
+  };
+
+  /* What is in their arms, what letting go would do, or why it cannot go there.
+     Not on the piece's own paper: one that changed me would be saying no in red. */
+  const carried = arms ? (
+    <div className={`${styles.aimLabel} ${styles.carried} ${styles.plate}`} data-fits={verdict?.ok}>
+      <b>{typeset(arms.kind === "piece" ? arms.entry.work.title : arms.label)}</b>
+      <small>
+        {verdict?.ok ? (
+          <>
+            <kbd>{coarse ? "tap" : live.current.pointer ? "click" : "e"}</kbd> {verdict.says}
+          </>
+        ) : (
+          `${verdict?.says ?? "hold on"}.`
+        )}
+      </small>
+      {arms.kind === "piece" && !verdict?.ok ? <small>point at a shelf, a table, the floor or a wall.</small> : null}
+    </div>
+  ) : null;
+  const leaving = arms?.kind === "thing" ? "leave it where it was" : arms?.index === null ? "put it on its shelf" : "put it back";
+  /** a notch when it is pressed, and then on and on while it is held */
+  const turning = (by: number) => {
+    const on = () => {
+      hands.current?.turn(by);
+      turningRef.current = window.setTimeout(on, 90);
+    };
+    return {
+      onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        hands.current?.turn(by);
+        turningRef.current = window.setTimeout(on, 380);
+      },
+      onLostPointerCapture: () => window.clearTimeout(turningRef.current),
+      onClick: (e: React.MouseEvent) => void (e.detail === 0 && hands.current?.turn(by)),
+    };
   };
 
   /** a card in your hands or the big screen up: what is behind is out of reach */
@@ -1319,7 +1737,7 @@ function RoomScene({
   const naming = `${styles.aimLabel} ${aimLabel?.weight ? paperOf(aimLabel.weight) : styles.plate}`;
   /** what names a thing, and says what pressing does. keyed, so that it is a new card for each new thing */
   const named =
-    !aimLabel || covered || !inside ? null : coarse ? (
+    !aimLabel || covered || !inside || arms ? null : coarse ? (
       // on touch the card is the button: there is no key to press
       <button key={aimLabel.title} className={naming} onClick={() => activate(live.current.aim)}>
         <b>{typeset(aimLabel.title)}</b>
@@ -1346,6 +1764,8 @@ function RoomScene({
       >
         {/* a canvas whose graphics were lost may never draw again: each attempt has its own */}
         <canvas key={attempt} ref={canvasRef} className={styles.canvas} />
+        {/* the last picture of it, over it while it is built again with one more thing in it */}
+        <canvas ref={pictureRef} className={styles.picture} aria-hidden="true" />
         {gl === "failed" ? (
           <div className={styles.noGl}>
             <p>this browser would not draw the room.</p>
@@ -1382,7 +1802,8 @@ function RoomScene({
       {inside ? (
         <>
           <div className={styles.vign} />
-          {covered ? null : <div className={`${styles.retic} ${aimLabel ? styles.reticHot : ""}`} />}
+          {/* a thing in your arms is its own mark: it is where it is going */}
+          {covered || arms?.kind === "thing" ? null : <div className={`${styles.retic} ${aimLabel ? styles.reticHot : ""}`} />}
         </>
       ) : null}
       {/* the darkroom: how far the print has come */}
@@ -1396,6 +1817,12 @@ function RoomScene({
           />
         </div>
       ) : null}
+
+      {/* what has just happened, over the room for a moment */}
+      {said && !covered ? <p className={styles.said}>{said.words}</p> : null}
+      <p className="sr-only" aria-live="polite">
+        {aloud}
+      </p>
 
       {/* what you are looking at, named beside it */}
       {named && (!coarse || low) ? (
@@ -1467,7 +1894,7 @@ function RoomScene({
             </div>
           ) : null}
           {/* under the other thumb, where there is the height for it */}
-          {coarse && !low ? named : null}
+          {carried ?? (coarse && !low ? named : null)}
         </div>
 
         <div ref={footRef} className={`${styles.board} ${styles.hudBot}`}>
@@ -1480,82 +1907,129 @@ function RoomScene({
               <button aria-label="step right" title="step right (d)" {...hold("d")}><Arrow way="right" /></button>
             </div>
           )}
-          <div className={styles.group} role="group" aria-label="the television">
-            <button
-              onClick={() => {
-                setTvOn(true);
-                setTheatre(true);
-              }}
-              disabled={channels.length === 0}
-              title={channels.length ? "watch full size (t)" : "nothing on this canon plays on a screen"}
-            >
-              <span>
-                <span className={styles.whole}>sit down and </span>watch
-              </span>
-            </button>
-            <button
-              onClick={() => setTvOn((on) => !on)}
-              disabled={channels.length === 0}
-              title={channels.length ? "the set in the room" : "nothing on this canon plays on a screen"}
-            >
-              <span className={styles.whole}>turn the set {tvOn ? "off" : "on"}</span>
-              <span className={styles.brief} aria-hidden="true">
-                set: {tvOn ? "on" : "off"}
-              </span>
-            </button>
-          </div>
-          {/* what is on, when something is; otherwise where you are, which the top board shows */}
-          <div className={playing ? styles.tuner : "sr-only"} role="group" aria-label="the channel">
-            {playing ? (
-              <button onClick={() => tune(-1)} aria-label="previous channel" title="previous channel ([)">
-                <Arrow way="left" />
+          {/* what there is to do about what is in your arms, and nothing else while it is */}
+          {arms ? (
+            <div className={`${styles.group} ${styles.doing}`} role="group" aria-label="what is in your arms">
+              {arms.kind === "thing" ? (
+                <>
+                  <button aria-label="turn it to the left" title="turn it to the left ([)" {...turning(NOTCH)}>
+                    <Turn way="left" />
+                    {coarse ? null : <kbd aria-hidden="true">[</kbd>}
+                  </button>
+                  <button aria-label="turn it to the right" title="turn it to the right (])" {...turning(-NOTCH)}>
+                    <Turn way="right" />
+                    {coarse ? null : <kbd aria-hidden="true">]</kbd>}
+                  </button>
+                </>
+              ) : null}
+              <button onClick={letGo}>
+                <span className={styles.whole}>{leaving}</span>
+                <span className={styles.brief} aria-hidden="true">{arms.kind === "piece" && arms.index === null ? "shelve it" : "leave it"}</span>
+                {coarse ? null : <kbd>esc</kbd>}
               </button>
-            ) : null}
-            <span className={styles.now}>
-              {playing ? `${channelLabel(channel)} ${playing.title}` : (at ?? `${displayName}'s ${place.noun}`)}
-            </span>
-            {playing ? (
-              <>
-                <button onClick={() => tune(1)} aria-label="next channel" title="next channel (])">
-                  <Arrow way="right" />
+              <button className={styles.down} onClick={putDownThere} aria-disabled={verdict?.ok ? undefined : true}>
+                put it down
+                {coarse ? null : <kbd>e</kbd>}
+              </button>
+            </div>
+          ) : arranging ? (
+            <div className={`${styles.group} ${styles.doing}`} role="group" aria-label="rearranging the room">
+              <span className={styles.asks}>pick something up.</span>
+              {kept.before ? (
+                <button onClick={() => keep(kept.before!, "it is how you had it.")}>how you had it</button>
+              ) : (
+                <button onClick={() => keep(NOTHING_MOVED, "everything is where it came.", kept.now)} disabled={isAsItCame(kept.now)}>
+                  put it all back
                 </button>
-                <button onClick={() => setMuted((m) => !m)} title="mute (m)">
-                  {muted ? "unmute" : "mute"}
+              )}
+              <button className={styles.down} onClick={() => setArranging(false)}>
+                done
+                {coarse ? null : <kbd>esc</kbd>}
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className={styles.group} role="group" aria-label="the television">
+                <button
+                  onClick={() => {
+                    setTvOn(true);
+                    setTheatre(true);
+                  }}
+                  disabled={channels.length === 0}
+                  title={channels.length ? "watch full size (t)" : "nothing on this canon plays on a screen"}
+                >
+                  <span>
+                    <span className={styles.whole}>sit down and </span>watch
+                  </span>
                 </button>
-              </>
-            ) : null}
-          </div>
-          <div className={`${styles.group} ${styles.switches}`} role="group" aria-label="how the room behaves">
-            {coarse ? null : (
-              <button
-                onClick={() =>
-                  captured ? document.exitPointerLock() : rootRef.current?.requestPointerLock?.()
-                }
-                title="mouse look: the pointer turns your head until you press esc (l)"
-                aria-pressed={captured}
-              >
-                <Switch on={captured}>mouse look:</Switch>
-              </button>
-            )}
-            {/* a phone would spend its battery on it: the tracer is for machines on a desk */}
-            {coarse ? null : (
-              <button
-                onClick={toggleStills}
-                title="stand still for a moment and the room is path traced: real light, bounced round the room (p)"
-                aria-pressed={stills}
-              >
-                <Switch on={stills}>ray tracing:</Switch>
-              </button>
-            )}
-            <button onClick={toggleSound} title="room sound: footsteps, not a soundtrack" aria-pressed={audible}>
-              <Switch on={audible}>sound:</Switch>
-            </button>
-            <button onClick={onBrowseList}>
-              <span>
-                <span className={styles.whole}>read it as a </span>list
-              </span>
-            </button>
-          </div>
+                <button
+                  onClick={() => setTvOn((on) => !on)}
+                  disabled={channels.length === 0}
+                  title={channels.length ? "the set in the room" : "nothing on this canon plays on a screen"}
+                >
+                  <span className={styles.whole}>turn the set {tvOn ? "off" : "on"}</span>
+                  <span className={styles.brief} aria-hidden="true">
+                    set: {tvOn ? "on" : "off"}
+                  </span>
+                </button>
+              </div>
+              {/* what is on, when something is; otherwise where you are, which the top board shows */}
+              <div className={playing ? styles.tuner : "sr-only"} role="group" aria-label="the channel">
+                {playing ? (
+                  <button onClick={() => tune(-1)} aria-label="previous channel" title="previous channel ([)">
+                    <Arrow way="left" />
+                  </button>
+                ) : null}
+                <span className={styles.now}>
+                  {playing ? `${channelLabel(channel)} ${playing.title}` : (at ?? `${displayName}'s ${place.noun}`)}
+                </span>
+                {playing ? (
+                  <>
+                    <button onClick={() => tune(1)} aria-label="next channel" title="next channel (])">
+                      <Arrow way="right" />
+                    </button>
+                    <button onClick={() => setMuted((m) => !m)} title="mute (m)">
+                      {muted ? "unmute" : "mute"}
+                    </button>
+                  </>
+                ) : null}
+              </div>
+              <div className={`${styles.group} ${styles.switches}`} role="group" aria-label="how the room behaves">
+                <button onClick={() => setArranging(true)} title="pick things up and put them somewhere else (r)">
+                  rearrange
+                </button>
+                {coarse ? null : (
+                  <button
+                    onClick={() =>
+                      captured ? document.exitPointerLock() : rootRef.current?.requestPointerLock?.()
+                    }
+                    title="mouse look: the pointer turns your head until you press esc (l)"
+                    aria-pressed={captured}
+                  >
+                    <Switch on={captured}>mouse look:</Switch>
+                  </button>
+                )}
+                {/* a phone would spend its battery on it: the tracer is for machines on a desk */}
+                {coarse ? null : (
+                  <button
+                    onClick={toggleStills}
+                    title="stand still for a moment and the room is path traced: real light, bounced round the room (p)"
+                    aria-pressed={stills}
+                  >
+                    <Switch on={stills}>ray tracing:</Switch>
+                  </button>
+                )}
+                <button onClick={toggleSound} title="room sound: footsteps, not a soundtrack" aria-pressed={audible}>
+                  <Switch on={audible}>sound:</Switch>
+                </button>
+                <button onClick={onBrowseList}>
+                  <span>
+                    <span className={styles.whole}>read it as a </span>list
+                  </span>
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -1589,8 +2063,20 @@ function RoomScene({
           tone="room"
           {...(adding.to ? { accepts: adding.to } : {})}
           shelfNames={place.shelves}
-          onSave={onAdd}
-          onClose={() => setAdding(null)}
+          from={adding.from}
+          onSave={(link, another) => {
+            const entry = onAdd(link);
+            // one of several goes on its shelf. the last of them, or the only one, is in their arms
+            if (entry && !another) {
+              const name = pieceNames([...given.map((e) => e.work.url), entry.work.url]).pop()!;
+              pickUp({ kind: "piece", entry, name, index: null, from: null, own: true });
+            }
+            return entry !== null;
+          }}
+          onClose={() => {
+            setAdding(null);
+            focusRoom();
+          }}
         />
       ) : null}
 
@@ -1621,6 +2107,7 @@ function RoomScene({
           region={region}
           stage={theStage}
           going={inHand.going}
+          onMove={() => pickUpPiece(inHand.entry, inHand.from)}
           onPutBack={putBack}
           onBack={isBack}
         />

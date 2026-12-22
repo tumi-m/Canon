@@ -1,12 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 
+/** the dark with the door in it */
+const curtain = (page: Page) => page.locator("[data-canon-room] [role=status]");
+
 const openRoom = async (page: Page) => {
   await page.goto("/tumelo");
   await page.getByRole("button", { name: "step into the room" }).click();
   await expect(page.getByRole("button", { name: "let yourself out" })).toBeVisible();
   // the curtain is up until the first frame has been drawn, and software gl
   // under parallel workers takes seconds to build what it is drawn with
-  await expect(page.locator("[data-canon-room] [role=status]")).toHaveCount(0, { timeout: 60_000 });
+  await expect(curtain(page)).toHaveCount(0, { timeout: 60_000 });
   await expect
     .poll(() => page.evaluate(() => (document.querySelector("canvas")?.width ?? 0) > 0))
     .toBe(true);
@@ -75,10 +78,8 @@ test.describe("the room", () => {
     await openRoom(page);
     // walked to from the list: steering at it was the only way, and a slow
     // frame could turn you straight past it
-    await page
-      .getByRole("navigation", { name: "places in the room" })
-      .getByRole("button", { name: /the capsule/ })
-      .click();
+    await page.getByLabel("walk to").hover();
+    await page.getByLabel("walk to").selectOption("the capsule");
     await expect(page.locator("[class*=aimLabel]")).toContainText("the capsule", { timeout: 20_000 });
     await page.keyboard.press("e");
     const card = page.getByRole("dialog", { name: "the capsule" });
@@ -107,6 +108,8 @@ test.describe("the room", () => {
   });
 
   test("walks you to a shelf you pick from the list, or by its number", async ({ page }) => {
+    // the list is laid out along the top where there is the width for it, and shut up in a box where there is not
+    await page.setViewportSize({ width: 1440, height: 810 });
     await openRoom(page);
     const badge = page.locator("[class*=now]");
     const shelves = page.getByRole("navigation", { name: "places in the room" });
@@ -233,7 +236,8 @@ test.describe("walking to a place on the list", () => {
   test("the set leaves you somewhere you can walk away from", async ({ page }) => {
     // it used to stand you between the sofa and the table, held by both
     await openRoom(page);
-    await page.getByRole("button", { name: /^the set/ }).click();
+    await page.getByLabel("walk to").hover();
+    await page.getByLabel("walk to").selectOption("the set");
     await expect(page.locator("[class*=aimLabel]")).toContainText("sit down and watch", { timeout: 20_000 });
     await page.keyboard.down("s");
     await page.keyboard.down("d");
@@ -260,8 +264,8 @@ test.describe("the graphics being taken away", () => {
       lose.loseContext();
       setTimeout(() => lose.restoreContext(), 500);
     });
-    await expect(page.locator("[data-canon-room] [role=status]")).toHaveCount(1);
-    await expect(page.locator("[data-canon-room] [role=status]")).toHaveCount(0, { timeout: 60_000 });
+    await expect(curtain(page)).toHaveCount(1);
+    await expect(curtain(page)).toHaveCount(0, { timeout: 60_000 });
     await expect(page.getByText("would not draw the room")).toHaveCount(0);
     await walkUntilAimed(page);
   });
@@ -345,7 +349,8 @@ test.describe("watching and leaving", () => {
     await page.getByLabel("where you keep it").selectOption("vault");
     await expect(page.locator("[data-venue=vault]")).toHaveCount(1);
     // the shelves are renamed in the vocabulary of the building
-    await expect(page.getByText("sealed").first()).toBeVisible();
+    await expect(page.getByLabel("walk to")).toBeVisible();
+    await expect(page.getByLabel("walk to")).toContainText("sealed");
   });
 
   test("unmuting changes the sound, not the video", async ({ page }) => {
@@ -515,5 +520,235 @@ test.describe("on a touch screen", () => {
     expect(label!.x + label!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
     await caption.tap();
     await expect(page.getByRole("dialog")).toBeVisible();
+  });
+});
+
+/* ---------- arranging it ---------- */
+
+const card = (page: Page) => page.locator("[class*=aimLabel]");
+const inArms = (page: Page) => page.getByRole("group", { name: "what is in your arms" });
+/** what this browser has kept of the den, by what was moved in it */
+const moved = (page: Page) =>
+  page.evaluate(() => {
+    const kept = JSON.parse(localStorage.getItem("canon:room:tumelo:den") ?? "{}") as { furniture?: object; pieces?: object };
+    return { furniture: kept.furniture ?? {}, pieces: kept.pieces ?? {} } as {
+      furniture: Record<string, { x: number; z: number; rot: number }>;
+      pieces: Record<string, { mount: string; on?: string; x: number; z: number }>;
+    };
+  });
+/** walk to one of the places in the room, and stop */
+const walkTo = async (page: Page, name: string, number: string) => {
+  await page.keyboard.press(number);
+  await expect(page.locator("[class*=now]")).toHaveText(name, { timeout: 20_000 });
+};
+const add = async (page: Page, title: string, url = "https://example.com/added-in-the-room") => {
+  const form = page.getByRole("dialog", { name: "add something to the shelves" });
+  await form.getByLabel("paste a link,").fill(url);
+  await form.getByLabel("what it is called").fill(title);
+  await form.getByLabel("and say why.").fill("because it belongs in here.");
+  await form.getByRole("radio").nth(1).check({ force: true });
+  await form.getByRole("button", { name: "put it in the room" }).click();
+  await expect(form).toHaveCount(0);
+};
+/** look about, from the middle of the view, until the room says something */
+const lookUntil = async (page: Page, key: string, says: RegExp) => {
+  await expect(async () => {
+    await page.keyboard.press(key, { delay: 60 });
+    await page.evaluate(async () => {
+      for (let i = 0; i < 4; i++) await new Promise((next) => requestAnimationFrame(next));
+    });
+    await expect(card(page)).toContainText(says, { timeout: 300 });
+  }).toPass({ timeout: 90_000 });
+};
+
+test.describe("arranging the room", () => {
+  test("something added in the room is in your arms, goes where you put it, and is there when you come back", async ({ page }) => {
+    await openRoom(page);
+    await walkTo(page, "played to death", "2");
+    await page.keyboard.press("8");
+    await expect(card(page)).toContainText("the noticeboard", { timeout: 20_000 });
+    await page.keyboard.press("e");
+    await add(page, "a thing of mine");
+    // no curtain: the room is still there, and it is out in front of you
+    await expect(curtain(page)).toHaveCount(0);
+    await expect(inArms(page)).toBeVisible();
+    await expect(card(page)).toContainText("a thing of mine");
+
+    await lookUntil(page, "ArrowDown", /stand it here/);
+    await page.keyboard.press("e");
+    await expect(inArms(page)).toHaveCount(0);
+    await expect(page.getByText(/it is on the floor\. it is kept in this browser\./).first()).toBeVisible();
+    const place = (await moved(page)).pieces["https://example.com/added-in-the-room"];
+    expect(place?.mount).toBe("stand");
+    await expect(curtain(page)).toHaveCount(0);
+
+    await page.getByRole("button", { name: "let yourself out" }).click();
+    await openRoom(page);
+    expect((await moved(page)).pieces["https://example.com/added-in-the-room"]).toEqual(place);
+    // and it is in the room, and not only in what is kept: it can be walked up to and picked up again
+    await page.keyboard.press("8");
+    await expect(page.locator("[class*=now]")).toHaveText("the noticeboard", { timeout: 20_000 });
+    await lookUntil(page, "ArrowDown", /a thing of mine/);
+  });
+
+  test("a pasted link opens the form, and esc puts what came of it on its shelf", async ({ page }) => {
+    await openRoom(page);
+    await page.evaluate(() => {
+      const data = new DataTransfer();
+      data.setData("text/plain", "have you seen this? https://example.com/pasted");
+      document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
+    });
+    const form = page.getByRole("dialog", { name: "add something to the shelves" });
+    await expect(form.getByLabel("paste a link,")).toHaveValue("https://example.com/pasted");
+    await add(page, "pasted in", "https://example.com/pasted");
+    await expect(inArms(page).getByRole("button", { name: /put it on its shelf/ })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(inArms(page)).toHaveCount(0);
+    // still in the room, with nothing moved in it, and the piece kept
+    await expect(page.locator("[data-canon-room]")).toHaveCount(1);
+    expect((await moved(page)).pieces).toEqual({});
+    expect(await page.evaluate(() => localStorage.getItem("canon:drafts:tumelo"))).toContain("pasted in");
+  });
+
+  test("one of yours goes on whichever shelf you put it on, and that is what it says about it", async ({ page }) => {
+    await openRoom(page);
+    await page.evaluate(() => {
+      const data = new DataTransfer();
+      data.setData("text/plain", "https://example.com/changed-its-mind");
+      document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
+    });
+    await add(page, "changed its mind", "https://example.com/changed-its-mind");
+    const weight = () =>
+      page.evaluate(() => (JSON.parse(localStorage.getItem("canon:drafts:tumelo")!) as { weight: number }[]).map((d) => d.weight));
+    expect(await weight()).toEqual([2]);
+
+    await page.keyboard.press("1");
+    await expect(card(page)).toContainText("put it on the ones that changed me", { timeout: 20_000 });
+    await page.keyboard.press("e");
+    await expect(inArms(page)).toHaveCount(0);
+    expect(await weight()).toEqual([3]);
+    await expect(page.getByText("it is on the ones that changed me.").first()).toBeVisible();
+    // on the shelf, and nowhere else in the room, with no curtain in between
+    expect((await moved(page)).pieces).toEqual({});
+    await expect(curtain(page)).toHaveCount(0);
+    // six do not go in a row there, so it is at the end of the lower of two
+    const view = page.viewportSize()!;
+    await page.mouse.move(view.width / 2 + 145, view.height / 2 + 110);
+    await expect(card(page)).toContainText("changed its mind", { timeout: 60_000 });
+  });
+
+  test("furniture can be moved by the keyboard alone, turned, and is there when you come back", async ({ page }) => {
+    await openRoom(page);
+    await walkTo(page, "the capsule", "7");
+    await page.keyboard.press("r");
+    await expect(page.getByRole("group", { name: "rearranging the room" })).toBeVisible();
+    await expect(card(page)).toContainText("pick it up", { timeout: 20_000 });
+    await expect(card(page)).toContainText("the capsule");
+    await page.keyboard.press("e");
+    await expect(inArms(page)).toBeVisible();
+
+    // back with it, away from the wall, and round
+    await page.keyboard.down("s");
+    await page.waitForTimeout(1200);
+    await page.keyboard.up("s");
+    await page.keyboard.press("]");
+    await page.keyboard.press("]");
+    await expect(card(page)).toContainText("put it down", { timeout: 20_000 });
+    await page.keyboard.press("e");
+    await expect(inArms(page)).toHaveCount(0);
+    const stood = (await moved(page)).furniture["capsule"]!;
+    expect(stood).toBeTruthy();
+
+    // one esc leaves off rearranging, and only the next leaves the room
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("group", { name: "rearranging the room" })).toHaveCount(0);
+    await expect(page.locator("[data-canon-room]")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-canon-room]")).toHaveCount(0);
+
+    await openRoom(page);
+    // where it is walked to is where it is now
+    await page.keyboard.press("7");
+    await expect(card(page)).toContainText("the capsule", { timeout: 20_000 });
+    expect((await moved(page)).furniture["capsule"]).toEqual(stood);
+  });
+
+  test("a thing will not go where it does not fit, and says why; esc puts it back", async ({ page }) => {
+    await openRoom(page);
+    await walkTo(page, "the capsule", "7");
+    await page.keyboard.press("r");
+    await expect(card(page)).toContainText("pick it up", { timeout: 20_000 });
+    await page.keyboard.press("e");
+    // round to the bookcase beside it, with it still in your arms
+    await lookUntil(page, "ArrowRight", /there is a bookcase there|nobody could get to|it would hide/);
+    await expect(inArms(page).getByRole("button", { name: /put it down/ })).toHaveAttribute("aria-disabled", "true");
+    await page.keyboard.press("e");
+    await expect(inArms(page)).toBeVisible();
+    expect((await moved(page)).furniture).toEqual({});
+    await page.keyboard.press("Escape");
+    await expect(inArms(page)).toHaveCount(0);
+    await expect(page.getByText("the capsule is back where it was.").first()).toBeVisible();
+    expect((await moved(page)).furniture).toEqual({});
+  });
+
+  test("a piece moved from the sleeve, and then everything put back, and back again", async ({ page }) => {
+    await openRoom(page);
+    await walkTo(page, "the fireplace", "5");
+    await expect(card(page)).toContainText("making of gta 1, 1996");
+    await page.keyboard.press("e");
+    await page.getByRole("dialog").getByRole("button", { name: "put it somewhere else" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(inArms(page)).toBeVisible();
+    // the frame it came out of would have it back; the floor is somewhere else
+    await lookUntil(page, "ArrowDown", /stand it here/);
+    await page.keyboard.press("e");
+    await expect(inArms(page)).toHaveCount(0);
+    const had = await moved(page);
+    expect(Object.keys(had.pieces)).toEqual(["https://www.youtube.com/watch?v=7vWSi44ZTSw"]);
+
+    await page.keyboard.press("r");
+    await page.getByRole("button", { name: "put it all back" }).click();
+    expect((await moved(page)).pieces).toEqual({});
+    await page.getByRole("button", { name: "how you had it" }).click();
+    expect(await moved(page)).toEqual(had);
+  });
+
+  test("somebody else's piece goes back on its own shelf and on no other", async ({ page }) => {
+    await openRoom(page);
+    await walkTo(page, "the ones that changed me", "1");
+    await page.keyboard.press("r");
+    await expect(card(page)).toContainText("pick it up", { timeout: 20_000 });
+    await page.keyboard.press("e");
+    await expect(card(page)).toContainText("put it back on the ones that changed me", { timeout: 20_000 });
+    await page.keyboard.press("3");
+    await expect(card(page)).toContainText("only tumelo can put it there", { timeout: 20_000 });
+    await page.keyboard.press("e");
+    await expect(inArms(page)).toBeVisible();
+  });
+});
+
+test.describe("arranging it by touch", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("tap a thing, turn it, put it down, and it is kept", async ({ page }) => {
+    await openRoom(page);
+    await page.getByLabel("walk to").selectOption("the capsule");
+    await expect(card(page)).toContainText("the capsule", { timeout: 20_000 });
+    await page.getByRole("button", { name: "rearrange" }).tap();
+    await expect(card(page)).toContainText("pick it up", { timeout: 20_000 });
+    await card(page).tap();
+    await expect(inArms(page)).toBeVisible();
+
+    // the buttons are clear of the pad and of the card
+    const boxes = await Promise.all([page.locator("[class*=stick]"), card(page), inArms(page)].map((it) => it.boundingBox()));
+    for (const [i, a] of boxes.entries())
+      for (const b of boxes.slice(i + 1))
+        expect(a!.x + a!.width <= b!.x + 1 || b!.x + b!.width <= a!.x + 1 || a!.y + a!.height <= b!.y + 1 || b!.y + b!.height <= a!.y + 1).toBe(true);
+
+    await page.getByRole("button", { name: "turn it to the left" }).tap();
+    await expect(card(page)).toContainText("put it down", { timeout: 20_000 });
+    await page.getByRole("button", { name: "put it down" }).tap();
+    await expect(inArms(page)).toHaveCount(0);
+    expect((await moved(page)).furniture["capsule"]).toBeTruthy();
   });
 });

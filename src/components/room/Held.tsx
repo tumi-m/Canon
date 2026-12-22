@@ -235,6 +235,7 @@ export default function Held({
   region,
   stage,
   going,
+  onMove,
   onPutBack,
   onBack,
 }: {
@@ -246,6 +247,8 @@ export default function Held({
   stage: () => Stage | null;
   /** on its way back to the shelf */
   going: boolean;
+  /** it is to go somewhere else in the room, and they are going to say where */
+  onMove: () => void;
   onPutBack: () => void;
   /** it is on the shelf again */
   onBack: () => void;
@@ -408,10 +411,17 @@ export default function Held({
       <div className={styles.beside}>
         {isDraft(entry) ? <p className={styles.draft}>a draft. it is on this device and nowhere else.</p> : null}
         <Watch work={entry.work} region={region} />
-        <button className={styles.quiet} onClick={onPutBack} autoFocus>
-          put it back
-          <kbd>esc</kbd>
-        </button>
+        {/* the two things you can do with it that are about the room and not about it */}
+        <div className={styles.pairOff}>
+          <button className={styles.quiet} onClick={onMove}>
+            put it somewhere else
+            <kbd>r</kbd>
+          </button>
+          <button className={styles.quiet} onClick={onPutBack} autoFocus>
+            put it back
+            <kbd>esc</kbd>
+          </button>
+        </div>
       </div>
     </div>
   );

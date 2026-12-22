@@ -161,6 +161,18 @@ export function moved(entries: readonly Entry[], work: string, to: number): stri
 }
 
 /**
+ * How many of its tier go before a piece that has been put down in front of
+ * `before`, or at the end. The first few that changed you are over the fire
+ * and not on the shelf: something put on the shelf has to come after them, or
+ * it would be over the fire by the time you looked up.
+ */
+export function placeInTier(entries: readonly Entry[], piece: Entry, weight: Entry["weight"], before: Entry | null, overTheFire: number): number {
+  const others = entries.filter((e) => e !== piece && e.weight === weight);
+  const at = before ? others.indexOf(before) : -1;
+  return Math.max(at < 0 ? others.length : at, weight === 3 ? Math.min(overTheFire, others.length) : 0);
+}
+
+/**
  * The whole canon in order, once a piece that was taken off is back on it.
  *
  * `then` is how the shelf was when it came off. It goes back beside whatever

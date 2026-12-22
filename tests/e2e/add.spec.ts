@@ -113,15 +113,15 @@ test.describe("adding to a canon", () => {
     await page.getByRole("button", { name: "step into the room" }).click();
     await expect(page.locator("[data-canon-room] [role=status]")).toHaveCount(0, { timeout: 60_000 });
 
-    await page
-      .getByRole("navigation", { name: "places in the room" })
-      .getByRole("button", { name: /the noticeboard/ })
-      .click();
+    // with the mouse on the list, as it would be, and not left over the room pointing at something else
+    await page.getByLabel("walk to").hover();
+    await page.getByLabel("walk to").selectOption("the noticeboard");
     await expect(page.locator("[class*=aimLabel]")).toContainText("the noticeboard", { timeout: 20_000 });
     await page.keyboard.press("e");
 
     const form = await fill(page, "pinned from the room");
-    await form.getByRole("button", { name: "put it on the shelf" }).click();
+    // in the room it is in your arms next, and walking out with it puts it on its shelf
+    await form.getByRole("button", { name: "put it in the room" }).click();
     await expect(form).toHaveCount(0);
     // still in the room, not thrown out to the page
     await expect(page.getByRole("button", { name: "let yourself out" })).toBeVisible();

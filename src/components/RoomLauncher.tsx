@@ -3,13 +3,23 @@
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { changeDraft, entryFromLink, loadDrafts, returnDraft } from "@/lib/drafts";
+import { arriving, placeInTier } from "@/lib/keeping";
 import type { Entry, Region } from "@/lib/schema";
+import type { Filed } from "./room/Room";
 import { DEFAULT_VENUE, VENUES, type VenueId } from "./room/venues";
 import { keepDraft, useDrafts } from "./AddLink";
 import { useKeeping } from "./useKeeping";
 import controls from "./controls.module.css";
 import Doors from "./Doors";
 import styles from "./RoomLauncher.module.css";
+
+/** what a piece goes by between being added in the room and being let go of: the shelf it is on calls it something else, and it is known there by its link */
+const NEW = "new";
+const isNew = ({ work }: Entry) => work.id === NEW || work.id === `draft-${NEW}`;
+
+/** Said on the way out to the list, by somebody who is not there to say it: the door goes in with the shelves, and the list has one of its own. */
+let parting = { words: "", at: 0 };
 
 /** the room's code, fetched once: on the first hover, focus or press */
 const loadRoom = () => import("./room/Room");
@@ -64,6 +74,53 @@ export default function RoomLauncher({
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [venue, setVenue] = useState<VenueId>(DEFAULT_VENUE);
+  useEffect(() => {
+    if (performance.now() - parting.at < 10_000 && parting.words) setNote(parting.words);
+    parting = { words: "", at: 0 };
+  }, []);
+
+  /** a piece that has just been filed on another shelf, and has still to be put in its place along it */
+  const [placing, setPlacing] = useState<{ readonly work: string; readonly filed: Filed } | null>(null);
+  useEffect(() => {
+    if (!placing || !keeping) return;
+    const { work, filed } = placing;
+    const piece = keeping.entries.find((e) => e.work.id === work);
+    // the order of a shelf is asked for once the piece is on it: until then it would be put in order on the one it was on
+    if (piece && filed.says && (piece.weight !== filed.says.weight || piece.highlighted !== filed.says.highlighted)) return;
+    setPlacing(null);
+    if (!piece) return;
+    const before = keeping.entries.find((e) => e.work.id === filed.before?.work.id) ?? null;
+    keeping.move(piece, placeInTier(keeping.entries, piece, piece.weight, before, filed.overTheFire));
+  }, [placing, keeping]);
+
+  /**
+   * Putting a piece on a shelf in the room is saying something about it, and
+   * is kept wherever the rest of what is said about it is: a draft on this
+   * device, and the rest of an owner's canon where their canon is.
+   */
+  const file = (filed: Filed): boolean => {
+    const { entry, says, before, pile, overTheFire } = filed;
+    const draft = loadDrafts(handle).find((d) => d.work.id === entry.work.id || (isNew(entry) && d.work.url === entry.work.url));
+    if (draft) {
+      if (says && !changeDraft(draft, says)) return false;
+      if (pile) return true;
+      const now = loadDrafts(handle);
+      const piece = now.find((d) => d.work.id === draft.work.id);
+      if (!piece) return false;
+      // the drafts are an order of their own, after everything that is in the canon
+      const all = [...entries, ...now];
+      const at = placeInTier(all, piece, piece.weight, all.find((e) => e.work.id === before?.work.id) ?? null, overTheFire);
+      const after = all.filter((e) => e !== piece && e.weight === piece.weight).slice(at);
+      const rest = now.filter((d) => d !== piece);
+      const next = rest.findIndex((d) => after.includes(d));
+      return returnDraft(piece, next < 0 ? rest.length : next);
+    }
+    const kept = keeping?.entries.find((e) => e.work.id === entry.work.id || (isNew(entry) && e.work.url === entry.work.url));
+    if (!keeping || !kept) return false;
+    if (says) keeping.say(kept, says);
+    if (!pile) setPlacing({ work: kept.work.id, filed });
+    return true;
+  };
 
   // the room covers the page, so whatever the page has to say waits until they are out of it
   const stepIn = keeping?.stepIn;
@@ -100,11 +157,15 @@ export default function RoomLauncher({
       {open ? (
         <Room
           entries={shelved}
+          handle={handle}
+          own={!!keeping}
           onAdd={(link) => {
-            if (!keeping) return keepDraft(handle, link);
+            // what it is on the shelves is for them to say. this is the same thing to have in your hands meanwhile
+            if (!keeping) return keepDraft(handle, link) ? entryFromLink(link, NEW) : null;
             keeping.add(link);
-            return true;
+            return { ...arriving(link, 0), work: { ...arriving(link, 0).work, id: NEW } };
           }}
+          onFile={file}
           region={region}
           displayName={displayName}
           venue={venue}
@@ -112,7 +173,8 @@ export default function RoomLauncher({
           onLeave={() => setOpen(false)}
           onBrowseList={() => {
             setOpen(false);
-            setNote("same shelves, read as a list.");
+            parting = { words: "same shelves, read as a list.", at: performance.now() };
+            setNote(parting.words);
             /* it used to close the room onto whichever view was showing — the
                wall, usually — while the note said "read as a list" */
             router.push(listHref, { scroll: false });

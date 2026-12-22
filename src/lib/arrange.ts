@@ -57,6 +57,28 @@ export function pieceKey(url: string): string {
   }
 }
 
+/**
+ * And what each of them goes by, in a room where two have the one address:
+ * something added to a canon that has it already is a piece of its own, and
+ * is not to be moved about in the place of the one that was there. The first
+ * is known by the address, and the second by that and a number. There is no
+ * space in an address, so one is never taken for the other.
+ */
+export function pieceNames(urls: readonly string[]): string[] {
+  const seen = new Map<string, number>();
+  return urls.map((url) => {
+    const name = pieceKey(url);
+    const nth = (seen.get(name) ?? 0) + 1;
+    seen.set(name, nth);
+    return nth === 1 ? name : `${name} ${nth}`;
+  });
+}
+/** The same name, however the address in it was written. */
+export const sameName = (name: string): string => {
+  const nth = / \d+$/.exec(name)?.[0] ?? "";
+  return pieceKey(name.slice(0, name.length - nth.length)) + nth;
+};
+
 /** The furthest anything can be, in the tallest building there is. world.ts has the walls; this only has to know what is nowhere at all. */
 export const WALLS = { side: 1050, back: -1560, front: 760, roof: -900, floor: 290 } as const;
 

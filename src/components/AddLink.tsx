@@ -134,8 +134,8 @@ export function AddLinkForm({
   /** the shelf it starts on, if you were looking at the sign of one. otherwise none is chosen until you choose */
   accepts?: Accepts | null;
   shelfNames?: readonly string[];
-  /** returns false if it could not be kept */
-  onSave: (link: ReturnType<typeof newLinkSchema.parse>) => boolean;
+  /** returns false if it could not be kept. `another` if the form is staying open for one more */
+  onSave: (link: ReturnType<typeof newLinkSchema.parse>, another: boolean) => boolean;
   onClose: () => void;
   /** what is written on it already */
   from?: Partial<NewLink> | undefined;
@@ -280,7 +280,7 @@ export function AddLinkForm({
       window.setTimeout(() => form.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus());
       return;
     }
-    if (!onSave(parsed.data)) {
+    if (!onSave(parsed.data, another)) {
       setErrors({ form: "this browser would not keep it. private browsing, perhaps?" });
       return;
     }
@@ -489,8 +489,9 @@ export function AddLinkForm({
           <WhichPaper value={shelf} onChange={setShelf} names={shelfNames} inRoom={tone === "room"} oneShelf={here} />
           {wrong("form")}
           <div className={styles.actions}>
+            {/* in the room it is in your hands next, and where it goes is up to you */}
             <button type="submit" className={`${controls.press} ${controls.main}`}>
-              put it on the shelf
+              {tone === "room" ? "put it in the room" : "put it on the shelf"}
             </button>
             {keeping ? (
               <button type="submit" value="another" className={controls.plain}>

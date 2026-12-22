@@ -49,6 +49,26 @@
   display: block;
 }
 
+/* the last picture of it, until there is a room behind that again */
+.picture {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.4s ease-out,
+    visibility 0s 0.4s;
+}
+.picture[data-up] {
+  visibility: visible;
+  opacity: 1;
+  transition: none;
+}
+
 /* the page, while the room is over it */
 .behind,
 .behind body {
@@ -250,6 +270,56 @@
   opacity: 1;
   font-weight: 760;
 }
+/* what is in your arms, and what to do with it: where the switches are when it is not */
+.doing {
+  flex: 1;
+  align-items: stretch;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-right: calc(var(--gutter) * -1);
+}
+.doing kbd {
+  opacity: 0.72;
+}
+.turn {
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+}
+.turn[data-way="right"] {
+  scale: -1 1;
+}
+.asks {
+  align-self: center;
+  margin-right: auto;
+  padding: 4px 9px 0;
+  opacity: 0.72;
+}
+/* the one that does it: paper with ink on it, at the end where the thumb is */
+.board .down {
+  gap: 12px;
+  padding: 0 20px;
+  border: 0;
+  background: var(--card);
+  color: var(--press);
+  font-weight: 760;
+  font-stretch: 84%;
+}
+[data-tabbing] .board .down:focus-visible:not([aria-disabled]) {
+  outline-color: var(--press);
+}
+.board .down[aria-disabled] {
+  background: color-mix(in srgb, var(--card) 26%, var(--night));
+  color: var(--card);
+  cursor: default;
+}
+@media (hover: hover) {
+  .board .down:hover:not([aria-disabled]) {
+    background: color-mix(in srgb, var(--card) 70%, white);
+  }
+}
 /* the short way of saying it, for a narrow board */
 .brief {
   display: none;
@@ -332,6 +402,14 @@
   }
 }
 
+/* what you are carrying is named in one place, clear of the floor in front of you, and does not follow it about */
+.carried {
+  min-width: min(300px, 100%);
+}
+.carried[data-fits="false"] small:first-of-type {
+  font-weight: 650;
+}
+
 /* touch: one thumb walks and the other takes */
 .thumbs {
   justify-content: space-between;
@@ -340,6 +418,11 @@
 .thumbs .aimLabel {
   margin-left: auto;
   pointer-events: auto;
+}
+/* as wide as the walking thumb leaves it */
+.thumbs .carried {
+  min-width: 0;
+  max-width: min(380px, calc(100% - 132px));
 }
 .stick {
   position: relative;
@@ -420,6 +503,26 @@
   background: var(--card);
   transform-origin: left;
   transition: transform 0.4s linear;
+}
+
+/* what has just happened in the room */
+.said {
+  position: fixed;
+  top: 66px;
+  left: 0;
+  right: 0;
+  z-index: 206;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  margin: 0 auto;
+  padding: 11px 18px 12px;
+  background: var(--night);
+  color: var(--card);
+  font: 400 18px/1.35 var(--serif);
+  text-align: center;
+  text-wrap: balance;
+  pointer-events: none;
+  animation: set 0.32s var(--ease) both;
 }
 
 /* ---------- in your hands ---------- */
@@ -709,6 +812,11 @@
   .quiet kbd {
     display: none;
   }
+}
+.pairOff {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 .absent,
 .also {

@@ -1,4 +1,4 @@
-import { NOTHING_MOVED, pieceKey, type Arrangement, type Place, type Stood } from "@/lib/arrange";
+import { NOTHING_MOVED, pieceNames, sameName, type Arrangement, type Place, type Stood } from "@/lib/arrange";
 import type { Entry, Weight } from "@/lib/schema";
 
 /**
@@ -1071,12 +1071,12 @@ const turnOf = (rot: number) => {
   return [Math.cos(t), Math.sin(t)] as const;
 };
 /** A place measured from the middle of a thing, in the room. */
-function outOf(thing: Stood, x: number, z: number): Point {
+export function outOf(thing: Stood, x: number, z: number): Point {
   const [cos, sin] = turnOf(thing.rot);
   return { x: thing.x + x * cos + z * sin, z: thing.z - x * sin + z * cos };
 }
 /** And the other way about. */
-function into(thing: Stood, x: number, z: number): Point {
+export function into(thing: Stood, x: number, z: number): Point {
   const [cos, sin] = turnOf(thing.rot);
   const [dx, dz] = [x - thing.x, z - thing.z];
   return { x: dx * cos - dz * sin, z: dx * sin + dz * cos };
@@ -1811,13 +1811,13 @@ export function buildWorld(
     const was = home.movable.find((m) => m.key === key);
     return was && somewhere(to) && !(was.x === to.x && was.z === to.z && was.rot === to.rot);
   });
-  const away = new Map(Object.entries(arrangement.pieces).map((one) => [pieceKey(one[0]), one]));
-  /** which entry each is: the first by that name, since two with one address cannot both be in the one place */
+  const away = new Map(Object.entries(arrangement.pieces).map((one) => [sameName(one[0]), one]));
+  /** which entry each is */
   const which = new Map<string, number>();
   if (away.size) {
-    entries.forEach((entry, i) => {
-      const found = away.get(pieceKey(entry.work.url));
-      if (found && !which.has(found[0])) which.set(found[0], i);
+    pieceNames(entries.map((entry) => entry.work.url)).forEach((name, i) => {
+      const found = away.get(name);
+      if (found) which.set(found[0], i);
     });
   }
   // in the order they were put down, so that of two in one spot it is the second that goes back
