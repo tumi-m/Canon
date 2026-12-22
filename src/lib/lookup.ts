@@ -174,10 +174,16 @@ function tidy(text: string): string {
   return line.length <= TITLE_MAX ? line : `${line.slice(0, TITLE_MAX - 1).trimEnd()}…`;
 }
 
-/** Every <meta> on the page, by the name it goes under. The first of a name wins. */
+/**
+ * Every <meta> on the page, by the name it goes under. The first of a name wins.
+ *
+ * A tag stops at the next one. Looking past it for an end, a page of nothing
+ * but beginnings was read through again from each of them, and the whole
+ * server waited a second while it was.
+ */
 function metas(html: string): Map<string, string> {
   const found = new Map<string, string>();
-  for (const [tag] of html.matchAll(/<meta\s[^>]{1,4000}>/gi)) {
+  for (const [tag] of html.matchAll(/<meta\s[^<>]{1,4000}>/gi)) {
     const attribute = (name: string) =>
       new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i").exec(tag)?.slice(1).find((v) => v !== undefined);
     const name = (attribute("property") ?? attribute("name") ?? attribute("itemprop"))?.toLowerCase();
@@ -190,7 +196,7 @@ function metas(html: string): Map<string, string> {
 /** What a page says it is: its title, what kind of thing, and how long, if it says. */
 export function detailsFrom(html: string, url: string): LinkDetails | null {
   const meta = metas(html);
-  const title = tidy(meta.get("og:title") ?? meta.get("twitter:title") ?? /<title[^>]{0,200}>([^<]{1,1000})/i.exec(html)?.[1] ?? "");
+  const title = tidy(meta.get("og:title") ?? meta.get("twitter:title") ?? /<title[^<>]{0,200}>([^<]{1,1000})/i.exec(html)?.[1] ?? "");
   if (!title) return null;
 
   const says = meta.get("og:type")?.toLowerCase() ?? "";

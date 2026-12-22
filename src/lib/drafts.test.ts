@@ -20,6 +20,14 @@ describe("newLinkSchema", () => {
     }
   });
 
+  it("refuses an address longer than the database can keep, and says which thing is wrong with it", () => {
+    const said = (url: string) => newLinkSchema.safeParse({ ...good, url }).error?.issues[0]?.message;
+    expect(said(`https://example.com/${"长".repeat(1998)}`)).toBe("that address is too long to keep.");
+    expect(said(`https://example.com/${"/".repeat(200_000)}`)).toBe("that address is too long to keep.");
+    expect(said("not a link")).toBe("that does not look like a link. paste the whole address.");
+    expect(newLinkSchema.safeParse({ ...good, url: "https://example.com/".padEnd(2048, "a") }).success).toBe(true);
+  });
+
   it("will not take a piece without a why", () => {
     expect(newLinkSchema.safeParse({ ...good, why: "   " }).success).toBe(false);
   });
@@ -72,6 +80,11 @@ describe("parseStored", () => {
     const notADraft = { ...draft, work: { ...draft.work, id: "tumelo-1" } };
     const notALink = { ...draft, work: { ...draft.work, url: "vbscript:msgbox(1)" } };
     expect(parseStored(JSON.stringify([draft, tampered, notADraft, notALink, 42]))).toEqual([draft]);
+  });
+
+  it("keeps one whose address is too long to move in: it is still theirs, and they are told when they try", () => {
+    const long = { ...draft, work: { ...draft.work, url: "https://example.com/".padEnd(5000, "a") } };
+    expect(parseStored(JSON.stringify([long]))).toEqual([long]);
   });
 
   it("treats garbage as no drafts at all", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addressIn, canonicalUrl, rearrange, STEP, type Placed } from "./links";
+import { ADDRESS_MAX, addressIn, canonicalUrl, isTooLong, rearrange, STEP, type Placed } from "./links";
 
 describe("one address per thing", () => {
   it("knows a video however it was shared", () => {
@@ -27,6 +27,36 @@ describe("one address per thing", () => {
     for (const url of ["https://en.wikipedia.org/wiki/Senna_(film)", "https://example.com/", "https://example.com:8443/a?b=c"]) {
       expect(canonicalUrl(canonicalUrl(url))).toBe(canonicalUrl(url));
     }
+  });
+});
+
+describe("the longest address there can be", () => {
+  it("is measured as it will be kept, which can be a good deal longer than it was typed", () => {
+    const of = (length: number, letter = "a") => "https://example.com/".padEnd(length, letter);
+    expect(isTooLong(of(ADDRESS_MAX))).toBe(false);
+    expect(isTooLong(of(ADDRESS_MAX + 1))).toBe(true);
+    // every one of these becomes nine characters, and these three
+    for (const typed of [of(2018, "长"), `https://example.com/?q=${"[".repeat(1998)}`]) {
+      expect(typed.length).toBeLessThan(ADDRESS_MAX);
+      expect(canonicalUrl(typed).length).toBeGreaterThan(6000);
+      expect(isTooLong(typed)).toBe(true);
+    }
+  });
+
+  it("is not what is wrong with something that is no address at all", () => {
+    for (const said of ["", "senna", "https://"]) expect(isTooLong(said), said).toBe(false);
+  });
+
+  it("is no way to keep the server busy", () => {
+    // each of these took a second or more, and four times that at twice the length
+    const slashes = `https://example.com/${"/".repeat(50_000)}x`;
+    const senders = `https://example.com/?${Array.from({ length: 5_000 }, (_, i) => `utm_${i}=x`).join("&")}`;
+    const began = performance.now();
+    expect(canonicalUrl(slashes)).toBe(slashes);
+    expect(canonicalUrl(senders)).toBe("https://example.com/");
+    expect(performance.now() - began).toBeLessThan(250);
+    expect(canonicalUrl("https://example.com/a///")).toBe("https://example.com/a");
+    expect(canonicalUrl("https://example.com///")).toBe("https://example.com/");
   });
 });
 

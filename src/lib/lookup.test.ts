@@ -55,6 +55,16 @@ describe("what a page says it is", () => {
     expect(page(`<title>${"long ".repeat(80)}</title>`)!.title.length).toBeLessThanOrEqual(200);
   });
 
+  it("is not kept busy by a page made to be slow to read", () => {
+    // half a megabyte, which is all of a page that is ever read. each of these used to be looked through from every tag on it
+    for (const tag of ["<meta ", "<title", "<meta property=", "<meta content=\"", "<title>"]) {
+      const began = performance.now();
+      detailsFrom(tag.repeat((512 * 1024) / tag.length), "https://example.com/x");
+      expect(performance.now() - began, tag).toBeLessThan(250);
+    }
+    expect(page(`<meta property="og:title" content="still &lt;3 this">`)?.title).toBe("still <3 this");
+  });
+
   it("works out what kind of thing it is, and how long", () => {
     expect(page(`<title>x</title><meta property="og:type" content="video.movie"><meta property="video:duration" content="4800">`)).toEqual({
       title: "x", kind: "film", runtime: "1h 20m",

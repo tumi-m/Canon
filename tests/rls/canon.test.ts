@@ -2,7 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Database } from "@/lib/database.types";
 import { newLinkSchema } from "@/lib/drafts";
-import { AlreadyThere, arrange, change, openTo, putOn, readShelf, takeOff, type Client } from "@/lib/shelf";
+import { AlreadyThere, arrange, change, changeSchema, openTo, putOn, readShelf, takeOff, type Client } from "@/lib/shelf";
 import { ANON_KEY, newPerson, sessionFor, startStack, type Person, type Stack } from "../stack/supabase";
 
 /**
@@ -99,6 +99,18 @@ describe("the same piece, changed in two tabs", () => {
     expect(await now()).toMatchObject({ why: "only the words", weight: 1 });
   });
 
+  it("does not take the mark off a piece that is only being said better", async () => {
+    const cat = newPerson(stack.database, "cat_two_tabs");
+    const { id } = await putOn(as(cat), cat.id, link("played-to-death", { weight: 3, highlighted: true }));
+    // as the page sends it: only the words, checked by what checks it
+    expect(await change(as(cat), id, changeSchema.parse({ why: "said better" }))).toBe(true);
+    expect((await readShelf(as(cat), cat.id))?.entries[0]).toMatchObject({ why: "said better", weight: 3, highlighted: true });
+    expect(await change(as(cat), id, changeSchema.parse({ weight: 2, highlighted: false }))).toBe(true);
+    expect((await readShelf(as(cat), cat.id))?.entries[0]).toMatchObject({ why: "said better", weight: 2, highlighted: false });
+    // and a change that changes nothing is not one
+    expect(changeSchema.safeParse({}).error?.issues[0]?.message).toBe("nothing about that is different.");
+  });
+
   it("does not write over a why nobody has read", async () => {
     const bob = newPerson(stack.database, "bob_two_tabs");
     const { id, why } = await putOn(as(bob), bob.id, link("read-first"));
@@ -111,6 +123,18 @@ describe("the same piece, changed in two tabs", () => {
     // and a stranger is told there is no such piece, not what it says
     const eve = newPerson(stack.database, "eve_two_tabs");
     expect(await change(as(eve), id, { why: "defaced" }, "a guess")).toBe(false);
+  });
+});
+
+describe("an address", () => {
+  it("fits, if it is as long as one may be", async () => {
+    const dee = newPerson(stack.database, "dee_at_length");
+    // letters no two of which are alike for long: ones that repeat are squeezed, and would fit at any length
+    const letters = Array.from({ length: 4000 }, (_, i) => ((i * i * 7919 + i * 104729) % 36).toString(36)).join("");
+    const long = "https://example.com/" + letters;
+    const kept = await putOn(as(dee), dee.id, link("long", { url: long.slice(0, 2048) }));
+    expect(kept.work.url).toHaveLength(2048);
+    expect(newLinkSchema.safeParse({ url: long.slice(0, 2049), title: "t", why: "w", weight: 1 }).success).toBe(false);
   });
 });
 

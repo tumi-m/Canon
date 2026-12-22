@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isTooLong } from "./links";
 import { LONGEST, toMinutes } from "./runtime";
 import { entrySchema, kindSchema, linkSchema, WHY_MAX, weightSchema, type Entry, type Kind, type Weight } from "./schema";
 import { videoIdFrom } from "./youtube";
@@ -20,7 +21,8 @@ const unread = (written: string) =>
 
 /** What the form collects, and what the server action takes. */
 export const newLinkSchema = z.object({
-  url: linkSchema,
+  /** the limit is here and not on every link: a draft from before there was one can still be read, and told what is wrong */
+  url: linkSchema.refine((url) => !isTooLong(url), "that address is too long to keep."),
   title: z.string().trim().min(1, "give it a title").max(200, "keep the title under 200 characters"),
   why: z
     .string()

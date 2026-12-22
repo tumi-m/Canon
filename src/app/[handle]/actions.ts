@@ -6,7 +6,7 @@ import { newLinkSchema, type NewLink } from "@/lib/drafts";
 import { lookUp, type LinkDetails } from "@/lib/lookup";
 import { currentAccount } from "@/lib/profiles";
 import { entrySchema } from "@/lib/schema";
-import { AlreadyThere, arrange, change, openTo, putOn, SaidSince, takeOff, type Client, type Kept } from "@/lib/shelf";
+import { AlreadyThere, arrange, change, changeSchema, openTo, putOn, SaidSince, takeOff, type Client, type Kept } from "@/lib/shelf";
 import { serverSupabase } from "@/lib/supabase/server";
 
 /**
@@ -40,17 +40,11 @@ async function keeper(): Promise<Keeper | null> {
 }
 
 const id = z.uuid();
-/** Any of the three, and at least one of them. */
-const changeSchema = entrySchema
-  .pick({ why: true, weight: true, highlighted: true })
-  .extend({ why: newLinkSchema.shape.why })
-  .partial()
-  .refine((to) => Object.keys(to).length > 0, "nothing about that is different.");
 
 /** Ask a link what it is called. Anybody may ask about a youtube video; any other page, only when signed in. */
 export async function details(url: string): Promise<LinkDetails | null> {
   const parsed = newLinkSchema.shape.url.safeParse(url);
-  if (!parsed.success || url.length > 2048) return null;
+  if (!parsed.success) return null;
   return lookUp(parsed.data, { anySite: (await currentAccount()) !== null });
 }
 
@@ -137,8 +131,12 @@ export async function moveIn(links: NewLink[]): Promise<Outcome<{ index: number;
     try {
       moved.push({ index, kept: await putOn(who.client, who.id, piece.data) });
     } catch (error) {
+      if (!(error instanceof AlreadyThere)) {
+        // thrown from here it took every piece after this one down with it, and nobody could tell which it was
+        console.error(`piece ${index + 1} of ${parsed.data.length} would not move in to /${who.handle}:`, error);
+        continue;
+      }
       // it is on the shelf already, which is where it was going
-      if (!(error instanceof AlreadyThere)) throw error;
       moved.push({ index, kept: null });
     }
   }

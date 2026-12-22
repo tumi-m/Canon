@@ -13,6 +13,10 @@ import { videoIdFrom } from "./youtube";
 /** Query parameters that say who sent a link, not what it points at. */
 const TRACKING = /^(utm_\w+|fbclid|gclid|dclid|msclkid|igshid|igsh|mc_cid|mc_eid|si|feature|ref|ref_src|ref_url|share|_hsenc|_hsmi|spm)$/i;
 
+/* It is worked out for whatever is pasted, and for what is already kept, so it
+   goes through an address once. Taking the parameters out one at a time, and
+   looking for the slashes at the end from every slash, took seconds over one
+   made for it, and the server waited. */
 export function canonicalUrl(input: string): string {
   const url = new URL(input);
   const video = videoIdFrom(input);
@@ -22,11 +26,37 @@ export function canonicalUrl(input: string): string {
   url.username = "";
   url.password = "";
   if (url.protocol === "http:" && !url.port) url.protocol = "https:";
-  for (const name of [...url.searchParams.keys()]) if (TRACKING.test(name)) url.searchParams.delete(name);
-  url.searchParams.sort();
+  const asks = new URLSearchParams([...url.searchParams].filter(([name]) => !TRACKING.test(name)));
+  asks.sort();
+  url.search = asks.toString();
   // a trailing slash on a path is the same page; on a bare host it is the path
-  if (url.pathname.length > 1) url.pathname = url.pathname.replace(/\/+$/, "") || "/";
+  const path = url.pathname;
+  let end = path.length;
+  while (end > 1 && path[end - 1] === "/") end--;
+  url.pathname = path.slice(0, end);
   return url.toString();
+}
+
+/**
+ * The longest address that can be kept. The database keeps every address in
+ * an index, and an index cannot hold a line of more than about 2,700 bytes:
+ * one past that was refused there, as a failure nobody could explain.
+ */
+export const ADDRESS_MAX = 2048;
+
+/**
+ * Measured as it will be kept as well as typed: writing that is not plain
+ * latin comes out up to nine times as long. The typed one goes first, so that
+ * nothing is worked out about an address of a million letters.
+ */
+export function isTooLong(input: string): boolean {
+  if (input.length > ADDRESS_MAX) return true;
+  try {
+    return canonicalUrl(input).length > ADDRESS_MAX;
+  } catch {
+    // not an address at all, which is somebody else's to say
+    return false;
+  }
 }
 
 /**

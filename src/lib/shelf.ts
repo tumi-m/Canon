@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "./database.types";
-import { kindOf, type newLinkSchema } from "./drafts";
+import { z } from "zod";
+import { kindOf, newLinkSchema } from "./drafts";
 import { canonicalUrl, rearrange, STEP } from "./links";
 import { entrySchema, weightSchema, type Entry } from "./schema";
 import { videoIdFrom } from "./youtube";
@@ -134,7 +135,17 @@ export async function putOn(client: Client, ownerId: string, link: Link): Promis
   return kept;
 }
 
-export type Change = { why?: string | undefined; weight?: Entry["weight"] | undefined; highlighted?: boolean | undefined };
+/**
+ * Any of the three, and at least one of them. A new piece is unmarked unless
+ * it is said to be marked; here nothing said has to stay nothing said. With
+ * that default left on, every better why took "played to death" off its piece.
+ */
+export const changeSchema = entrySchema
+  .pick({ weight: true })
+  .extend({ why: newLinkSchema.shape.why, highlighted: z.boolean() })
+  .partial()
+  .refine((to) => Object.keys(to).length > 0, "nothing about that is different.");
+export type Change = z.output<typeof changeSchema>;
 /** The why was not what whoever is changing it thought it was. `now` is what it says. */
 export class SaidSince extends Error {
   constructor(readonly now: string) {
