@@ -344,6 +344,20 @@ class AirPass extends Pass {
   }
 }
 
+/** Everything asked of the card so far has been done, or it is not going to be. */
+async function drawn(gl: WebGL2RenderingContext) {
+  const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (!fence) return;
+  gl.flush();
+  const from = performance.now();
+  while (performance.now() - from < 60_000) {
+    // TIMEOUT_EXPIRED is the only answer that means not yet
+    if (gl.clientWaitSync(fence, 0, 0) !== gl.TIMEOUT_EXPIRED) break;
+    await new Promise((later) => setTimeout(later, 40));
+  }
+  gl.deleteSync(fence);
+}
+
 /** The set's own light, in candela at this room's scale. */
 const GLOW = 420_000;
 
@@ -424,7 +438,7 @@ export function buildStage(
   const fine = plain ? 1 : 1.6;
   newBatch();
 
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   /* Nothing that casts a shadow here ever moves — the shelves are furniture,
@@ -918,8 +932,6 @@ export function buildStage(
 
   let version = 0;
   let quality: Quality = 0;
-  /** the frame has gone through its passes once, and goes through them from then on */
-  let composed = false;
 
   /* ---------- artwork, once it loads ---------- */
   /* Artwork arrives whenever the network gets round to it — sometimes after
@@ -983,8 +995,8 @@ export function buildStage(
   };
 
   /* ---------- the picture: what happens after the scene is drawn ----------
-     Built the first time a machine shows it can afford it. Everything up to
-     the last pass is linear and unclamped, so a bulb can be many times
+     Every machine goes this way; a slow one leaves the extras out. Everything
+     up to the last pass is linear and unclamped, so a bulb can be many times
      brighter than white and spill over its edges the way it does in a lens,
      and tone mapping happens once, at the very end. */
   let size = { width: 1, height: 1, ratio: 1 };
@@ -1021,6 +1033,25 @@ export function buildStage(
     return chain;
   };
 
+  const draw = (dt: number, source?: FrameSource) => {
+    if (!photographed) {
+      photographed = true;
+      light.photograph(scene);
+    }
+    const c = chainFor();
+    const room = c.frame.room;
+    air.setDepth(room.depthTexture!, room.width, room.height);
+    c.frame.source = source ?? null;
+    /* A traced frame has real occlusion in it. The screen-space guess
+       fades out under it as it comes up, rather than darkening every
+       corner twice. */
+    const cover = source?.cover ?? 0;
+    c.ao.enabled = quality >= 2 && cover < 1;
+    c.ao.blendIntensity = 0.75 * (1 - cover);
+    c.bloom.enabled = quality >= 1 || !!source;
+    c.composer.render(dt);
+  };
+
   return {
     scene,
     camera,
@@ -1037,47 +1068,21 @@ export function buildStage(
     setQuality(next) {
       quality = next;
       light.setTaps([16, 24, 32][next]!);
-      if (next === 0) return;
-      composed = true;
-      chainFor();
     },
     async warm() {
       // compiled for the buffer they will be drawn into: a program for one is not a program for the other
-      renderer.setRenderTarget(quality > 0 ? chainFor().frame.room : null);
+      renderer.setRenderTarget(chainFor().frame.room);
       const compiled = renderer.compileAsync(scene, camera);
       renderer.setRenderTarget(null);
       await Promise.race([compiled, new Promise((late) => setTimeout(late, 12_000))]).catch(() => {});
+      if (disposed) return;
+      /* And drawn once, where nobody can see. A card puts off half the work of
+         a shader until it is first used: the curtain went up on a picture that
+         took ten more seconds to arrive. */
+      draw(0);
+      await drawn(renderer.getContext() as WebGL2RenderingContext);
     },
-    render(dt, source) {
-      if (!photographed) {
-        photographed = true;
-        light.photograph(scene);
-      }
-      /* Only for a machine that started here. Going from the passes to this in
-         the middle of a visit needs every shader built a second time, with the
-         room frozen while they are, and flames and bulbs come back a different
-         colour: a machine that slows down keeps the passes, less their extras. */
-      if (!source && quality === 0 && !composed) {
-        // one pass, room and air together, and the depth buffer does the air's testing
-        air.setDepth(null, size.width * size.ratio, size.height * size.ratio);
-        camera.layers.enable(AIR);
-        renderer.render(scene, camera);
-        camera.layers.set(0);
-        return;
-      }
-      const c = chainFor();
-      const room = c.frame.room;
-      air.setDepth(room.depthTexture, room.width, room.height);
-      c.frame.source = source ?? null;
-      /* A traced frame has real occlusion in it. The screen-space guess
-         fades out under it as it comes up, rather than darkening every
-         corner twice. */
-      const cover = source?.cover ?? 0;
-      c.ao.enabled = quality >= 2 && cover < 1;
-      c.ao.blendIntensity = 0.75 * (1 - cover);
-      c.bloom.enabled = quality >= 1 || !!source;
-      c.composer.render(dt);
-    },
+    render: draw,
     setScreen(state) {
       version++;
       if (screenMat.emissiveMap !== standby) screenMat.emissiveMap?.dispose();

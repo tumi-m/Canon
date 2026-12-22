@@ -10,7 +10,7 @@
  */
 /**
  * How much of the picture this machine can afford, cheapest first.
- *  0 — the scene as it is drawn, straight to the screen
+ *  0 — the room, the air in it, and nothing else
  *  1 — light that blooms: bulbs, flames and the set glow past their edges
  *  2 — and ambient occlusion: the shadow that gathers in every corner and
  *      under everything that stands on something
@@ -27,7 +27,8 @@ const QUICK = 1 / 55;
 export function createPace({ sharpest, software, quality }: { sharpest: number; software: boolean; quality: Quality }) {
   // a software rasteriser is seconds a frame at full size: there, blocks are the better trade
   const least = software ? 0.6 : 1;
-  let picture: Picture = { quality, dpr: sharpest };
+  // and to start from, or the first look round is at a frame every few seconds
+  let picture: Picture = { quality, dpr: software ? Math.min(sharpest, least) : sharpest };
   let frames: number[] = [];
   let spent = 0;
   // the first moments are shaders and covers arriving, not the machine's pace

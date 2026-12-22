@@ -46,10 +46,10 @@ export type Air = {
   readonly group: THREE.Group;
   tick(t: number, dt: number): void;
   /**
-   * The room's depth, for testing against by hand — or null, when the air is
-   * drawn in the same pass as the room and the depth buffer does it.
+   * The room's depth. The air is drawn over the finished frame and tested
+   * against this by hand, which is what lets it fade into a wall it meets.
    */
-  setDepth(depth: THREE.DepthTexture | null, width: number, height: number): void;
+  setDepth(depth: THREE.DepthTexture, width: number, height: number): void;
   /** the set's picture is on: lines roll down it */
   setScreen(on: boolean): void;
   dispose(): void;
@@ -85,12 +85,8 @@ const depthTest = /* glsl */ `
   }
   /** 1 well in front of the room, 0 behind it, and soft over \`soft\` units between */
   float inFront(float distance, float soft) {
-    #ifdef SOFT
-      float room = viewZ(texture2D(roomDepth, gl_FragCoord.xy / resolution).x);
-      return clamp((room - distance) / soft, 0.0, 1.0);
-    #else
-      return 1.0;
-    #endif
+    float room = viewZ(texture2D(roomDepth, gl_FragCoord.xy / resolution).x);
+    return clamp((room - distance) / soft, 0.0, 1.0);
   }
 `;
 
@@ -206,10 +202,10 @@ export function buildAir(options: {
     pointScale: { value: 360 },
     time: { value: 0 },
   };
-  const materials: THREE.ShaderMaterial[] = [];
   const material = (m: THREE.ShaderMaterial) => {
-    materials.push(keep(m));
-    return m;
+    // tested by hand: see setDepth
+    m.depthTest = false;
+    return keep(m);
   };
   const random = seeded(0x9e3779b9);
   const ticks: ((t: number, dt: number) => void)[] = [];
@@ -395,10 +391,8 @@ export function buildAir(options: {
             void main() {
               vec3 ray = normalize(vWorld - cameraPosition);
               float stop = distance(vWorld, cameraPosition);
-              #ifdef SOFT
-                float room = viewZ(texture2D(roomDepth, gl_FragCoord.xy / resolution).x);
-                stop = min(stop, stop * room / vDistance);
-              #endif
+              float room = viewZ(texture2D(roomDepth, gl_FragCoord.xy / resolution).x);
+              stop = min(stop, stop * room / vDistance);
               float start = max(0.0, stop - 1500.0);
               float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
               float lit = 0.0;
@@ -696,15 +690,6 @@ export function buildAir(options: {
       shared["pointScale"]!.value = height / 2;
       shared["cameraNear"]!.value = camera.near;
       shared["cameraFar"]!.value = camera.far;
-      for (const m of materials) {
-        const soft = depth !== null;
-        if (!!m.defines["SOFT"] === soft) continue;
-        if (soft) m.defines["SOFT"] = 1;
-        else delete m.defines["SOFT"];
-        // tested by hand against the room's depth, or by the depth buffer when drawn with it
-        m.depthTest = !soft;
-        m.needsUpdate = true;
-      }
     },
     setScreen(on) {
       lines.visible = on;

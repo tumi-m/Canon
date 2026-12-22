@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
 import { G } from "./world";
 import type { VenueId } from "./venues";
 
@@ -446,6 +447,21 @@ export async function loadBounce(venue: VenueId, signal?: AbortSignal): Promise<
 
 /* ---------- all of it, for one room ---------- */
 
+/**
+ * Every kind of thing a material can have painted on it, whether it has or
+ * not. A card builds a shader for each combination it meets, and this one is
+ * long: a den full of furniture met eighteen, and opening the door meant
+ * waiting for all of them. A thing with no picture on it is given a blank
+ * one, looks as it did, and shares a shader with everything else.
+ */
+const SLOTS = ["map", "normalMap", "roughnessMap", "metalnessMap", "aoMap", "emissiveMap"] as const;
+
+function onePixel(r: number, g: number, b: number): THREE.DataTexture {
+  const texture = new THREE.DataTexture(Uint16Array.from([r, g, b, 1], (v) => THREE.DataUtils.toHalfFloat(v)), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
+  texture.needsUpdate = true;
+  return texture;
+}
+
 export type RoomLight = {
   /** put every lit material under `root` in this light */
   light(root: THREE.Object3D): void;
@@ -494,6 +510,16 @@ export function createRoomLight(
   blank.background = new THREE.Color(0, 0, 0);
   let reflections = pmrem.fromScene(blank, 0, 1, 10, { size: face });
   const lit = new Set<THREE.MeshStandardMaterial>();
+  const blankPaint = onePixel(1, 1, 1);
+  const blankRelief = onePixel(0.5, 0.5, 1);
+  const developer = new THREE.ShaderMaterial({
+    uniforms: { film: { value: null } },
+    depthTest: false,
+    depthWrite: false,
+    vertexShader: "varying vec2 at; void main() { at = uv; gl_Position = vec4( position.xy, 0.0, 1.0 ); }",
+    fragmentShader: `uniform sampler2D film; varying vec2 at; ${EXPAND} void main() { gl_FragColor = vec4( expand( texture2D( film, at ).rgb ), 1.0 ); }`,
+  });
+  const print = new FullScreenQuad(developer);
 
   const inject = (shader: THREE.WebGLProgramParametersWithUniforms) => {
     Object.assign(shader.uniforms, uniforms);
@@ -501,6 +527,13 @@ export function createRoomLight(
 
   return {
     light(root) {
+      /* what a card must be able to hold in one drawing, less the reflections,
+         the bounced light and a shadow map for every lamp */
+      let slots = renderer.capabilities.maxTextures - 2;
+      root.traverse((object) => {
+        if ((object as THREE.Light).isLight && object.castShadow) slots--;
+      });
+      const shared = SLOTS.slice(0, Math.max(0, slots));
       root.traverse((object) => {
         const mesh = object as THREE.Mesh;
         if (!mesh.isMesh) return;
@@ -511,20 +544,38 @@ export function createRoomLight(
         const switched = material as THREE.MeshStandardMaterial & { defines?: Record<string, string> };
         switched.defines = { ...switched.defines, ROOM_LIGHT: "" };
         material.onBeforeCompile = inject;
+        for (const slot of shared) material[slot] ??= slot === "normalMap" ? blankRelief : blankPaint;
         material.envMap = reflections.texture;
         material.needsUpdate = true;
       });
     },
+    /* Each side is taken on the same kind of film as every frame after it, four
+       samples a pixel and squeezed, and printed onto the cube from there. A
+       card builds a shader again for every kind of buffer it draws into; taken
+       straight onto the cube, the room was built once for its reflections and
+       once more to be looked at, with somebody waiting through both. */
     photograph(scene) {
-      const film = new THREE.WebGLCubeRenderTarget(face, { type: THREE.HalfFloatType });
-      const camera = new THREE.CubeCamera(8, 9000, film);
+      const film = new THREE.WebGLRenderTarget(face, face, { type: THREE.HalfFloatType, samples: 4 });
+      const cube = new THREE.WebGLCubeRenderTarget(face, { type: THREE.HalfFloatType });
+      const camera = new THREE.CubeCamera(8, 9000, cube);
       camera.position.copy(EYE);
-      const fog = scene.fog;
-      scene.fog = null;
-      camera.update(renderer, scene);
-      scene.fog = fog;
-      const next = pmrem.fromCubemap(film.texture);
+      camera.coordinateSystem = renderer.coordinateSystem;
+      camera.updateCoordinateSystem();
+      camera.updateMatrixWorld();
+      developer.uniforms["film"]!.value = film.texture;
+      camera.children.forEach((side, i) => {
+        renderer.setRenderTarget(film);
+        renderer.clear();
+        uniforms.roomFilm.value = 1;
+        renderer.render(scene, side as THREE.PerspectiveCamera);
+        uniforms.roomFilm.value = 0;
+        renderer.setRenderTarget(cube, i);
+        print.render(renderer);
+      });
+      renderer.setRenderTarget(null);
+      const next = pmrem.fromCubemap(cube.texture);
       film.dispose();
+      cube.dispose();
       reflections.dispose();
       reflections = next;
       for (const material of lit) material.envMap = next.texture;
@@ -540,6 +591,10 @@ export function createRoomLight(
       uniforms.roomBounce.value?.dispose();
       reflections.dispose();
       pmrem.dispose();
+      developer.dispose();
+      blankPaint.dispose();
+      blankRelief.dispose();
+      print.dispose();
       lit.clear();
     },
   };

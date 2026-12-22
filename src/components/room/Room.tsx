@@ -691,6 +691,8 @@ function RoomScene({
         L.last = performance.now();
         L.raf = requestAnimationFrame(loop);
         setGl("ready");
+      }, () => {
+        if (!gone.signal.aborted && !away) setGl("failed");
       });
 
       return () => {

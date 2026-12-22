@@ -27,6 +27,16 @@ describe("the room's pace", () => {
     }
   });
 
+  it("starts a machine with no graphics card at the size it will end up at, and lets it earn more", () => {
+    const pace = createPace({ sharpest: 1, software: true, quality: 0 });
+    expect(pace.picture).toEqual({ quality: 0, dpr: 0.6 });
+    expect(run(pace, 30, () => 0.2)).toEqual([]);
+    run(pace, 60, () => 1 / 60);
+    expect(pace.picture.dpr).toBe(1);
+    // nor bigger than it was asked for
+    expect(createPace({ sharpest: 0.5, software: true, quality: 0 }).picture.dpr).toBe(0.5);
+  });
+
   it("gives up occlusion before sharpness, and sharpness before bloom", () => {
     const pace = createPace({ sharpest: 2, software: false, quality: 2 });
     const changes = run(pace, 60, () => 0.08);
