@@ -1,0 +1,147 @@
+/* What things are bound in, and what is printed on that.
+
+   One of these goes on whatever holds a piece — its place on the shelf, its
+   cover, its row in the list — and everything inside is coloured from it:
+
+   --cloth  the binding            --let     what is printed on it
+   --edge   the same, turned away
+   --tag / --tag-let  the slip at the foot that says how long
+   --band / --band-let  the paper band, by what the piece did to you
+
+   and on its cover:
+
+   --front  the stock of the front       --front-let  what is printed on it
+   --second the second ink of a figure
+   --dark / --light  the two inks a photograph is printed in */
+
+.piece {
+  --cloth: var(--card);
+  --let: var(--press);
+  --tag: var(--night);
+  --tag-let: var(--card);
+  --edge: color-mix(in srgb, var(--cloth) 74%, var(--press));
+  --rib: transparent;
+}
+
+.plain.shade1 {
+  --cloth: color-mix(in srgb, var(--card) 88%, var(--card-worn));
+}
+.plain.shade2 {
+  --cloth: color-mix(in srgb, var(--card) 70%, var(--card-worn));
+}
+.plain.solid,
+.essay {
+  --cloth: var(--card-worn);
+}
+.essay.shade1 {
+  --cloth: color-mix(in srgb, var(--card-worn) 82%, var(--wrap));
+}
+
+.film {
+  --cloth: var(--night);
+  --let: var(--gilt);
+  --tag: transparent;
+  --tag-let: var(--gilt);
+  --edge: color-mix(in srgb, var(--night) 60%, black);
+  --rib: color-mix(in srgb, var(--card) 7%, transparent);
+}
+.film.shade1 {
+  --cloth: color-mix(in srgb, var(--night) 86%, var(--night-worn));
+}
+.film.solid {
+  --cloth: var(--night-worn);
+}
+
+.record {
+  --cloth: var(--stone);
+  --let: var(--card);
+  --tag: var(--press);
+  --tag-let: var(--card);
+}
+.record.shade1 {
+  --cloth: color-mix(in srgb, var(--stone) 88%, var(--press));
+}
+
+/* changed me. nothing else is ever this colour */
+.red {
+  --cloth: var(--red);
+  --let: var(--card);
+  --tag: var(--card);
+  --tag-let: var(--press);
+  --rib: color-mix(in srgb, var(--press) 9%, transparent);
+}
+.red.shade1 {
+  --cloth: var(--red-sun);
+}
+.red.shade2,
+.red.gilt {
+  --cloth: var(--red-deep);
+}
+.red.gilt {
+  --let: var(--gilt);
+  --tag: transparent;
+  --tag-let: var(--gilt);
+}
+
+/* nobody has timed it: brown paper, as it came from the shop */
+.wrap {
+  --cloth: var(--wrap);
+  --tag: var(--card);
+  --tag-let: var(--press);
+  --rib: color-mix(in srgb, var(--press) 6%, transparent);
+}
+
+/* ---------- front boards ---------- */
+
+.ink,
+.leather {
+  --front: var(--night);
+  --front-let: var(--card);
+  --second: color-mix(in srgb, var(--stone) 64%, var(--card));
+  --dark: var(--night);
+  --light: var(--card);
+}
+.leather {
+  --front-let: var(--gilt);
+  --second: color-mix(in srgb, var(--gilt) 46%, var(--night));
+  --light: var(--gilt);
+}
+.slate {
+  --front: var(--stone);
+  --front-let: var(--card);
+  --second: color-mix(in srgb, var(--stone) 34%, var(--press));
+  --dark: color-mix(in srgb, var(--stone) 26%, var(--press));
+  --light: var(--card);
+}
+/* red and slate are as dark as each other, so under a red band it is a darker one */
+.changed .slate {
+  --front: color-mix(in srgb, var(--stone) 70%, var(--press));
+  --second: color-mix(in srgb, var(--stone) 60%, var(--card));
+}
+.worn,
+.brown {
+  --front: var(--card-worn);
+  --front-let: var(--press);
+  --second: var(--stone);
+  --dark: var(--press);
+  --light: var(--card-worn);
+}
+.brown {
+  --front: var(--wrap);
+  --light: var(--wrap);
+}
+
+/* ---------- bands ---------- */
+
+.changed {
+  --band: var(--red);
+  --band-let: var(--card);
+}
+.great {
+  --band: var(--band-great);
+  --band-let: var(--press);
+}
+.solid {
+  --band: var(--band-solid);
+  --band-let: var(--press);
+}

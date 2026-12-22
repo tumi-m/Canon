@@ -1,93 +1,29 @@
-.button {
-  font-family: var(--mono);
-  font-size: 0.78rem;
-  letter-spacing: 0.1em;
-  padding: 13px 22px;
-  border: 1px solid var(--ink);
-  border-radius: 3px;
-  background: var(--ink);
-  color: var(--paper);
-  transition: all 0.25s var(--ease);
-  text-transform: lowercase;
+/* The way into the room, on the page: five doors standing on one step. */
+
+.way {
+  min-width: 0;
+}
+.step {
   position: relative;
-  overflow: hidden;
+  display: block;
+  width: 100%;
+  /* the same edge the shelves have */
+  border-top: 4px solid var(--timber);
 }
-/* light from under a door: a warm sweep across the button when you reach for it */
-.button::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    100deg,
-    transparent 30%,
-    color-mix(in srgb, var(--paper) 38%, transparent) 50%,
-    transparent 70%
-  );
-  transform: translateX(-120%);
-  pointer-events: none;
+.blurb,
+.note {
+  padding-top: 12px;
+  color: var(--ink-soft);
+  font: 400 17px/1.35 var(--serif);
+  text-wrap: pretty;
 }
-.button:hover::after,
-.button:focus-visible::after {
-  transition: transform 0.8s var(--ease);
-  transform: translateX(120%);
-}
-.button:hover {
-  background: var(--red);
-  border-color: var(--red);
-  transform: translateY(-1px);
+/* two lines of it, whichever door it is about, so that nothing below moves */
+.blurb {
+  min-height: calc(2.7em + 12px);
 }
 .note {
-  font-family: var(--mono);
-  font-size: 0.66rem;
-  letter-spacing: 0.08em;
-  color: var(--ink-soft);
-  margin-top: 12px;
-}
-
-.row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-}
-.pick {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-family: var(--mono);
-  font-size: 0.66rem;
-  letter-spacing: 0.1em;
-  color: var(--ink-soft);
-}
-.pick select {
-  font-family: var(--mono);
-  font-size: 0.72rem;
   color: var(--ink);
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 3px;
-  padding: 10px 12px;
-}
-.pick select:hover {
-  border-color: var(--red);
-}
-.blurb {
-  font-family: var(--serif);
-  font-style: italic;
-  font-size: 0.9rem;
-  color: var(--ink-soft);
-  margin-top: 12px;
-  max-width: 46ch;
-}
-
-.blurb {
-  animation: blurbIn 0.5s var(--ease) both;
-}
-@keyframes blurbIn {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
+  font-weight: 600;
 }
 
 /* the few hundred milliseconds between the press and the room's code arriving */

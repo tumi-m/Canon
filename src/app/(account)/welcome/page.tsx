@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import controls from "@/components/controls.module.css";
 import { safeNext, suggestHandle } from "@/lib/account";
 import { currentAccount } from "@/lib/profiles";
 import { accountsEnabled } from "@/lib/supabase/env";
+import { Said, Submit } from "../Form";
+import Stand from "../Stand";
 import styles from "../account.module.css";
 import { claimHandle } from "./actions";
 
@@ -31,31 +34,53 @@ export default async function Welcome({ searchParams }: { searchParams: Promise<
   const handleValue = handle ?? suggestHandle(given, account.user.email);
   const nameValue = name ?? given;
 
+  const problem = error ? (
+    <Said role="alert" id="problem" className={styles.slip}>
+      {PROBLEMS[error] ?? "that did not work. try again."}
+    </Said>
+  ) : null;
+  const badHandle = error === "taken" || error === "handle";
+
   return (
-    <section className={styles.panel}>
-      <p className={styles.kicker}>welcome</p>
-      <h1 className={styles.title}>claim your canon</h1>
-      <p className={styles.lede}>
-        pick the address people will find it at, and the name that goes at the top of it.
-      </p>
-
-      {error ? (
-        <p className={styles.alert} role="alert">
-          {PROBLEMS[error] ?? "that didn't work. try again."}
-        </p>
-      ) : null}
-
-      <form action={claimHandle} className={`${styles.form} ${styles.section}`}>
+    <Stand
+      title="claim your canon"
+      about={<p>pick the name that goes at the top of it, and the address people will find it at.</p>}
+    >
+      <form action={claimHandle} className={styles.form}>
         <input type="hidden" name="next" value={next} />
-        <label className={styles.field}>
-          <span className={styles.label}>your handle</span>
-          <span className={styles.prefixed}>
-            <span className={styles.prefix} aria-hidden="true">
-              canon.so/
-            </span>
+
+        {/* the name is what is printed on the sleeve; the address is the band round it */}
+        {badHandle ? null : problem}
+        <div className={styles.part}>
+          <label className={controls.label} htmlFor="displayName">
+            your name, as it goes on the canon
+          </label>
+          <input
+            id="displayName"
+            className={controls.field}
+            name="displayName"
+            defaultValue={nameValue}
+            required
+            maxLength={80}
+            pattern=".*\S.*"
+            title="a name, not just spaces"
+            autoComplete="name"
+            aria-invalid={error === "name" || undefined}
+            aria-describedby={error === "name" ? "problem" : undefined}
+          />
+        </div>
+
+        {badHandle ? problem : null}
+        <div className={styles.band}>
+          <label className={styles.said} htmlFor="handle">
+            your handle
+          </label>
+          <span className={styles.address}>
+            <span aria-hidden="true">canon.so/</span>
             {/* the browser checks the same rule the server and the database do */}
             <input
-              className={styles.input}
+              id="handle"
+              className={controls.field}
               name="handle"
               defaultValue={handleValue}
               required
@@ -67,23 +92,19 @@ export default async function Welcome({ searchParams }: { searchParams: Promise<
               autoCorrect="off"
               spellCheck={false}
               autoComplete="username"
+              aria-invalid={badHandle || undefined}
+              aria-describedby={badHandle ? "problem handle-rule" : "handle-rule"}
             />
           </span>
-          <span className={styles.hint}>3–20 lowercase letters, numbers or _. it can&apos;t be changed later, yet.</span>
-        </label>
-        <label className={styles.field}>
-          <span className={styles.label}>your name, as it goes on the canon</span>
-          <input
-            className={styles.input}
-            name="displayName"
-            defaultValue={nameValue}
-            required
-            maxLength={80}
-            autoComplete="name"
-          />
-        </label>
-        <button className={styles.primary}>make my canon</button>
+          <p id="handle-rule">3–20 lowercase letters, numbers or _. it can&rsquo;t be changed later, yet.</p>
+        </div>
+
+        <div className={styles.part}>
+          <Submit className={controls.go} busy="making it…">
+            make my canon
+          </Submit>
+        </div>
       </form>
-    </section>
+    </Stand>
   );
 }

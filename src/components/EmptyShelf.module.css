@@ -1,0 +1,81 @@
+.shelf {
+  /* how thick the first piece might be */
+  --place: 27.6vw;
+  /* where the band's first letter starts, inside the dashes */
+  --inset: calc(var(--place) * 0.07 - 2px);
+}
+.stands {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--place);
+  gap: 48px;
+  align-items: end;
+  padding: 0 var(--gut);
+}
+.place {
+  /* as tall as what stands on the shelf on the front page */
+  min-height: calc(340 * 100vw / 1328);
+  height: auto;
+  gap: 0;
+  padding: 0;
+  scroll-margin-top: 80px;
+}
+.says {
+  padding: 18px 0 18px var(--inset);
+  font: 400 clamp(20px, 1.7vw, 32px) / 1.2 var(--serif);
+  overflow-wrap: anywhere;
+}
+.band {
+  /* there is no edge to turn yet */
+  --side: 0px;
+  --front: var(--paper);
+  --in: 7cqw;
+  --why: 11.4;
+  container-type: inline-size;
+  /* over the dashes, and 3px past them */
+  margin: 0 -2px;
+}
+.action {
+  min-height: clamp(76px, 6vw, 110px);
+  /* as far off the board as it is off the side */
+  padding: 22px 0 var(--inset) var(--inset);
+  white-space: nowrap;
+}
+
+.board {
+  height: 40px;
+  padding: 0 var(--gut);
+  background: var(--night);
+  border-top: 4px solid var(--timber);
+  color: var(--phos-dim);
+  font: 400 12px/1 var(--mono);
+}
+.board span {
+  display: block;
+  height: 20px;
+  margin-left: calc(100% - var(--place));
+  padding: 10px 0 0 6px;
+  border-left: 1px solid;
+}
+.board span::before {
+  content: "0h";
+}
+
+@media (max-width: 699px) {
+  .shelf {
+    --place: calc(80vw - 2 * var(--gut));
+  }
+  .stands {
+    grid-template-columns: minmax(0, var(--place));
+    gap: 44px;
+    /* what is beside it is over it now, and has the whole width */
+    & > .beside {
+      width: calc(100vw - 2 * var(--gut));
+    }
+  }
+  .place {
+    min-height: 300px;
+  }
+  .board span {
+    margin: 0;
+  }
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalUrl, rearrange, STEP, type Placed } from "./links";
+import { addressIn, canonicalUrl, rearrange, STEP, type Placed } from "./links";
 
 describe("one address per thing", () => {
   it("knows a video however it was shared", () => {
@@ -39,6 +39,22 @@ const read = (current: readonly Placed[], moves: readonly Placed[]) => {
     .map((p) => p.id);
 };
 const shelf = (ids: string, step = STEP): Placed[] => [...ids].map((id, i) => ({ id, position: (i + 1) * step }));
+
+describe("the address in what was pasted", () => {
+  it("finds the link a share button wrapped in words", () => {
+    expect(addressIn("Watch “Senna” https://www.netflix.com/title/70197057 on Netflix")).toBe("https://www.netflix.com/title/70197057");
+    expect(addressIn("  https://youtu.be/THjekE5p2aw?si=x\n")).toBe("https://youtu.be/THjekE5p2aw?si=x");
+  });
+
+  it("puts back an https:// that was left off", () => {
+    expect(addressIn("letterboxd.com/film/senna")).toBe("https://letterboxd.com/film/senna");
+    expect(addressIn("www.youtube.com/watch?v=THjekE5p2aw")).toBe("https://www.youtube.com/watch?v=THjekE5p2aw");
+  });
+
+  it("leaves anything else as it was, to be refused by name", () => {
+    for (const said of ["", "senna", "a film i saw", "javascript:alert(1)", "1.5", "mailto:a@b.com"]) expect(addressIn(said)).toBe(said);
+  });
+});
 
 describe("rearranging a shelf", () => {
   it("rewrites nothing when nothing moved", () => {

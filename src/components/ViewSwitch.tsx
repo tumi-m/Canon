@@ -4,7 +4,8 @@ import type { Region } from "@/lib/schema";
 import styles from "./ViewSwitch.module.css";
 
 /**
- * Where you are, and how you want to look at it.
+ * Where you are, and how you want to look at it: the switches on the top
+ * board of a canon. Goes inside <Masthead>.
  *
  * Both controls are plain links so the whole thing stays server-rendered and
  * shareable: a canon in a particular region, read a particular way, is a URL
@@ -28,9 +29,10 @@ export default function ViewSwitch({
   };
 
   return (
-    /* The filled pill was the only sign of which view and which region were
-       chosen — nothing a screen reader could hear. aria-current says it. */
-    <div className={styles.bar}>
+    /* A colour alone would say nothing to a screen reader, and not much to
+       some eyes: aria-current says it too, and the region you are watching
+       from is the one with its window lit. */
+    <>
       <nav className={styles.group} aria-label="how to look at it">
         <Link
           href={href({ view: "wall" })}
@@ -50,9 +52,9 @@ export default function ViewSwitch({
         </Link>
       </nav>
 
-      <nav className={styles.group} aria-label="where you are">
+      <nav className={`${styles.group} ${styles.where}`} aria-label="watching from">
         <span className={styles.label} aria-hidden="true">
-          where you are
+          watching from
         </span>
         {Object.entries(REGIONS).map(([code, name]) => (
           <Link
@@ -62,10 +64,11 @@ export default function ViewSwitch({
             aria-current={code === region ? "true" : undefined}
             scroll={false}
           >
+            <span className={styles.window} aria-hidden="true" />
             {name}
           </Link>
         ))}
       </nav>
-    </div>
+    </>
   );
 }

@@ -12,13 +12,26 @@ const openRoom = async (page: Page) => {
     .toBe(true);
 };
 
-/** Walk up to the shelf you come in facing, and read what is in front of you. */
+/**
+ * Walk up to the shelf you come in facing, and read what is in front of you.
+ * Where a frame takes a second, letting go still carries you a step past what
+ * you had just seen: then, like anybody, you take another.
+ */
 const walkUntilAimed = async (page: Page) => {
-  await page.keyboard.down("w");
-  await expect
-    .poll(() => page.locator("[class*=aimLabel]").count(), { timeout: 20_000 })
-    .toBeGreaterThan(0);
-  await page.keyboard.up("w");
+  const label = page.locator("[class*=aimLabel]");
+  await expect(async () => {
+    await page.keyboard.down("w");
+    try {
+      await expect(label).toHaveCount(1, { timeout: 20_000 });
+    } finally {
+      await page.keyboard.up("w");
+    }
+    // what is in front of you is looked up every third frame
+    await page.evaluate(async () => {
+      for (let i = 0; i < 4; i++) await new Promise((next) => requestAnimationFrame(next));
+    });
+    expect(await label.count()).toBe(1);
+  }).toPass({ timeout: 60_000 });
 };
 
 test.describe("the room", () => {

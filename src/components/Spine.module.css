@@ -1,0 +1,227 @@
+/* One spine: flat cloth, a hard edge, and lettering cut to fit it.
+   Colours come from cloth.module.css, on whatever this is inside of. */
+
+.spine {
+  position: absolute;
+  inset: 0;
+  color: var(--let);
+  background-color: var(--cloth);
+  background-image: repeating-linear-gradient(90deg, var(--rib) 0 1px, transparent 1px 3px);
+}
+/* the edge it turns away at. never more than a sliver of a sliver */
+.spine::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: min(2px, 24%);
+  background: color-mix(in srgb, var(--cloth) 58%, var(--press));
+}
+
+/* ---------- lettering ---------- */
+
+.print {
+  position: absolute;
+  font-size: calc(var(--size) * var(--u));
+  line-height: var(--leading);
+  white-space: nowrap;
+}
+.print i {
+  display: block;
+  font-style: normal;
+}
+/* the picture of a title. the empty string after the slash is what a screen reader hears */
+.print i::before,
+.label::before,
+.slip::before,
+.why::before {
+  content: attr(data-t);
+  content: attr(data-t) / "";
+}
+/* the weights and the optical size the widths in lettering.metrics.ts were measured at */
+.faceSpine {
+  font-family: var(--spine);
+  font-weight: 760;
+  word-spacing: 0.08em;
+}
+.faceSerif {
+  font-family: var(--serif);
+  font-weight: 640;
+  font-variation-settings: "opsz" 30;
+}
+/* writing neither face has: the reader's own machine sets it, at a width we can only guess */
+.faceSystem {
+  /* named, because the last resort on some machines cannot set japanese down a page */
+  font-family: var(--font-anybody), "Hiragino Sans", "Yu Gothic", "Noto Sans CJK JP", "Noto Sans JP", "IPAGothic", system-ui, sans-serif;
+  font-weight: 700;
+  max-width: 100%;
+  max-height: calc(100% - 12px);
+  overflow: clip;
+  /* japanese and chinese stand upright on a spine, as they should */
+  text-orientation: mixed;
+}
+
+.up:not(.faceSystem) {
+  text-orientation: sideways;
+}
+.up {
+  writing-mode: vertical-rl;
+  left: 50%;
+  top: calc((100% - 27 * var(--u)) / 2);
+  transform: translate(calc(-50% - var(--nudge) * 1em), -50%);
+}
+.up:last-child {
+  top: 50%;
+}
+.film .up {
+  top: 50%;
+}
+
+.across {
+  left: calc(26 * var(--u));
+  top: calc((26 * var(--u)) - var(--rise) * var(--size) * var(--u));
+}
+
+/* ---------- how long ---------- */
+
+.slip {
+  position: absolute;
+  inset: auto 0 0;
+  height: calc(27 * var(--u));
+  display: grid;
+  place-items: center;
+  font: 500 max(9.5px, calc(12 * var(--u))) / 1 var(--mono);
+  white-space: nowrap;
+  color: var(--tag-let);
+  background: var(--tag);
+}
+/* solid pieces keep their voices down: no slip, just the figure */
+.spine[data-weight="1"] .slip {
+  background: none;
+  color: var(--let);
+}
+
+.flat .slip {
+  inset: auto calc(26 * var(--u)) calc(24 * var(--u)) auto;
+  height: auto;
+  background: none;
+  color: var(--let);
+}
+.why {
+  position: absolute;
+  left: calc(26 * var(--u));
+  bottom: calc(21 * var(--u));
+  right: calc(96 * var(--u));
+  font: 560 max(13px, calc(21 * var(--u))) / 1.2 var(--serif);
+}
+
+/* ---------- a title with no room on its spine stands on the wall above it ----------
+   All of them one size. Where that would come out smaller than twelve pixels
+   there are none, and the index says what the piece is. */
+
+.label {
+  position: absolute;
+  bottom: calc(var(--at) * var(--u));
+  left: calc(50% + var(--aside) * var(--u));
+  transform: translateX(-50%);
+  max-height: calc(var(--long) * var(--u));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  writing-mode: vertical-rl;
+  white-space: nowrap;
+  font-family: var(--spine);
+  font-size: calc(var(--size) * var(--u));
+  line-height: 1.1;
+  word-spacing: 0.08em;
+  color: var(--ink);
+}
+/* fourteen units, of which there are 1328 to the width of the case */
+@container (max-width: 1138px) {
+  .label {
+    display: none;
+  }
+}
+
+/* ---------- films: gilt rules at head and tail ---------- */
+
+.film::before {
+  content: "";
+  position: absolute;
+  inset: calc(20 * var(--u)) 0 calc(37 * var(--u));
+  --rule: linear-gradient(currentColor, currentColor);
+  background:
+    var(--rule) 0 0 / 100% 1px,
+    var(--rule) 0 5px / 100% 3px,
+    var(--rule) 0 100% / 100% 1px,
+    var(--rule) 0 calc(100% - 5px) / 100% 3px;
+  background-repeat: no-repeat;
+}
+.film .slip {
+  height: calc(37 * var(--u));
+}
+
+/* wide enough to be read across: inside its rules */
+.film.flat .across {
+  top: calc((26 + 22) * var(--u) - var(--rise) * var(--size) * var(--u));
+}
+.film.flat .slip {
+  inset: auto calc(26 * var(--u)) calc(50 * var(--u)) auto;
+  height: auto;
+}
+.film.flat .why {
+  bottom: calc(47 * var(--u));
+}
+
+/* ---------- on its side ---------- */
+
+.lying {
+  --u: var(--pu);
+  inset: 0 auto 0 0;
+  width: calc(var(--long) * var(--pu));
+  background-image: repeating-linear-gradient(0deg, var(--rib) 0 1px, transparent 1px 3px);
+}
+.lying::after {
+  inset: auto 0 0;
+  width: auto;
+  height: min(2px, 24%);
+}
+.along {
+  left: calc(14 * var(--u));
+  top: 50%;
+  transform: translateY(calc(-50% + var(--nudge) * 1em));
+}
+.lying .slip {
+  inset: 0 0 0 auto;
+  height: auto;
+  width: calc(58 * var(--u));
+}
+.brick .along {
+  top: calc((100% - 34 * var(--u)) / 2);
+}
+.brick .slip {
+  inset: auto calc(14 * var(--u)) calc(14 * var(--u)) auto;
+  width: auto;
+  background: none;
+  color: var(--let);
+}
+.lying.film::before {
+  inset: 0 calc(60 * var(--u)) 0 calc(14 * var(--u));
+  background:
+    var(--rule) 0 0 / 1px 100%,
+    var(--rule) 5px 0 / 3px 100%,
+    var(--rule) 100% 0 / 1px 100%,
+    var(--rule) calc(100% - 5px) 0 / 3px 100%;
+  background-repeat: no-repeat;
+}
+.brick.film::before {
+  right: calc(14 * var(--u));
+}
+.brick.film .slip {
+  right: calc(38 * var(--u));
+}
+.lying .faceSystem {
+  max-width: none;
+  max-height: none;
+}
+.lying.film .along {
+  left: calc(38 * var(--u));
+}

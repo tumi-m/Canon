@@ -32,6 +32,16 @@ export const kindSchema = z.enum([
 ]);
 export type Kind = z.infer<typeof kindSchema>;
 
+/** What a thing is, in the words people use for it. */
+export const KIND_LABEL: Record<Kind, string> = {
+  youtube: "a video",
+  film: "a film",
+  tv: "a series",
+  article: "something to read",
+  music: "music",
+  other: "a link",
+};
+
 /** ISO 3166-1 alpha-2, lowercased — matches the `region` column in the plan. */
 export const regionSchema = z
   .string()
@@ -88,11 +98,16 @@ export const shelfSchema = z.object({
 });
 export type Shelf = z.infer<typeof shelfSchema>;
 
+/** Somewhere on the web. It is printed as a link for anybody to press, so no other kind of address will do. */
+export const linkSchema = z
+  .url("that does not look like a link. paste the whole address.")
+  .refine((u) => /^https?:\/\//i.test(u), "only web links (http or https)");
+
 export const workSchema = z.object({
   id: z.string().min(1),
   kind: kindSchema,
   title: z.string().min(1).max(200),
-  url: z.url(),
+  url: linkSchema,
   youtubeId: z.string().optional(),
   /** as written by a human — "1hr 47m". parsed by lib/runtime. */
   runtime: z.string().min(1),

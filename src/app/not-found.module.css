@@ -1,32 +1,28 @@
+/* one screen: the empty shelf in the middle of it, and the way back underneath */
 .page {
-  max-width: 1060px;
-  margin: 0 auto;
-  padding: 120px 24px;
+  display: flex;
+  flex-direction: column;
+  min-height: 100svh;
 }
-.code {
-  font-family: var(--mono);
-  font-size: 0.7rem;
-  letter-spacing: 0.22em;
-  color: var(--red);
-  text-transform: uppercase;
+.page main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: clamp(48px, 8vh, 110px) 0 clamp(36px, 6vh, 72px);
 }
-.title {
-  font-weight: 400;
-  font-size: clamp(2rem, 5vw, 3rem);
-  margin-top: 14px;
-  animation: settle 0.8s var(--ease) both;
-}
-.lede {
-  color: var(--ink-soft);
-  margin-top: 18px;
-  max-width: 48ch;
+.said {
+  /* the tails of two of its lines hang over tall letters */
+  --leading: 1.06;
+  container-type: inline-size;
+  padding-bottom: 28px;
 }
 .back {
-  margin-top: 28px;
+  max-width: 44em;
+  padding: 30px var(--gut) 0;
+  font: 400 clamp(19px, 1.5vw, 26px) / 1.45 var(--serif);
+  text-wrap: pretty;
 }
-@keyframes settle {
-  from {
-    opacity: 0;
-    transform: translateY(12px);
-  }
+.back a {
+  font-weight: 650;
 }

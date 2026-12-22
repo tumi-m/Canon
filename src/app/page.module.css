@@ -1,254 +1,232 @@
-.page {
-  max-width: 1060px;
-  margin: 0 auto;
-  padding: 0 24px 80px;
-}
-
 .masthead {
+  flex: 1;
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 18px 0;
-  border-bottom: 1px solid var(--line);
+  justify-content: flex-end;
 }
-.account {
-  font-family: var(--mono);
-  font-size: 0.72rem;
-  letter-spacing: 0.1em;
-  color: var(--ink);
-  text-decoration-color: var(--red);
-  text-underline-offset: 3px;
+/* a page with switches puts them under all this on a phone. this is only the one link, and it stays */
+header nav.masthead {
+  order: 0;
 }
-.account:hover {
-  color: var(--red);
-}
-.start {
-  display: inline-block;
-  margin-top: 34px;
-  padding: 13px 20px;
-  border-radius: 6px;
-  background: var(--ink);
-  color: var(--paper);
-  font-family: var(--mono);
-  font-size: 0.8rem;
-  letter-spacing: 0.08em;
-  text-decoration: none;
-  transition: background 0.2s var(--ease);
-}
-.start:hover {
-  background: var(--red);
-}
-.wordmark {
-  font-family: var(--serif);
-  font-size: 1.5rem;
-  font-weight: 500;
-  letter-spacing: -0.02em;
-}
-.dot {
-  color: var(--red);
-}
-.cursor {
-  display: inline-block;
-  width: 0.55em;
-  height: 1.05em;
-  background: var(--red);
-  vertical-align: -0.15em;
-  margin-left: 2px;
-  animation: blink 1.1s steps(1) infinite;
-}
-@keyframes blink {
-  50% {
-    opacity: 0;
+@media (max-width: 350px) {
+  header nav.masthead {
+    display: none;
   }
+}
+.masthead a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.masthead a:hover {
+  color: var(--phos);
 }
 
-.hero {
-  padding: 110px 0 70px;
+/* the lamp over the shelf shines down this wall, and not on the board above it */
+.page {
+  overflow: clip;
 }
-.kicker {
-  font-family: var(--mono);
-  font-size: 0.7rem;
-  letter-spacing: 0.22em;
-  color: var(--phos);
-  text-transform: uppercase;
-  margin-bottom: 26px;
-}
-.h1 {
-  font-weight: 400;
-  font-size: clamp(2.6rem, 6.4vw, 4.6rem);
-  line-height: 1.08;
-  letter-spacing: -0.025em;
-  max-width: 16ch;
-}
-.h1 em {
-  font-style: italic;
+
+/* ---------- the first thing anybody sees ----------
+   The headline, and what this is, on the wall over a real shelf. The pieces
+   too thin to letter have their titles standing between the two. */
+
+.words {
   position: relative;
-  white-space: nowrap;
+  /* over the lamp, which hangs on the shelf */
+  z-index: 1;
+  /* a unit of the shelf, which runs from one edge of the window to the other */
+  --u: calc(100vw / 1328);
+  /* five and a half ems to the measure: see HEADLINE */
+  --size: min(calc((60vw - var(--gut)) / 5.55), 17vh);
+  display: grid;
+  /* the second starts where the lettering of the last spine does */
+  grid-template-columns: 73.5vw minmax(0, 1fr);
+  padding: calc(24px + var(--size) * 0.03) var(--gut) calc(var(--size) * 0.16) 0;
+  pointer-events: none;
 }
-.h1 em::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0.06em;
-  height: 0.09em;
-  background: var(--red);
-  transform: scaleX(0);
-  transform-origin: left;
-  animation: underdraw 1s 1s var(--ease) forwards;
+.words > * {
+  pointer-events: auto;
 }
-@keyframes underdraw {
-  to {
-    transform: scaleX(1);
-  }
+.headline {
+  width: fit-content;
+  padding-left: var(--gut);
 }
 .lede {
-  max-width: 52ch;
-  margin-top: 28px;
-  color: var(--ink-soft);
-  font-size: 1.06rem;
+  /* its first line is level with the bodies of the letters beside it */
+  padding-top: calc(var(--size) * 0.2);
+  font: 400 clamp(17px, 1.36vw, 26px) / 1.4 var(--serif);
+  text-wrap: pretty;
+}
+/* while the window is wide enough for the titles on the wall to be read (Spine says when that is, a scrollbar sooner) */
+@media (min-width: 1160px) {
+  /* down among them, as far as the tops of the books */
+  .words {
+    margin-bottom: calc(-1 * var(--over) * var(--u));
+  }
+  /* one stands under this, and it comes no nearer than that */
+  .lede {
+    padding-bottom: calc(var(--under) * var(--u) + 18px - var(--size) * 0.16);
+  }
+}
+.lede p + p {
+  margin-top: 0.75em;
+}
+.lede a {
+  padding-block: 4px;
+  font-weight: 650;
+}
+@media (pointer: coarse) {
+  .lede a {
+    padding-block: 12px;
+  }
 }
 
-.canons {
+/* ---------- what it is a picture of ----------
+   Each half of this is beside the half of the piece it is about. The printed
+   face says the one, and the person's says the other. */
+
+.explain {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin-top: 44px;
-  max-width: 520px;
-}
-.canonLink {
-  display: flex;
   justify-content: space-between;
-  align-items: baseline;
-  gap: 16px;
-  padding: 14px 4px;
-  border-bottom: 1px dashed var(--line);
-  text-decoration: none;
-  font-family: var(--mono);
-  font-size: 0.8rem;
-  letter-spacing: 0.04em;
-  transition: padding 0.2s var(--ease);
+  gap: 36px;
+  height: 100%;
+  /* where to watch it hangs below the piece; this stops where the piece does */
+  padding-bottom: 47px;
 }
-.canonLink:hover {
-  padding-left: 12px;
+.explain > div > p {
+  max-width: 34em;
+  margin-top: 0.7em;
+  text-wrap: pretty;
+  font: 400 clamp(19px, 1.5vw, 26px) / 1.4 var(--serif);
 }
-.canonHandle {
+.explain > div:first-child {
+  /* the top of its letters, not of its line */
+  margin-top: calc(100cqw / 7.9 * -0.08);
+}
+.yours {
+  font: 690 12.4cqw / 0.9 var(--serif);
+  letter-spacing: -0.022em;
+  margin-left: -0.02em;
+}
+.papers {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(14px, 1.8vw, 30px);
+  margin-top: 22px;
+}
+.paper {
+  /* it goes round something no thicker than the piece it is beside */
+  --side: 10px;
+  --front: var(--paper);
+  --in: 7cqw;
+  --why: 11.5;
+  container-type: inline-size;
+  padding: 0 3px 0 13px;
+}
+/* one word, and most of one with nothing below the line: centred on its letters */
+.paper > * {
+  padding-block: 5.4cqw 3.4cqw;
+}
+
+/* ---------- the room ---------- */
+
+.room {
+  /* the lamp is on in here whatever the hour */
+  --ink: var(--card);
+  --ink-soft: color-mix(in srgb, var(--card) 78%, var(--night));
+  display: grid;
+  grid-template-columns: minmax(0, 32.5vw) minmax(0, 1fr);
+  align-items: end;
+  gap: 40px clamp(36px, 6vw, 110px);
+  margin-top: clamp(72px, 8vw, 128px);
+  padding: clamp(56px, 6vw, 104px) var(--gut) clamp(28px, 3vw, 48px);
+  background: var(--night);
   color: var(--ink);
 }
-.canonCount {
-  color: var(--ink-soft);
-  font-size: 0.68rem;
+.enter {
+  --leading: 0.92;
+  container-type: inline-size;
+  align-self: stretch;
+}
+.enter p {
+  margin-top: 1.1em;
+  max-width: 24em;
+  font: 400 clamp(19px, 1.6vw, 28px) / 1.36 var(--serif);
+  text-wrap: pretty;
 }
 
-.state {
-  margin-top: 54px;
-  max-width: 52ch;
-  font-family: var(--mono);
-  font-size: 0.68rem;
-  line-height: 1.9;
-  letter-spacing: 0.06em;
-  color: var(--ink-soft);
-}
+/* ---------- and yours ---------- */
 
-.footer {
-  display: flex;
-  justify-content: space-between;
-  gap: 20px;
-  flex-wrap: wrap;
-  margin-top: 40px;
-  padding-top: 32px;
-  border-top: 1px solid var(--line);
-  font-family: var(--mono);
-  font-size: 0.64rem;
-  letter-spacing: 0.08em;
-  color: var(--ink-soft);
+.after {
+  padding-top: clamp(72px, 8vw, 128px);
 }
-
-/* ---------- motion ---------- */
-
-/* the page arrives in reading order */
-.kicker,
-.h1,
-.lede,
-.ticker,
-.canons,
-.state {
-  animation: heroRise 0.9s var(--ease) both;
+.left {
+  padding-bottom: 0.42em;
+  font: 690 clamp(38px, 5.6vw, 100px) / 0.98 var(--serif);
+  letter-spacing: -0.022em;
 }
-.h1 {
-  animation-delay: 0.08s;
-}
-.lede {
-  animation-delay: 0.2s;
-}
-.ticker {
-  animation-delay: 0.32s;
-}
-.canons {
-  animation-delay: 0.42s;
+.left span {
+  display: block;
+  text-wrap: balance;
 }
 .state {
-  animation-delay: 0.54s;
+  max-width: 44em;
+  padding: 30px var(--gut) 64px;
+  color: var(--ink-soft);
+  font: 400 18px/1.5 var(--serif);
 }
-@keyframes heroRise {
-  from {
-    opacity: 0;
-    transform: translateY(18px);
-    filter: blur(4px);
+
+/* ---------- narrower ----------
+   The shelf is lying down. What is said about it is beside it while there is
+   room, which is all the way down to a phone. */
+
+@media (max-width: 860px) {
+  .words {
+    --size: calc((100vw - 2 * var(--gut)) / 4.9);
+    grid-template-columns: minmax(0, 1fr);
+    padding: 22px var(--gut) 30px;
+  }
+  .headline {
+    padding: 0;
+  }
+  .lede {
+    padding-top: 22px;
+    max-width: 34em;
+    font-size: 19px;
+  }
+  .explain {
+    height: auto;
+    gap: 40px;
+    padding: 0;
+  }
+  .papers {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .paper {
+    --why: 7;
   }
 }
 
-/* a shelf of real titles, sliding past slowly; it stops when you look at it */
-.ticker {
-  margin-top: 46px;
-  overflow: hidden;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-  mask-image: linear-gradient(90deg, transparent, black 10%, black 90%, transparent);
-}
-.tickerTrack {
-  display: flex;
-  width: max-content;
-  animation: tick 70s linear infinite;
-}
-.ticker:hover .tickerTrack {
-  animation-play-state: paused;
-}
-.tickerItem {
-  padding: 12px 22px;
-  font-family: var(--serif);
-  font-size: 1.02rem;
-  font-style: italic;
-  color: var(--ink-soft);
-  white-space: nowrap;
-  border-right: 1px dashed var(--line);
-}
-.tickerItem:nth-child(3n) {
-  color: var(--red);
-}
-@keyframes tick {
-  to {
-    transform: translateX(-50%);
+@media (max-width: 699px) {
+  .explain {
+    padding-top: 6px;
   }
-}
-
-.canonLink {
-  position: relative;
-}
-.canonLink::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  bottom: -1px;
-  height: 1px;
-  width: 100%;
-  background: var(--red);
-  transform: scaleX(0);
-  transform-origin: left;
-  transition: transform 0.45s var(--ease);
-}
-.canonLink:hover::before,
-.canonLink:focus-visible::before {
-  transform: scaleX(1);
+  .room {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 52px var(--gut) 28px;
+  }
+  .after {
+    padding-top: 56px;
+  }
+  .left {
+    padding: 0;
+    font-size: clamp(34px, 10.4vw, 72px);
+  }
+  .state {
+    padding-block: 26px 48px;
+  }
 }

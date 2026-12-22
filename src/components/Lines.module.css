@@ -1,0 +1,24 @@
+.lines {
+  font: 760 var(--size, calc(100cqw / var(--em))) / var(--leading, 0.86) var(--spine);
+  word-spacing: 0.08em;
+  white-space: nowrap;
+}
+.lines span {
+  display: block;
+  font-stretch: var(--wdth);
+  font-weight: var(--wght);
+  letter-spacing: var(--track);
+  /* its ink on the edge, not its side bearing */
+  margin-left: calc(var(--hang) * -1em);
+}
+@media (max-width: 860px) {
+  .lines {
+    font-size: var(--size, calc(100cqw / var(--em-narrow)));
+  }
+  .lines span {
+    font-stretch: var(--wdth-narrow);
+    font-weight: var(--wght-narrow);
+    letter-spacing: var(--track-narrow);
+    margin-left: calc(var(--hang-narrow) * -1em);
+  }
+}

@@ -1,0 +1,80 @@
+/* What the shelves stand in: it sets the size of a unit for everything on them. */
+
+.case {
+  container-type: inline-size;
+  padding: 0 var(--gut);
+  /* boards run off both sides; this is where they are sawn off */
+  overflow-x: clip;
+}
+.shared,
+.whole,
+.sized {
+  /* MEASURE units to the width, standing; 352 to the width, lying down */
+  --u: calc(100cqw / 1328);
+  --pu: calc(100cqw / 352);
+  /* 1 where the titles over the thinnest pieces would be too small to read: Spine leaves them out, and a shelf is no higher than its books */
+  --bare: 0;
+}
+@container (max-width: 1138px) {
+  .shared,
+  .whole,
+  .sized {
+    --bare: 1;
+  }
+}
+.shared,
+.whole {
+  padding-top: clamp(64px, 7vw, 104px);
+}
+/* the first follows straight on from whatever introduced it */
+.shared:first-child,
+.whole:first-child {
+  padding-top: clamp(48px, 5vw, 72px);
+}
+/* the ones that run to both edges of the window. a pile on a phone keeps its gutter */
+@media (min-width: 861px) {
+  .strip {
+    padding: 0;
+  }
+}
+/* a pile with half the width of a tablet to itself, and what is out of it beside it */
+@media (min-width: 700px) and (max-width: 860px) {
+  .strip .sized {
+    --pu: calc(46cqw / 340);
+  }
+}
+/* and in between, a pile no larger than it is on a phone */
+@media (max-width: 699px) {
+  .strip .sized {
+    --pu: calc(min(100cqw, 460px) / 352);
+  }
+}
+.shared > * + * {
+  margin-top: clamp(64px, 7vw, 104px);
+}
+/* two shelves on one board. their names share a line and their boards are one board */
+@media (min-width: 980px) {
+  .shared {
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-rows: auto auto;
+    grid-auto-columns: max-content;
+    column-gap: calc(56 * var(--u));
+  }
+  .shared > * {
+    grid-row: span 2;
+    display: grid;
+    grid-template: subgrid / minmax(0, 1fr);
+    --across: calc(var(--share) * var(--u));
+    width: var(--across);
+  }
+  .shared > * + * {
+    margin-top: 0;
+    --from: calc(56 * var(--u));
+    /* one board, one lamp */
+    --pool: none;
+  }
+  .shared > :not(:last-child) {
+    --to: 0px;
+  }
+}

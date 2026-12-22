@@ -1,46 +1,104 @@
-.bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px 20px;
-  padding: 18px 0 22px;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-  margin-bottom: 34px;
-  font-family: var(--mono);
-  font-size: 0.68rem;
-  letter-spacing: 0.08em;
-}
+/* the switches on the top board */
 
 .group {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 8px;
+  align-items: center;
 }
-
+.where {
+  margin-left: auto;
+}
 .label {
-  color: var(--ink-soft);
-  opacity: 0.7;
-  margin-right: 4px;
+  padding-right: 8px;
 }
 
 .on,
 .off {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 54px;
+  padding: 3px 9px 0;
+  border-bottom: 3px solid transparent;
   text-decoration: none;
-  padding: 5px 12px;
-  border: 1px solid var(--line);
-  border-radius: 99px;
-  color: var(--ink-soft);
-  transition: all 0.2s var(--ease);
 }
 .off:hover {
-  border-color: var(--red);
-  color: var(--red);
+  color: var(--phos);
 }
 .on {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--paper);
+  color: var(--phos);
+  border-bottom-color: currentColor;
+}
+
+/* where you are, as a lit window among dark ones */
+.window {
+  width: 9px;
+  height: 12px;
+  border: 1.5px solid currentColor;
+}
+.on .window {
+  border-color: var(--amber);
+  background: var(--amber);
+}
+
+@media (max-width: 1360px) {
+  .label {
+    display: none;
+  }
+}
+/* somebody signed in has a longer way in beside these, and a handle can be thirty letters */
+@media (min-width: 861px) and (max-width: 1180px) {
+  .on,
+  .off {
+    padding-inline: 7px;
+  }
+  .where .on,
+  .where .off {
+    gap: 6px;
+    font-size: 12px;
+  }
+  .off .window {
+    display: none;
+  }
+}
+@media (max-width: 860px) {
+  .group {
+    margin: 0 -9px;
+  }
+  .where {
+    flex-basis: calc(100% + 18px);
+    border-top: 1px solid var(--night-worn);
+  }
+  /* four countries take the whole width of a phone, so what they are for goes over them */
+  .label {
+    display: block;
+    flex-basis: 100%;
+    padding: 9px 9px 0;
+    margin-bottom: -6px;
+    font-size: 11.5px;
+  }
+  .on,
+  .off {
+    min-height: 46px;
+  }
+  .where .on,
+  .where .off {
+    flex: 1 0 auto;
+    justify-content: center;
+    padding-inline: 4px;
+    font-size: 11.5px;
+    gap: 5px;
+  }
+  /* four countries in the width of a phone: only the lit window is worth the room */
+  .off .window {
+    display: none;
+  }
+}
+@media (max-width: 345px) {
+  .where .on,
+  .where .off {
+    flex-basis: 50%;
+    justify-content: flex-start;
+    padding-inline: 9px;
+  }
 }

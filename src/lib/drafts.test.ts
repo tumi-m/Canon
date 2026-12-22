@@ -29,6 +29,12 @@ describe("newLinkSchema", () => {
     expect(newLinkSchema.safeParse({ ...good, why: "x".repeat(WHY_MAX + 1) }).success).toBe(false);
   });
 
+  it("takes a length it can read, or none", () => {
+    for (const runtime of [undefined, "", "1hr 47m", "1h30", "500h"]) expect(newLinkSchema.safeParse({ ...good, runtime }).success, runtime).toBe(true);
+    for (const runtime of ["90", "ages", "2h ish", "9999h", "99999999999999999h"]) expect(newLinkSchema.safeParse({ ...good, runtime }).success, runtime).toBe(false);
+    expect(newLinkSchema.safeParse({ ...good, runtime: "9999h" }).error?.issues[0]?.message).toBe("500 hours is the most anything here can take.");
+  });
+
   it("only knows three shelves", () => {
     expect(newLinkSchema.safeParse({ ...good, weight: 4 }).success).toBe(false);
   });
@@ -64,7 +70,8 @@ describe("parseStored", () => {
   it("drops anything storage hands back that is not a valid draft", () => {
     const tampered = { ...draft, why: "x".repeat(WHY_MAX + 5) };
     const notADraft = { ...draft, work: { ...draft.work, id: "tumelo-1" } };
-    expect(parseStored(JSON.stringify([draft, tampered, notADraft, 42]))).toEqual([draft]);
+    const notALink = { ...draft, work: { ...draft.work, url: "vbscript:msgbox(1)" } };
+    expect(parseStored(JSON.stringify([draft, tampered, notADraft, notALink, 42]))).toEqual([draft]);
   });
 
   it("treats garbage as no drafts at all", () => {

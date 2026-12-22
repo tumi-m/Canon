@@ -60,7 +60,8 @@ export const REGIONS = {
 export type KnownRegion = keyof typeof REGIONS;
 
 export function isKnownRegion(region: string): region is KnownRegion {
-  return region in REGIONS;
+  // not `in`, which finds what every object has: ?region=constructor
+  return Object.hasOwn(REGIONS, region);
 }
 
 export function regionName(region: Region): string {

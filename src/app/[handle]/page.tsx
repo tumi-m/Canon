@@ -1,17 +1,20 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import Link from "next/link";
 import { allHandles, getCanon } from "@/lib/canon";
 import { accountCanon, type AccountCanon } from "@/lib/profiles";
 import type { Entry } from "@/lib/schema";
-import AccountLink from "@/components/AccountLink";
-import { isKnownRegion, PROVIDERS, regionName } from "@/lib/availability";
-import { formatMinutes, totalMinutes } from "@/lib/runtime";
+import { isKnownRegion, PROVIDERS } from "@/lib/availability";
+import { letter } from "@/lib/lettering";
+import { inWords, sayTotal, toMinutes } from "@/lib/runtime";
 import CanonList from "@/components/CanonList";
-import CanonGallery from "@/components/CanonGallery";
+import Keeping from "@/components/Keeping";
+import Masthead, { Footer } from "@/components/Masthead";
+import Shelves from "@/components/Shelves";
 import ViewSwitch from "@/components/ViewSwitch";
 import RoomLauncher from "@/components/RoomLauncher";
-import { DraftShelf } from "@/components/AddLink";
+import { cut, vars } from "@/components/Spine";
+import OwnersLine from "@/components/OwnersLine";
+import { DraftShelf, DraftsToMove } from "@/components/AddLink";
 import styles from "./page.module.css";
 
 type Params = { handle: string };
@@ -22,8 +25,9 @@ export function generateStaticParams(): Params[] {
   return allHandles().map((handle) => ({ handle }));
 }
 
-/** A seed canon, or the canon of the account that claimed this handle. */
-async function canonAt(handle: string): Promise<(Omit<AccountCanon, "entries"> & { entries: readonly Entry[] }) | null> {
+/** A seed canon, or the canon of the account that claimed this handle. Only an account's can be anybody's to change. */
+type Canon = (Omit<AccountCanon, "entries" | "own"> & { own: null; entries: readonly Entry[] }) | (AccountCanon & { own: object });
+async function canonAt(handle: string): Promise<Canon | null> {
   const seed = getCanon(handle);
   return seed ? { ...seed, own: null } : accountCanon(handle);
 }
@@ -61,72 +65,125 @@ export default async function CanonPage({
   // the wall is the default: taste reads faster as pictures than as a list
   const view = requestedView === "list" ? "list" : "wall";
 
-  const runtime = formatMinutes(totalMinutes(canon.entries.map((e) => e.work.runtime)));
-  const changed = canon.entries.filter((e) => e.weight === 3).length;
+  const { entries, displayName, own } = canon;
+  const bare = entries.length === 0;
+
+  const intro = (
+    <section className={`${styles.intro} ${own && bare ? styles.fresh : ""}`}>
+      <div className={styles.whose}>
+        <Name>{displayName}</Name>
+        <div className={styles.about}>
+          {canon.bio ? <p className={styles.bio}>{canon.bio}</p> : null}
+          {bare ? null : <Sum entries={entries} />}
+        </div>
+        {own && !bare ? <OwnersLine /> : null}
+      </div>
+      {/* an empty room is nowhere to send somebody. until there is something in it, who will see it is what matters here */}
+      {!bare ? (
+        <RoomLauncher
+          entries={entries}
+          region={region}
+          services={Object.keys(PROVIDERS)}
+          displayName={displayName}
+          handle={canon.handle}
+          listHref={`/${canon.handle}?region=${region}&view=list`}
+        />
+      ) : own ? (
+        <OwnersLine />
+      ) : null}
+    </section>
+  );
 
   return (
-    <main className={styles.page}>
-      <header className={styles.masthead}>
-        <Link href="/" className={styles.wordmark}>
-          canon<span className={styles.dot}>.</span>
-        </Link>
-        <span className={styles.handle}>/{canon.handle}</span>
-        <AccountLink className={styles.account} />
-      </header>
+    <>
+      <Masthead handle={canon.handle} entries={entries}>
+        {bare ? null : <ViewSwitch handle={canon.handle} region={region} view={view} />}
+      </Masthead>
+      <main>
+        {canon.own ? (
+          <Keeping handle={canon.handle} entries={canon.entries} open={canon.own.open} region={region} view={view}>
+            {intro}
+            <DraftsToMove />
+          </Keeping>
+        ) : (
+          <>
+            {intro}
+            <div id="canon-view" className={styles.view}>
+              {bare ? (
+                <p className={styles.bare}>{nothingHere(canon)}</p>
+              ) : view === "list" ? (
+                <CanonList entries={entries} region={region} />
+              ) : (
+                <Shelves entries={entries} region={region} />
+              )}
+            </div>
+          </>
+        )}
 
-      <section className={styles.intro}>
-        <p className={styles.kicker}>the content that made</p>
-        <h1 className={styles.name}>{canon.displayName}</h1>
-        <p className={styles.bio}>{canon.bio}</p>
-
-        <dl className={styles.stats}>
-          <div>
-            <dt>pieces</dt>
-            <dd>{canon.entries.length}</dd>
-          </div>
-          <div>
-            <dt>runtime</dt>
-            <dd>{runtime}</dd>
-          </div>
-          <div>
-            <dt>changed me</dt>
-            <dd>{changed}</dd>
-          </div>
-          <div>
-            <dt>showing for</dt>
-            <dd>{regionName(region)}</dd>
-          </div>
-        </dl>
-
-        <div className={styles.cta}>
-          <RoomLauncher
-            entries={canon.entries}
-            region={region}
-            services={Object.keys(PROVIDERS)}
-            displayName={canon.displayName}
-            handle={canon.handle}
-            listHref={`/${canon.handle}?region=${region}&view=list`}
-          />
-        </div>
-      </section>
-
-      {/* adding to it: a draft in this browser until sign-in exists */}
-      <DraftShelf handle={canon.handle} />
-
-      <div id="canon-view" className={styles.viewAnchor}>
-        <ViewSwitch handle={canon.handle} region={region} view={view} />
-      </div>
-
-      {view === "list" ? (
-        <CanonList entries={canon.entries} region={region} />
-      ) : (
-        <CanonGallery entries={canon.entries} region={region} />
-      )}
-
-      <footer className={styles.footer}>
-        <span>canon.</span>
-        <span>streaming data via JustWatch / TMDB</span>
-      </footer>
-    </main>
+        {bare ? null : <p className={styles.end}>{thatsAll(entries.length)} the rest of the day is yours.</p>}
+        {/* adding to somebody else's: a draft in this browser. on a closed shelf only the ones already made, which would seem to be gone */}
+        {own ? null : <DraftShelf handle={canon.handle} shut={bare} />}
+      </main>
+      <Footer />
+    </>
   );
 }
+
+/** Units the name has to itself, across and down. The css makes that the width of its column. */
+const NAME = { length: 816, line: 150, block: 230, least: 140 };
+
+/** A name, as large as it goes: on one line if it can be, or on as many as it takes. Never cut. */
+function Name({ children }: { children: string }) {
+  const name = children.replace(/\s+/g, " ").trim();
+  const one = letter(name, { length: NAME.length, depth: NAME.line, lines: 1 });
+  // too small on one line it stops being monumental, and two or three open ones are better
+  const set = one && !one.cut && one.size >= NAME.least ? one : letter(name, { length: NAME.length, depth: NAME.block, lines: 4 });
+  if (!set) return <h1 className={styles.name}>{name}</h1>;
+  let rest = name;
+  return (
+    <h1
+      className={`${styles.name} ${styles.lettered}`}
+      data-face={set.face}
+      style={vars({ "--size": set.size, "--leading": set.leading, "--rise": set.rise })}
+    >
+      {set.lines.map((line, i) => {
+        // a space where the name has one, so that it is still the name to whoever reads it aloud or copies it
+        const space = rest.startsWith(" ") ? " " : "";
+        rest = rest.slice(space.length + line.text.length);
+        return (
+          <span key={i} dir="auto" style={cut(line)}>
+            {space}
+            {line.text}
+          </span>
+        );
+      })}
+    </h1>
+  );
+}
+
+/** "16 pieces, 21h 5m. eight changed me." */
+function Sum({ entries }: { entries: readonly Entry[] }) {
+  const lengths = entries.map((e) => toMinutes(e.work.runtime));
+  const total = sayTotal(
+    lengths.reduce((sum, minutes) => sum + minutes, 0),
+    lengths.filter((minutes) => !minutes).length,
+  );
+  const changed = entries.filter((e) => e.weight === 3).length;
+  return (
+    <p className={styles.sum}>
+      {entries.length === 1 ? "one piece" : `${entries.length} pieces`}, {total}.{" "}
+      {changed ? (
+        <span className={styles.changed}>
+          {changed < entries.length ? inWords(changed) : changed === 1 ? "it" : changed === 2 ? "both" : "all of them"} changed me.
+        </span>
+      ) : null}
+    </p>
+  );
+}
+
+const thatsAll = (pieces: number) =>
+  pieces === 1 ? "that’s the only one so far." : pieces === 2 ? "that’s both of them." : `that’s all ${inWords(pieces)}.`;
+
+/** Closed, or empty: a visitor is told which, and never how much is behind a closed one. */
+const nothingHere = ({ audience, displayName }: Pick<AccountCanon, "audience" | "displayName">) =>
+  audience === "everyone" ? "nothing is out on this shelf yet." : `this shelf is closed. who gets to see it is up to ${displayName}.`;

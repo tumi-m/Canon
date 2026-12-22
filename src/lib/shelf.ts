@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "./database.types";
-import { kindFromUrl, type newLinkSchema } from "./drafts";
+import { kindOf, type newLinkSchema } from "./drafts";
 import { canonicalUrl, rearrange, STEP } from "./links";
 import { entrySchema, weightSchema, type Entry } from "./schema";
 import { videoIdFrom } from "./youtube";
@@ -98,7 +98,7 @@ async function workFor(client: Client, link: Link): Promise<string> {
 
   const made = await client
     .from("works")
-    .insert({ kind: kindFromUrl(url), title: link.title, canonical_url: url, runtime: link.runtime || null })
+    .insert({ kind: kindOf(link), title: link.title, canonical_url: url, runtime: link.runtime || null })
     .select("id")
     .single();
   if (!made.error) return made.data.id;
@@ -134,13 +134,32 @@ export async function putOn(client: Client, ownerId: string, link: Link): Promis
   return kept;
 }
 
-export type Change = { why: string; weight: Entry["weight"]; highlighted: boolean };
+export type Change = { why?: string | undefined; weight?: Entry["weight"] | undefined; highlighted?: boolean | undefined };
+/** The why was not what whoever is changing it thought it was. `now` is what it says. */
+export class SaidSince extends Error {
+  constructor(readonly now: string) {
+    super("the why has changed since it was read");
+  }
+}
 
-/** Say it better, or move it to another shelf. False if there is no such piece of theirs. */
-export async function change(client: Client, id: string, to: Change): Promise<boolean> {
+/**
+ * Say it better, or move it to another shelf, and leave alone whatever `to`
+ * does not mention. False if there is no such piece of theirs. Given the why
+ * they were looking at, it throws SaidSince rather than write over another.
+ */
+export async function change(client: Client, id: string, to: Change, had?: string): Promise<boolean> {
+  if (to.why !== undefined && had !== undefined) {
+    const now = await client.from("entries").select("why").eq("id", id).maybeSingle();
+    if (now.error) throw new Error(`could not read entry ${id}: ${now.error.message}`);
+    if (now.data && now.data.why !== had && now.data.why !== to.why) throw new SaidSince(now.data.why);
+  }
   const { data, error } = await client
     .from("entries")
-    .update({ why: to.why, weight: weightSchema.parse(to.weight), highlighted: to.highlighted })
+    .update({
+      ...(to.why === undefined ? {} : { why: to.why }),
+      ...(to.weight === undefined ? {} : { weight: weightSchema.parse(to.weight) }),
+      ...(to.highlighted === undefined ? {} : { highlighted: to.highlighted }),
+    })
     .eq("id", id)
     .select("id");
   if (error) throw new Error(`could not change entry ${id}: ${error.message}`);
@@ -154,8 +173,8 @@ export async function takeOff(client: Client, id: string): Promise<boolean> {
   return data.length === 1;
 }
 
-/** Put the shelf in this order, rewriting as few rows as will do it. */
-export async function arrange(client: Client, ownerId: string, ids: readonly string[]): Promise<void> {
+/** Put the shelf in this order, rewriting as few rows as will do it. Comes back with any of them that are not on it. */
+export async function arrange(client: Client, ownerId: string, ids: readonly string[]): Promise<string[]> {
   const shelfId = await shelfFor(client, ownerId);
   const { data, error } = await client.from("entries").select("id, position").eq("shelf_id", shelfId);
   if (error) throw new Error(`could not read the order of the shelf: ${error.message}`);
@@ -165,6 +184,8 @@ export async function arrange(client: Client, ownerId: string, ids: readonly str
   );
   const failed = results.find((r) => r.error)?.error;
   if (failed) throw new Error(`could not reorder the shelf: ${failed.message}`);
+  const there = new Set(data.map((row) => row.id));
+  return ids.filter((id) => !there.has(id));
 }
 
 /**

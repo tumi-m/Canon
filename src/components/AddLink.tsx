@@ -1,18 +1,26 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { details } from "@/app/[handle]/actions";
 import {
   DRAFTS_EVENT,
   entryFromLink,
+  kindFromUrl,
   loadDrafts,
   newLinkSchema,
   saveDrafts,
   type Accepts,
   type NewLink,
 } from "@/lib/drafts";
+import { isOn } from "@/lib/keeping";
+import { addressIn } from "@/lib/links";
+import { KIND_LABEL, kindSchema, type Entry, type Kind } from "@/lib/schema";
+import { accountsEnabled } from "@/lib/supabase/env";
 import { videoIdFrom } from "@/lib/youtube";
-import { WEIGHT_LABEL, WHY_MAX, type Entry } from "@/lib/schema";
+import { shelfNameOf, Strip, WhichPaper, WhyField } from "./Paper";
 import { DEFAULT_SHELF_NAMES } from "./room/world";
+import { useKeeping } from "./useKeeping";
+import controls from "./controls.module.css";
 import styles from "./AddLink.module.css";
 
 /**
@@ -37,16 +45,7 @@ export function useDrafts(handle: string) {
     };
   }, [handle]);
 
-  const add = useCallback(
-    (link: ReturnType<typeof newLinkSchema.parse>) => {
-      const id =
-        typeof crypto !== "undefined" && "randomUUID" in crypto
-          ? crypto.randomUUID()
-          : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
-      return saveDrafts(handle, [...loadDrafts(handle), entryFromLink(link, id)]);
-    },
-    [handle],
-  );
+  const add = useCallback((link: ReturnType<typeof newLinkSchema.parse>) => keepDraft(handle, link), [handle]);
 
   const remove = useCallback(
     (id: string) => saveDrafts(handle, loadDrafts(handle).filter((d) => d.work.id !== id)),
@@ -56,20 +55,41 @@ export function useDrafts(handle: string) {
   return { drafts, add, remove };
 }
 
-/** Where a new piece can go: the four shelves, in the building's own words. */
-const choices = (names: readonly string[]): { name: string; accepts: Accepts }[] => [
-  { name: names[0] ?? DEFAULT_SHELF_NAMES[0], accepts: { weight: 3, highlighted: false } },
-  { name: names[1] ?? DEFAULT_SHELF_NAMES[1], accepts: { weight: 3, highlighted: true } },
-  { name: names[2] ?? DEFAULT_SHELF_NAMES[2], accepts: { weight: 2, highlighted: false } },
-  { name: names[3] ?? DEFAULT_SHELF_NAMES[3], accepts: { weight: 1, highlighted: false } },
-];
+/** One more draft on this device. False if this browser would not keep it. */
+export function keepDraft(handle: string, link: ReturnType<typeof newLinkSchema.parse>): boolean {
+  const id =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+  return saveDrafts(handle, [...loadDrafts(handle), entryFromLink(link, id)]);
+}
 
-const same = (a: Accepts, b: Accepts) => a.weight === b.weight && a.highlighted === b.highlighted;
+type Field = "url" | "title" | "why" | "runtime" | "form";
+
+/** What had been written when the form was closed without saving it, and which of it they wrote themselves. */
+type Unfinished = { link: Partial<NewLink>; theirs: { title: boolean; runtime: boolean; kind: boolean } };
 
 /**
- * Add something to a canon: a link, what it is called, why it is here, and
- * which shelf. Validated with the same schema the real write will use, so
- * what is refused here will be refused there.
+ * The last of those. A why can take all evening and escape is one key, so
+ * the form comes back with it in. In memory and no further: it is nobody
+ * else's business, and a draft is what is kept.
+ */
+let unfinished: Unfinished | null = null;
+
+/** The kinds somebody might have to say. That a video is one, its address says. */
+const KINDS = kindSchema.options.filter((kind) => kind !== "youtube");
+
+/**
+ * Add something to a canon: a blank sleeve, and a band to write the why on.
+ *
+ * Paste a link and it is asked what it is called; what it answers goes in
+ * wherever nothing has been typed yet, and never over anything that has. The
+ * rest is validated with the same schema the server uses, so what is refused
+ * there is refused here first.
+ *
+ * The same form does for a canon that is yours, where `onSave` puts the piece
+ * on your shelf, and for one that is not, where it keeps a draft on this
+ * device. Which of them it is, it finds out for itself.
  */
 export function AddLinkForm({
   tone = "paper",
@@ -77,6 +97,9 @@ export function AddLinkForm({
   shelfNames = DEFAULT_SHELF_NAMES,
   onSave,
   onClose,
+  from,
+  problem,
+  news,
 }: {
   /** "room" draws it for the dark, over the 3d room */
   tone?: "paper" | "room";
@@ -86,234 +109,488 @@ export function AddLinkForm({
   /** returns false if it could not be kept */
   onSave: (link: ReturnType<typeof newLinkSchema.parse>) => boolean;
   onClose: () => void;
+  /** what is written on it already */
+  from?: Partial<NewLink> | undefined;
+  /** and what was wrong with that */
+  problem?: string | undefined;
+  /** anything that happens while it is open */
+  news?: ReactNode;
 }) {
   const id = useId();
-  const [url, setUrl] = useState("");
-  const [title, setTitle] = useState("");
-  const [why, setWhy] = useState("");
-  const [runtime, setRuntime] = useState("");
-  const [shelf, setShelf] = useState<Accepts>(accepts);
-  const [errors, setErrors] = useState<Partial<Record<keyof NewLink | "form", string>>>({});
+  const keeping = useKeeping();
+  // something to put in it comes before something that was left in it
+  const [left, setLeft] = useState(() => (from ? null : unfinished));
+  const older = useRef(left ? null : unfinished);
+  const written = from ?? left?.link;
+  const [url, setUrl] = useState(written?.url ?? "");
+  const [title, setTitle] = useState(written?.title ?? "");
+  const [why, setWhy] = useState(written?.why ?? "");
+  const [runtime, setRuntime] = useState(written?.runtime ?? "");
+  const [kind, setKind] = useState<Kind | null>(written?.kind ?? null);
+  const [shelf, setShelf] = useState<Accepts>(
+    written?.weight ? { weight: written.weight, highlighted: written.highlighted ?? false } : accepts,
+  );
+  const [errors, setErrors] = useState<Partial<Record<Field, string>>>(problem ? { form: problem } : {});
+  const [found, setFound] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [put, setPut] = useState<string | null>(null);
   const first = useRef<HTMLInputElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+
+  /** what the person has written themselves, which nothing found may touch */
+  const theirs = useRef(left?.theirs ?? { title: !!from?.title, runtime: !!from?.runtime, kind: !!from?.kind });
+  const asked = useRef<string | null>(null);
+  const soon = useRef<number | undefined>(undefined);
+
+  const address = addressIn(url);
+  const linked = newLinkSchema.shape.url.safeParse(address).success;
+  const video = videoIdFrom(address);
+  const there = linked && keeping ? isOn(keeping.entries, address) : undefined;
+
+  const ask = async (text: string) => {
+    window.clearTimeout(soon.current);
+    const link = addressIn(text);
+    if (link === asked.current) return;
+    asked.current = link;
+    // whatever was found belonged to the last link
+    setFound(null);
+    setAsking(false);
+    if (!theirs.current.title) setTitle("");
+    if (!theirs.current.runtime) setRuntime("");
+    if (!theirs.current.kind) setKind(null);
+    if (!newLinkSchema.shape.url.safeParse(link).success) return;
+    setAsking(true);
+    // it is allowed not to know, and says nothing if it does not: the boxes are there to be typed in
+    const said = await details(link).catch(() => null);
+    if (asked.current !== link) return;
+    setAsking(false);
+    if (!said) return;
+    setFound(said.title);
+    if (!theirs.current.title) {
+      setTitle(said.title);
+      setErrors((was) => ({ ...was, title: undefined }));
+    }
+    if (!theirs.current.runtime && said.runtime) setRuntime(said.runtime);
+    if (!theirs.current.kind && said.kind !== "youtube") setKind(said.kind);
+  };
+  const askNow = useRef(ask);
+  askNow.current = ask;
+
+  /** what would be lost if it closed now: anything they wrote, or a link they put in it themselves */
+  const losing = useRef<Unfinished | null>(null);
+  losing.current =
+    why.trim() || theirs.current.title || theirs.current.runtime || (url.trim() && url !== from?.url)
+      ? { link: { url, title, why, runtime, ...(kind ? { kind } : {}), ...shelf }, theirs: theirs.current }
+      : null;
 
   useEffect(() => {
-    first.current?.focus();
+    // a link it came with is asked about at once, and the why is what is left to write
+    if (written?.url) void askNow.current(written.url);
+    const say = form.current?.querySelector("textarea");
+    (written?.url ? say : first.current)?.focus();
+    // on the end of what is there, to go on from
+    say?.setSelectionRange(say.value.length, say.value.length);
+    return () => {
+      window.clearTimeout(soon.current);
+      asked.current = null;
+      // however it was closed. with nothing to lose, whatever was waiting before it goes on waiting
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- not a node: what it holds by the time this closes is the point
+      unfinished = losing.current ?? older.current;
+    };
+    // only as it opens
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const video = videoIdFrom(url.trim());
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
+    const another = ((e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value === "another";
     const parsed = newLinkSchema.safeParse({
-      url: url.trim(),
+      url: address,
       title,
       why,
       weight: shelf.weight,
       highlighted: shelf.highlighted,
       runtime: runtime.trim() || undefined,
+      kind: kind ?? undefined,
     });
-    if (!parsed.success) {
-      const next: typeof errors = {};
-      for (const issue of parsed.error.issues) {
-        const field = issue.path[0] as keyof NewLink | undefined;
-        if (field && !next[field]) next[field] = issue.message;
-      }
+    const next: Partial<Record<Field, string>> = {};
+    for (const issue of parsed.error?.issues ?? []) {
+      const at = issue.path[0] as Field;
+      next[at] ??= issue.message;
+    }
+    if (there) next.url = "that one is already on your shelf.";
+    if (!parsed.success || Object.values(next).some(Boolean)) {
       setErrors(next);
+      // to the first thing that needs another go, once the page says which that is
+      window.setTimeout(() => form.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus());
       return;
     }
     if (!onSave(parsed.data)) {
-      setErrors({ form: "this browser would not keep it — private browsing, perhaps" });
+      setErrors({ form: "this browser would not keep it. private browsing, perhaps?" });
       return;
     }
-    onClose();
+    // it is somewhere else now, so there is nothing here to lose
+    empty();
+    if (!another) return onClose();
+    setPut(parsed.data.title);
+    form.current?.parentElement?.scrollTo({ top: 0 });
   };
 
-  const field = (name: keyof NewLink) => ({
+  /** A blank sleeve again. */
+  const empty = () => {
+    asked.current = null;
+    theirs.current = { title: false, runtime: false, kind: false };
+    losing.current = null;
+    setLeft(null);
+    setUrl("");
+    setTitle("");
+    setWhy("");
+    setRuntime("");
+    setKind(null);
+    setFound(null);
+    setErrors({});
+    first.current?.focus();
+  };
+
+  const field = (name: Field) => ({
+    id: `${id}-${name}`,
+    className: controls.field,
     "aria-invalid": errors[name] ? true : undefined,
-    "aria-describedby": errors[name] ? `${id}-${name}-error` : undefined,
+    "aria-describedby": errors[name] ? `${id}-${name}-problem` : undefined,
   });
-  const error = (name: keyof NewLink | "form") =>
+  const wrong = (name: Field) =>
     errors[name] ? (
-      <p id={`${id}-${name}-error`} className={styles.error} role="alert">
+      <p id={`${id}-${name}-problem`} className={controls.problem} role="alert">
         {errors[name]}
       </p>
     ) : null;
 
   return (
-    <div
-      className={`${styles.backdrop} ${tone === "room" ? styles.room : ""}`}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={`${id}-title`}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          e.stopPropagation();
-          onClose();
-        }
-      }}
-    >
-      <form className={styles.card} onSubmit={submit} noValidate>
-        <p className={styles.kicker}>a draft · kept in this browser</p>
-        <h2 id={`${id}-title`} className={styles.heading}>
-          add something to the shelves
-        </h2>
+    <Sheet tone={tone} onClose={onClose}>
+      <form ref={form} className={styles.sleeve} onSubmit={submit} noValidate>
+        {news}
+        <div className={styles.part}>
+          <div className={styles.head}>
+            <h2 className={styles.heading}>paste a link,</h2>
+            <button type="button" className={controls.plain} onClick={onClose}>
+              never mind
+            </button>
+          </div>
 
-        <label className={styles.label} htmlFor={`${id}-url`}>
-          the link
-        </label>
-        <input
-          ref={first}
-          id={`${id}-url`}
-          className={styles.input}
-          type="url"
-          inputMode="url"
-          placeholder="https://…"
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          {...field("url")}
-        />
-        {error("url")}
-        {video ? <p className={styles.hint}>a youtube video — it will play on the set in the room</p> : null}
+          {left ? (
+            <p className={styles.note}>
+              this is what you had written.{" "}
+              <button type="button" className={controls.plain} onClick={empty}>
+                start again
+              </button>
+            </p>
+          ) : null}
 
-        <label className={styles.label} htmlFor={`${id}-title-input`}>
-          what it is called
-        </label>
-        <input
-          id={`${id}-title-input`}
-          className={styles.input}
-          value={title}
-          maxLength={200}
-          onChange={(e) => setTitle(e.target.value)}
-          {...field("title")}
-        />
-        {error("title")}
-
-        <label className={styles.label} htmlFor={`${id}-why`}>
-          why it is here
-          <span className={styles.count} aria-hidden="true">
-            {why.length}/{WHY_MAX}
-          </span>
-        </label>
-        <textarea
-          id={`${id}-why`}
-          className={styles.textarea}
-          rows={3}
-          maxLength={WHY_MAX}
-          placeholder="one line. what it did to you."
-          value={why}
-          onChange={(e) => setWhy(e.target.value)}
-          {...field("why")}
-        />
-        {error("why")}
-
-        <fieldset className={styles.shelves}>
-          <legend className={styles.label}>which shelf</legend>
-          {choices(shelfNames).map((choice) => (
-            <label
-              key={choice.name}
-              className={`${styles.shelf} ${same(choice.accepts, shelf) ? styles.shelfOn : ""}`}
-            >
-              <input
-                type="radio"
-                name={`${id}-shelf`}
-                checked={same(choice.accepts, shelf)}
-                onChange={() => setShelf(choice.accepts)}
-              />
-              {choice.name}
+          <div className={styles.line}>
+            <label className={controls.label} htmlFor={`${id}-url`}>
+              the link
             </label>
-          ))}
-        </fieldset>
+            <input
+              ref={first}
+              {...field("url")}
+              type="url"
+              inputMode="url"
+              autoComplete="off"
+              placeholder="https://…"
+              value={url}
+              onChange={(e) => {
+                const text = e.target.value;
+                setUrl(text);
+                setPut(null);
+                setErrors((was) => ({ ...was, url: undefined, form: undefined }));
+                window.clearTimeout(soon.current);
+                // a paste is finished; somebody typing one out is not
+                const pasted = (e.nativeEvent as InputEvent).inputType === "insertFromPaste";
+                soon.current = window.setTimeout(() => void ask(text), pasted ? 0 : 600);
+              }}
+              onPaste={(e) => {
+                // a share button often wraps the link in a sentence, which a url box would throw away
+                const text = e.clipboardData.getData("text");
+                const inside = addressIn(text);
+                if (e.currentTarget.value || inside === text) return;
+                e.preventDefault();
+                setUrl(inside);
+                void ask(inside);
+              }}
+              onBlur={() => void ask(url)}
+            />
+            {wrong("url")}
+            <p className={styles.found} role="status">
+              {put
+                ? `“${put}” is on the shelf. what is next?`
+                : there
+                  ? `that one is already on your shelf: “${there.work.title}”.`
+                  : found
+                    ? `found it: ${found}`
+                    : asking
+                      ? "asking what it is called…"
+                      : null}
+              {video ? <span>a youtube video. it will play on the set in the room.</span> : null}
+            </p>
+          </div>
 
-        <label className={styles.label} htmlFor={`${id}-runtime`}>
-          how long <span className={styles.optional}>optional</span>
-        </label>
-        <input
-          id={`${id}-runtime`}
-          className={`${styles.input} ${styles.short}`}
-          placeholder="1hr 47m"
-          value={runtime}
-          maxLength={20}
-          onChange={(e) => setRuntime(e.target.value)}
-          {...field("runtime")}
-        />
-        {error("runtime")}
-        {error("form")}
+          <div className={styles.line}>
+            <label className={controls.label} htmlFor={`${id}-title`}>
+              what it is called
+            </label>
+            <input
+              {...field("title")}
+              value={title}
+              maxLength={200}
+              autoComplete="off"
+              dir="auto"
+              onChange={(e) => {
+                setTitle(e.target.value);
+                theirs.current.title = e.target.value !== "";
+                setErrors((was) => ({ ...was, title: undefined }));
+              }}
+            />
+            {wrong("title")}
+          </div>
 
-        <p className={styles.note}>
-          until sign-in exists this stays in this browser, marked as a draft — nobody else can
-          see it. when accounts arrive it moves into your canon.
-        </p>
+          <div className={styles.pair}>
+            <div className={styles.line}>
+              <label className={controls.label} htmlFor={`${id}-runtime`}>
+                how long <span className={styles.optional}>if you know</span>
+              </label>
+              <input
+                {...field("runtime")}
+                placeholder="1hr 47m"
+                value={runtime}
+                maxLength={20}
+                autoComplete="off"
+                onChange={(e) => {
+                  setRuntime(e.target.value);
+                  theirs.current.runtime = e.target.value !== "";
+                  setErrors((was) => ({ ...was, runtime: undefined }));
+                }}
+              />
+            </div>
+            {linked && !video ? (
+              <div className={styles.line}>
+                <label className={controls.label} htmlFor={`${id}-kind`}>
+                  what it is
+                </label>
+                <select
+                  id={`${id}-kind`}
+                  className={controls.field}
+                  value={kind ?? kindFromUrl(address)}
+                  onChange={(e) => {
+                    setKind(kindSchema.parse(e.target.value));
+                    theirs.current.kind = true;
+                  }}
+                >
+                  {KINDS.map((k) => (
+                    <option key={k} value={k}>
+                      {k === "other" ? "something else" : KIND_LABEL[k]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+          </div>
+          {wrong("runtime")}
+        </div>
 
-        <div className={styles.actions}>
-          <button type="button" className={styles.secondary} onClick={onClose}>
-            cancel
-          </button>
-          <button type="submit" className={styles.primary}>
-            put it on the shelf
-          </button>
+        <Strip weight={shelf.weight} className={styles.band}>
+          <p className={styles.say} aria-hidden="true">
+            and say why.
+          </p>
+          <WhyField
+            label="why it is here"
+            value={why}
+            problem={errors.why}
+            onChange={(next) => {
+              setWhy(next);
+              setErrors((was) => ({ ...was, why: undefined }));
+            }}
+          />
+        </Strip>
+
+        <div className={styles.part}>
+          <WhichPaper value={shelf} onChange={setShelf} names={shelfNames} inRoom={tone === "room"} />
+          {wrong("form")}
+          <div className={styles.actions}>
+            <button type="submit" className={controls.go}>
+              put it on the shelf
+            </button>
+            {keeping ? (
+              <button type="submit" value="another" className={controls.press}>
+                and add another
+              </button>
+            ) : null}
+          </div>
+          {keeping ? null : (
+            <p className={styles.note}>
+              this is a draft. it stays in this browser{accountsEnabled() ? "" : " until sign-in exists"}, marked as one, and
+              nobody else can see it.
+            </p>
+          )}
         </div>
       </form>
-    </div>
+    </Sheet>
   );
 }
 
 /**
- * On the canon page: the way to add something, and what has been added on
- * this device so far — each one plainly a draft, and each one removable.
+ * What the form is laid over the page on. On the page that is a real dialog,
+ * so the browser keeps the keyboard in it and gives it back afterwards. The
+ * room does that for itself, and has the keyboard walking about besides:
+ * nothing typed in here is for it.
  */
-export function DraftShelf({ handle }: { handle: string }) {
+function Sheet({ tone, onClose, children }: { tone: "paper" | "room"; onClose: () => void; children: ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+
+  // closed before it is gone, or the browser forgets to give the keyboard back to whatever opened it
+  useLayoutEffect(() => {
+    const el = dialog.current;
+    el?.showModal();
+    return () => el?.close();
+  }, []);
+
+  const named = "add something to the shelves";
+  if (tone === "room")
+    return (
+      <div
+        className={`${styles.sheet} ${styles.room}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={named}
+        data-on="night"
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Escape") onClose();
+        }}
+      >
+        {children}
+      </div>
+    );
+  return (
+    <dialog
+      ref={dialog}
+      className={styles.sheet}
+      aria-label={named}
+      onCancel={(e) => {
+        e.preventDefault();
+        close.current();
+      }}
+    >
+      {children}
+    </dialog>
+  );
+}
+
+/** Drafts, each one plainly a draft and each one removable. */
+function Drafts({
+  drafts,
+  remove,
+  problems,
+}: {
+  drafts: readonly Entry[];
+  remove: (id: string) => void;
+  problems?: ReadonlyMap<string, string>;
+}) {
+  return (
+    <ul className={styles.drafts}>
+      {drafts.map((d) => (
+        <li key={d.work.id} className={styles.draft}>
+          <span className={styles.badge}>draft</span>
+          <div className={styles.draftSaid}>
+            <a href={d.work.url} target="_blank" rel="noopener noreferrer" className={styles.draftTitle} dir="auto">
+              {d.work.title}
+            </a>
+            <p className={styles.draftWhy} dir="auto">
+              {d.why}
+            </p>
+            {problems?.get(d.work.id) ? <p className={controls.problem}>{problems.get(d.work.id)}</p> : null}
+          </div>
+          <span className={styles.draftShelf}>{shelfNameOf(d)}</span>
+          <button className={`${controls.plain} ${styles.remove}`} onClick={() => remove(d.work.id)} aria-label={`remove ${d.work.title}`}>
+            remove
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * On the page of a canon that is not yours, or before there are accounts: the
+ * way to add something, in a line, until something has been; then what has
+ * been added on this device so far. On a shelf with nothing to be seen on it
+ * there is nothing to add to, so only what was added before is there.
+ */
+export function DraftShelf({ handle, shut = false }: { handle: string; shut?: boolean }) {
   const { drafts, add, remove } = useDrafts(handle);
   const [open, setOpen] = useState(false);
-  const opener = useRef<HTMLButtonElement>(null);
+  if (shut && !drafts.length) return null;
+
+  const button = shut ? null : (
+    <button className={`${controls.press} ${styles.adds}`} onClick={() => setOpen(true)}>
+      <span className={controls.plus}>+</span> add a link
+    </button>
+  );
+  return (
+    <section className={`${styles.device} ${drafts.length ? "" : styles.invite}`} aria-label="on this device">
+      {drafts.length ? (
+        <div className={styles.panel}>
+          <div className={styles.panelHead}>
+            <h2 className={styles.panelTitle}>on this device</h2>
+            {button}
+          </div>
+          <Drafts drafts={drafts} remove={remove} />
+        </div>
+      ) : (
+        <>
+          <p>something of your own to add? it goes on the shelves in the room, and only this browser will know.</p>
+          {button}
+        </>
+      )}
+      <noscript>
+        <p>adding something takes javascript.</p>
+      </noscript>
+      {open ? <AddLinkForm onSave={add} onClose={() => setOpen(false)} /> : null}
+    </section>
+  );
+}
+
+/**
+ * On your own page, and only when there are some: what was added on this
+ * device before you had an account, or would not save, and the way in for it.
+ */
+export function DraftsToMove() {
+  const keeping = useKeeping();
+  const { drafts, remove } = useDrafts(keeping?.handle ?? "");
+  const [moving, setMoving] = useState(false);
+  const [problems, setProblems] = useState<ReadonlyMap<string, string>>(new Map());
+  if (!keeping || !drafts.length) return null;
+  const one = drafts.length === 1;
+
+  const move = async () => {
+    setMoving(true);
+    setProblems(await keeping.bringIn(drafts));
+    setMoving(false);
+  };
 
   return (
-    <section className={styles.panel} aria-labelledby={`drafts-${handle}`}>
+    <section className={`${styles.panel} ${styles.waiting}`} aria-labelledby="drafts-to-move">
       <div className={styles.panelHead}>
-        <h2 id={`drafts-${handle}`} className={styles.panelTitle}>
+        <h2 id="drafts-to-move" className={styles.panelTitle}>
           on this device
-          {drafts.length ? <span className={styles.panelCount}>{drafts.length}</span> : null}
         </h2>
-        <button ref={opener} className={styles.addButton} onClick={() => setOpen(true)}>
-          + add a link
+        <p className={styles.empty}>{one ? "this is in this browser and not on your shelf yet." : "these are in this browser and not on your shelf yet."}</p>
+        <button className={controls.press} onClick={() => void move()} aria-disabled={moving || undefined}>
+          {moving ? "moving…" : one ? "move it in" : "move them in"}
         </button>
       </div>
-      {drafts.length ? (
-        <ul className={styles.drafts}>
-          {drafts.map((d) => (
-            <li key={d.work.id} className={styles.draft}>
-              <span className={styles.badge}>draft</span>
-              <a href={d.work.url} target="_blank" rel="noopener noreferrer" className={styles.draftTitle}>
-                {d.work.title}
-              </a>
-              <span className={styles.draftWhy}>{d.why}</span>
-              <span className={styles.draftShelf}>
-                {d.highlighted ? DEFAULT_SHELF_NAMES[1] : WEIGHT_LABEL[d.weight]}
-              </span>
-              <button
-                className={styles.remove}
-                onClick={() => remove(d.work.id)}
-                aria-label={`remove ${d.work.title}`}
-              >
-                remove
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className={styles.empty}>
-          paste a link — a video, a film, a record, an essay — and say why. it goes on the
-          shelves here and in the room, kept in this browser until sign-in exists.
-        </p>
-      )}
-      {open ? (
-        <AddLinkForm
-          onSave={add}
-          onClose={() => {
-            setOpen(false);
-            opener.current?.focus();
-          }}
-        />
-      ) : null}
+      <Drafts drafts={drafts} remove={remove} problems={problems} />
     </section>
   );
 }

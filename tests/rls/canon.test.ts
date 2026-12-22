@@ -77,11 +77,40 @@ describe("keeping a canon", () => {
     expect((await readShelf(stranger, mine.id))?.entries.find((e) => e.id === ids[0])?.why).toBe("said better");
     expect(await change(stranger, ids[0]!, { why: "defaced", weight: 1, highlighted: false })).toBe(false);
     expect(await takeOff(stranger, ids[0]!)).toBe(false);
-    await expect(arrange(stranger, mine.id, ids)).resolves.toBeUndefined();
+    await expect(arrange(stranger, mine.id, ids)).resolves.toEqual([]);
     expect(await titles()).toEqual(["piece d", "piece a", "piece c", "piece b"]);
 
     expect(await takeOff(client, ids[0]!)).toBe(true);
     expect(await titles()).toEqual(["piece d", "piece c", "piece b"]);
+    // moved in a tab that did not know: the rest go where they were asked to, and it says which could not
+    expect(await arrange(client, mine.id, [ids[1]!, ids[0]!, ids[3]!, ids[2]!])).toEqual([ids[0]]);
+    expect(await titles()).toEqual(["piece b", "piece d", "piece c"]);
+  });
+});
+
+describe("the same piece, changed in two tabs", () => {
+  it("changes what it is told to and leaves the rest as it is by now", async () => {
+    const ann = newPerson(stack.database, "ann_two_tabs");
+    const { id } = await putOn(as(ann), ann.id, link("two-tabs"));
+    const now = async () => (await readShelf(as(ann), ann.id))?.entries[0];
+
+    expect(await change(as(ann), id, { weight: 1, highlighted: false })).toBe(true);
+    expect(await change(as(ann), id, { why: "only the words" })).toBe(true);
+    expect(await now()).toMatchObject({ why: "only the words", weight: 1 });
+  });
+
+  it("does not write over a why nobody has read", async () => {
+    const bob = newPerson(stack.database, "bob_two_tabs");
+    const { id, why } = await putOn(as(bob), bob.id, link("read-first"));
+    await change(as(bob), id, { why: "from the other tab" }, why);
+
+    await expect(change(as(bob), id, { why: "from this one" }, why)).rejects.toMatchObject({ now: "from the other tab" });
+    expect(await change(as(bob), id, { why: "from this one" }, "from the other tab")).toBe(true);
+    // the paper is not the words: what they say is no reason not to change it
+    expect(await change(as(bob), id, { weight: 1, highlighted: false }, why)).toBe(true);
+    // and a stranger is told there is no such piece, not what it says
+    const eve = newPerson(stack.database, "eve_two_tabs");
+    expect(await change(as(eve), id, { why: "defaced" }, "a guess")).toBe(false);
   });
 });
 

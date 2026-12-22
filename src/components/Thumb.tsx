@@ -1,50 +1,60 @@
 "use client";
 
 import Image from "next/image";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+
+/** The grey stand-in youtube serves for a video with no thumbnail is this wide; a real one is 480. */
+const STAND_IN = 120;
 
 /**
- * A thumbnail that admits when it is missing.
+ * A photograph that admits when it is missing.
  *
  * The artwork is hotlinked from YouTube's CDN, which is out of our control: a
- * video can be deleted, made private, or region-blocked, and the endpoint then
- * answers with a placeholder or an error. Rather than leave a broken-image
- * glyph on somebody's wall, fall back to the title set large — the same
- * treatment a link with no video gets.
+ * video can be deleted, made private, or region-blocked. The endpoint then
+ * answers with an error, or with a tiny grey picture of nothing and a
+ * straight face. Until a real one has arrived this keeps out of the way, and
+ * the figure printed underneath, which was always there, is what is seen.
  */
 export default function Thumb({
   src,
-  title,
-  imageClass,
-  fallbackClass,
+  className,
+  absentClass,
 }: {
   src: string;
-  title: string;
   /* css-module lookups are `string | undefined` under noUncheckedIndexedAccess */
-  imageClass: string | undefined;
-  fallbackClass: string | undefined;
+  className?: string | undefined;
+  absentClass: string | undefined;
 }) {
-  const [broken, setBroken] = useState(false);
+  // null: nobody has looked yet. without javascript nobody will, and the browser shows what it gets
+  const [here, setHere] = useState<boolean | null>(null);
+  const image = useRef<HTMLImageElement>(null);
+  const look = () => setHere((image.current?.naturalWidth ?? 0) > STAND_IN);
 
-  if (broken) return <span className={fallbackClass}>{title}</span>;
+  // it may have come, or failed to, before there was any javascript here to be told
+  useEffect(look, []);
 
   return (
-    <Image
-      className={imageClass}
-      src={src}
-      alt=""
-      width={480}
-      height={360}
-      /*
-        `unoptimized` on purpose: the optimiser fetches server-side and
-        YouTube's CDN answers that with a 403, which would break every
-        thumbnail in production. This renders a plain <img>, so the browser
-        hotlinks the CDN directly — what the endpoint is public for. hqdefault
-        is already 480x360; there is nothing to resize.
-      */
-      unoptimized
-      loading="lazy"
-      onError={() => setBroken(true)}
-    />
+    <span className={`${className ?? ""} ${here === false ? (absentClass ?? "") : ""}`}>
+      <span>
+        <Image
+          ref={image}
+          src={src}
+          alt=""
+          width={480}
+          height={360}
+          /*
+            `unoptimized` on purpose: the optimiser fetches server-side and
+            YouTube's CDN answers that with a 403, which would break every
+            thumbnail in production. This renders a plain <img>, so the browser
+            hotlinks the CDN directly — what the endpoint is public for. hqdefault
+            is already 480x360; there is nothing to resize.
+          */
+          unoptimized
+          loading="lazy"
+          onLoad={look}
+          onError={() => setHere(false)}
+        />
+      </span>
+    </span>
   );
 }

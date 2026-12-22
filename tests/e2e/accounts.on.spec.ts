@@ -1,12 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 
 /**
- * The app built with accounts switched on, against a Supabase address that
- * has nothing behind it (see playwright.config.ts). Google and Apple are
- * not reachable from a test, and should not be: what this code owns is
- * starting the right provider's sign-in with a safe way back, the pages
- * that need a session refusing anyone without one, and failures that say
- * what went wrong.
+ * The app built with accounts switched on, against the stand-in for Supabase
+ * in tests/stack: a real database behind it where there is one, and no way of
+ * signing in through anybody. Google and Apple are not reachable from a test,
+ * and should not be: what this code owns is starting the right provider's
+ * sign-in with a safe way back, the pages that need a session refusing anyone
+ * without one, and failures that say what went wrong. None of these needs the
+ * database; what somebody can do once they are in is shelf.on.spec.ts.
  */
 
 const SUPABASE = "http://127.0.0.1:54321";
@@ -47,7 +48,7 @@ test.describe("with accounts switched on", () => {
     ["Continue with Google", "google"],
     ["Continue with Apple", "apple"],
   ] as const) {
-    test(`${button} starts ${provider}'s sign-in, and comes back to this site`, async ({ page }) => {
+    test(`${button} starts ${provider}'s sign-in, and comes back to this site`, async ({ page, baseURL }) => {
       await page.goto("/signin?next=%2Ftumelo");
       const authorize = await authorizeRequest(page, button);
       expect(authorize.searchParams.get("provider")).toBe(provider);
@@ -55,7 +56,7 @@ test.describe("with accounts switched on", () => {
       expect(authorize.searchParams.get("code_challenge")).toBeTruthy();
       expect(authorize.searchParams.get("code_challenge_method")?.toLowerCase()).toBe("s256");
       const back = new URL(authorize.searchParams.get("redirect_to")!);
-      expect(back.origin).toBe("http://127.0.0.1:3001");
+      expect(back.origin).toBe(baseURL);
       expect(back.pathname).toBe("/auth/callback");
       expect(back.searchParams.get("next")).toBe("/tumelo");
     });

@@ -6,6 +6,9 @@ import { useMemo, useState } from "react";
 import type { Entry, Region } from "@/lib/schema";
 import { DEFAULT_VENUE, VENUES, type VenueId } from "./room/venues";
 import { useDrafts } from "./AddLink";
+import { useKeeping } from "./useKeeping";
+import controls from "./controls.module.css";
+import Doors from "./Doors";
 import styles from "./RoomLauncher.module.css";
 
 /** the room's code, fetched once: on the first hover, focus or press */
@@ -33,13 +36,13 @@ const Room = dynamic(loadRoom, {
  * opens it has to parse.
  */
 export default function RoomLauncher({
-  entries,
+  entries: given,
   region,
   services,
   displayName,
   handle,
   listHref,
-  label = "▶ step into the room",
+  on = "wall",
 }: {
   entries: readonly Entry[];
   region: Region;
@@ -49,9 +52,13 @@ export default function RoomLauncher({
   handle: string;
   /** where "read it as a list" goes: this canon, this region, the list view */
   listHref: string;
-  label?: string;
+  /** what the doors are drawn against */
+  on?: "wall" | "night";
 }) {
   const router = useRouter();
+  // to its owner the room is the shelf they are changing, and adding to it there is adding to it
+  const keeping = useKeeping();
+  const entries: readonly Entry[] = keeping?.entries ?? given;
   // what somebody has added on this device goes on the shelves too, marked as drafts
   const { drafts, add } = useDrafts(handle);
   // one array per change of drafts — a new one every render would rebuild the room every render
@@ -61,32 +68,24 @@ export default function RoomLauncher({
   const [venue, setVenue] = useState<VenueId>(DEFAULT_VENUE);
 
   return (
-    <>
-      <div className={styles.row}>
-        <button
-          className={styles.button}
-          onClick={() => setOpen(true)}
-          // start fetching the room while the hand is still on its way
-          onPointerEnter={() => void loadRoom()}
-          onFocus={() => void loadRoom()}
-        >
-          {label}
-        </button>
-        <label className={styles.pick}>
-          <span>where</span>
-          <select value={venue} onChange={(e) => setVenue(e.target.value as VenueId)}>
-            {VENUES.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      {/* keyed on the venue, so a new building's line fades in rather than snapping */}
-      <p key={venue} className={styles.blurb}>
+    <div className={styles.way}>
+      {/* the doors stand on the button: which one you pick is which one it opens */}
+      <Doors value={venue} onChange={setVenue} on={on} />
+      <button
+        className={`${controls.go} ${styles.step}`}
+        onClick={() => setOpen(true)}
+        // start fetching the room while the hand is still on its way
+        onPointerEnter={() => void loadRoom()}
+        onFocus={() => void loadRoom()}
+      >
+        step into the room
+      </button>
+      <p className={styles.blurb} aria-live="polite">
         {VENUES.find((v) => v.id === venue)?.blurb}
       </p>
+      <noscript>
+        <p className={styles.note}>the room is built in your browser, with javascript. everything in it is on this page.</p>
+      </noscript>
       {note ? (
         <p className={styles.note} role="status">
           {note}
@@ -95,7 +94,11 @@ export default function RoomLauncher({
       {open ? (
         <Room
           entries={shelved}
-          onAdd={add}
+          onAdd={(link) => {
+            if (!keeping) return add(link);
+            keeping.add(link);
+            return true;
+          }}
           region={region}
           services={services}
           displayName={displayName}
@@ -114,6 +117,6 @@ export default function RoomLauncher({
           }}
         />
       ) : null}
-    </>
+    </div>
   );
 }

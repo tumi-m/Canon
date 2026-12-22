@@ -22,6 +22,7 @@ import { videoIdFrom } from "./youtube";
 export type LinkDetails = { title: string; kind: Kind; runtime: string | null };
 
 const TITLE_MAX = 200;
+/** for all of it, redirects included: whoever pasted the link is waiting, and so is anything they save meanwhile */
 const PATIENCE = 4_000;
 const PAGE_MAX = 512 * 1024;
 const REDIRECTS = 3;
@@ -86,7 +87,7 @@ function publicOnly(hostname: string, options: { all?: boolean }, done: LookupCa
 
 type Page = { redirect: string } | { html: string } | null;
 
-function read(url: URL): Promise<Page> {
+function read(url: URL, signal: AbortSignal): Promise<Page> {
   return new Promise((resolve, reject) => {
     const request = httpsRequest(
       url,
@@ -94,7 +95,7 @@ function read(url: URL): Promise<Page> {
         lookup: publicOnly as never,
         // a connection of its own: a pooled one was checked for somebody else's request
         agent: false,
-        signal: AbortSignal.timeout(PATIENCE),
+        signal,
         headers: { accept: "text/html", "accept-encoding": "identity", "user-agent": "canon/1.0 (reads the title of a link)" },
       },
       (response) => {
@@ -146,9 +147,10 @@ export function mayAsk(input: string, base?: string): URL | null {
 }
 
 async function fromPage(input: string): Promise<LinkDetails | null> {
+  const signal = AbortSignal.timeout(PATIENCE);
   let url = mayAsk(input);
   for (let hop = 0; url && hop <= REDIRECTS; hop++) {
-    const page = await read(url);
+    const page = await read(url, signal);
     if (!page) return null;
     if ("html" in page) return detailsFrom(page.html, url.toString());
     url = mayAsk(page.redirect, url.toString());

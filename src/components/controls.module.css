@@ -1,0 +1,127 @@
+/* Things you press and things you write in. Square corners, flat stock. */
+
+/* the way in: lamplight, and there is one of these to a page.
+   padded so that it is the letters that are in the middle, not the line they are on */
+.go {
+  display: inline-block;
+  padding: 21px 24px 17px;
+  background: var(--amber);
+  color: var(--press);
+  font: 740 21px/1 var(--spine);
+  font-stretch: 96%;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.go:hover {
+  background: var(--gilt);
+}
+
+/* anything else worth a button */
+.press {
+  display: inline-block;
+  min-height: 44px;
+  padding: 15px 17px 10px;
+  background: var(--night);
+  color: var(--card);
+  /* so it has an edge when the wall is nearly as dark as it is */
+  border: 1px solid var(--line);
+  font: 720 16px/1.05 var(--spine);
+  font-stretch: 92%;
+  text-decoration: none;
+  cursor: pointer;
+}
+.press:hover {
+  color: var(--phos);
+}
+
+/* and what is barely one: words, underlined */
+.plain {
+  min-height: 24px;
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+  cursor: pointer;
+}
+.plain:hover {
+  text-decoration-thickness: 3px;
+}
+
+/* the plus in the lettering is a speck, so it is borrowed from the machine */
+.plus {
+  font: 600 1.1em/0.5 var(--mono);
+}
+
+.go:disabled,
+.press:disabled,
+.plain:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* a line to write on, on cream stock */
+.label {
+  display: block;
+  font: 700 15px/1.2 var(--spine);
+  font-stretch: 90%;
+}
+.field {
+  display: block;
+  width: 100%;
+  min-height: 50px;
+  padding: 10px 12px;
+  background: var(--card);
+  color: var(--press);
+  border: 2px solid var(--press);
+  border-radius: 0;
+  font: 400 19px/1.35 var(--serif);
+}
+/* it has an arrow to make room for as well */
+select.field {
+  padding-right: 5px;
+}
+.field::placeholder {
+  color: var(--press-soft);
+  opacity: 1;
+}
+.field[aria-invalid="true"] {
+  border-color: var(--press);
+  box-shadow: inset 6px 0 0 var(--amber);
+  padding-left: 18px;
+}
+
+/* filled in by the browser, it is still ink on the same stock. chrome will not
+   give up the background it paints there, only be covered over */
+.field:autofill {
+  box-shadow: inset 0 0 0 99px var(--card);
+  -webkit-text-fill-color: var(--press);
+  caret-color: var(--press);
+}
+.field[aria-invalid="true"]:autofill {
+  box-shadow:
+    inset 6px 0 0 var(--amber),
+    inset 0 0 0 99px var(--card);
+}
+
+/* what went wrong, in words. amber and a rule; red has another job */
+.problem {
+  padding: 8px 12px 9px;
+  background: var(--amber);
+  color: var(--press);
+  border-left: 6px solid var(--press);
+  font: 550 16px/1.35 var(--serif);
+}
+
+/* a place kept for something that is not here yet. stands on the ledge, so it has no bottom edge */
+.vacant {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  height: 100%;
+  min-height: 150px;
+  padding: 20px 24px 22px;
+  border: 2px dashed var(--line);
+  border-bottom: 0;
+}

@@ -6,7 +6,7 @@ import { newLinkSchema, type NewLink } from "@/lib/drafts";
 import { lookUp, type LinkDetails } from "@/lib/lookup";
 import { currentAccount } from "@/lib/profiles";
 import { entrySchema } from "@/lib/schema";
-import { AlreadyThere, arrange, change, openTo, putOn, takeOff, type Client, type Kept } from "@/lib/shelf";
+import { AlreadyThere, arrange, change, openTo, putOn, SaidSince, takeOff, type Client, type Kept } from "@/lib/shelf";
 import { serverSupabase } from "@/lib/supabase/server";
 
 /**
@@ -17,12 +17,18 @@ import { serverSupabase } from "@/lib/supabase/server";
  * comes back as a sentence; anything else is thrown, logged with the reason,
  * and shown as "that did not save" by whoever called.
  */
-export type Outcome<T = null> = { ok: true; value: T } | { ok: false; problem: string };
+export type Outcome<T = null> = { ok: true; value: T } | Refusal;
+/**
+ * `signedOut` when it is not the thing that was refused but the person, who
+ * only has to sign in again; `now` when it was because the why had changed
+ * since they read it, and this is what it says.
+ */
+export type Refusal = { ok: false; problem: string; signedOut?: true; now?: string };
 
-const refuse = (problem: string): { ok: false; problem: string } => ({ ok: false, problem });
+const refuse = (problem: string): Refusal => ({ ok: false, problem });
 const done: Outcome = { ok: true, value: null };
 
-const SIGNED_OUT = refuse("you have been signed out. sign in again and it will still be here.");
+const SIGNED_OUT: Refusal = { ...refuse("you have been signed out. sign in again and it will still be here."), signedOut: true };
 const GONE = refuse("that piece is not on your shelf any more.");
 
 type Keeper = { client: Client; id: string; handle: string };
@@ -34,7 +40,12 @@ async function keeper(): Promise<Keeper | null> {
 }
 
 const id = z.uuid();
-const changeSchema = entrySchema.pick({ why: true, weight: true, highlighted: true }).extend({ why: newLinkSchema.shape.why });
+/** Any of the three, and at least one of them. */
+const changeSchema = entrySchema
+  .pick({ why: true, weight: true, highlighted: true })
+  .extend({ why: newLinkSchema.shape.why })
+  .partial()
+  .refine((to) => Object.keys(to).length > 0, "nothing about that is different.");
 
 /** Ask a link what it is called. Anybody may ask about a youtube video; any other page, only when signed in. */
 export async function details(url: string): Promise<LinkDetails | null> {
@@ -58,14 +69,21 @@ export async function keep(link: NewLink): Promise<Outcome<Kept>> {
   }
 }
 
-export async function edit(entry: string, to: z.input<typeof changeSchema>): Promise<Outcome> {
-  const parsed = z.object({ entry: id, to: changeSchema }).safeParse({ entry, to });
+/** Change what `to` says about a piece and nothing else. `had` is the why it was written over. */
+export async function edit(entry: string, to: z.input<typeof changeSchema>, had?: string): Promise<Outcome> {
+  const parsed = z.object({ entry: id, to: changeSchema, had: entrySchema.shape.why.optional() }).safeParse({ entry, to, had });
   if (!parsed.success) return refuse(parsed.error.issues[0]?.message ?? "that cannot be saved.");
   const who = await keeper();
   if (!who) return SIGNED_OUT;
-  const changed = await change(who.client, parsed.data.entry, parsed.data.to);
-  revalidatePath(`/${who.handle}`);
-  return changed ? done : GONE;
+  try {
+    const changed = await change(who.client, parsed.data.entry, parsed.data.to, parsed.data.had);
+    revalidatePath(`/${who.handle}`);
+    return changed ? done : GONE;
+  } catch (error) {
+    if (!(error instanceof SaidSince)) throw error;
+    revalidatePath(`/${who.handle}`);
+    return { ...refuse(`you have changed this somewhere else since. it says “${error.now}” there. save it again to have this instead.`), now: error.now };
+  }
 }
 
 export async function remove(entry: string): Promise<Outcome> {
@@ -79,14 +97,15 @@ export async function remove(entry: string): Promise<Outcome> {
   return done;
 }
 
-export async function reorder(entries: string[]): Promise<Outcome> {
+/** Comes back with any of them that are not on the shelf any more. */
+export async function reorder(entries: string[]): Promise<Outcome<string[]>> {
   const parsed = z.array(id).max(2000).safeParse(entries);
   if (!parsed.success) return refuse("that order did not make sense.");
   const who = await keeper();
   if (!who) return SIGNED_OUT;
-  await arrange(who.client, who.id, parsed.data);
+  const gone = await arrange(who.client, who.id, parsed.data);
   revalidatePath(`/${who.handle}`);
-  return done;
+  return { ok: true, value: gone };
 }
 
 /** Open the canon to anyone with the link, or close it again. */

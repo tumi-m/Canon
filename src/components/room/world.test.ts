@@ -233,15 +233,16 @@ describe("walking to a place picked from the list", () => {
         for (const to of spots) {
           const way = routeTo(from, to, world.boxes, world.bounds);
           const straight = Math.hypot(to.x - from.x, to.z - from.z);
-          let [px, pz, length] = [from.x, from.z, 0];
+          let [px, pz, length, pushed] = [from.x, from.z, 0, 0];
           for (let i = 0; i <= 80; i++) {
             const at = alongWay(way, i / 80);
             length += Math.hypot(at.x - px, at.z - pz);
-            // nobody is pushed aside on the way: there is nothing for a collision to correct by more than a hair
             const [cx, cz] = collide(at.x, at.z, world.boxes, world.bounds);
-            expect(Math.hypot(cx - at.x, cz - at.z), `${name}: ${from.x},${from.z} to ${to.x},${to.z}`).toBeLessThan(1);
+            pushed = Math.max(pushed, Math.hypot(cx - at.x, cz - at.z));
             [px, pz] = [at.x, at.z];
           }
+          // nobody is pushed aside on the way: there is nothing for a collision to correct by more than a hair
+          expect(pushed, `${name}: ${from.x},${from.z} to ${to.x},${to.z}`).toBeLessThan(1);
           expect(Math.hypot(px - to.x, pz - to.z)).toBeLessThan(1);
           expect(length, name).toBeLessThanOrEqual(straight * 2.5 + 1);
         }

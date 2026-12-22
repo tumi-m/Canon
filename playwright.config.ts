@@ -32,8 +32,8 @@ export default defineConfig({
   expect: { timeout: 15_000 },
   use: { baseURL, trace: "on-first-retry" },
   projects: [
-    { name: "chromium", testIgnore: /accounts\.on\.spec/, use: { ...devices["Desktop Chrome"] } },
-    { name: "accounts", testMatch: /accounts\.on\.spec/, use: { ...devices["Desktop Chrome"], baseURL: accountsURL } },
+    { name: "chromium", testIgnore: /\.on\.spec\.ts$/, use: { ...devices["Desktop Chrome"] } },
+    { name: "accounts", testMatch: /\.on\.spec\.ts$/, use: { ...devices["Desktop Chrome"], baseURL: accountsURL } },
   ],
   webServer: [
     {

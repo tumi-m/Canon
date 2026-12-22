@@ -29,6 +29,18 @@ export function canonicalUrl(input: string): string {
   return url.toString();
 }
 
+/**
+ * The address somebody meant by what they pasted: the link inside whatever a
+ * share button wrote round it, or an address with its https:// left off.
+ * Anything else comes back as it was, to be told what is wrong with it.
+ */
+export function addressIn(text: string): string {
+  const said = text.trim();
+  const inside = /https?:\/\/[^\s<>"]+/i.exec(said)?.[0];
+  if (inside) return inside;
+  return /^[\w-]+(\.[\w-]+)*\.[a-z]{2,}(:\d+)?([/?#]\S*)?$/i.test(said) ? `https://${said}` : said;
+}
+
 /** The gap left between neighbours, so moving one piece rewrites one row. */
 export const STEP = 1024;
 

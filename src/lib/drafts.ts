@@ -1,31 +1,44 @@
 import { z } from "zod";
-import { entrySchema, WHY_MAX, weightSchema, type Entry, type Kind, type Weight } from "./schema";
+import { LONGEST, toMinutes } from "./runtime";
+import { entrySchema, kindSchema, linkSchema, WHY_MAX, weightSchema, type Entry, type Kind, type Weight } from "./schema";
 import { videoIdFrom } from "./youtube";
 
 /**
- * Adding to a canon, before there is anywhere to save it.
+ * Adding to a canon, where there is nowhere to save it.
  *
- * Writes belong to M3, which needs the database (M1) and sign-in (M2). Until
- * then what somebody adds is a *draft*: validated exactly as the real write
- * will be, kept in this browser only, and marked as a draft everywhere it is
- * shown. Nothing here pretends to have saved anything to anybody's canon.
+ * On a canon that is not yours, or before there are accounts, what somebody
+ * adds is a *draft*: validated exactly as the real write is, kept in this
+ * browser only, and marked as a draft everywhere it is shown. Nothing here
+ * pretends to have saved anything to anybody's canon. On your own, a draft is
+ * what could not be saved, or was made before you had signed in, waiting to
+ * be moved in.
  */
 
-/** What the form collects. The same shape the M3 server action will take. */
+/** Two ways not to be read: no telling what it says, or far more than anything takes. */
+const unread = (written: string) =>
+  /^(\d{3,}\s*h|\d{5})/i.test(written) ? `${LONGEST / 60} hours is the most anything here can take.` : "say it like 1hr 47m, or leave it blank.";
+
+/** What the form collects, and what the server action takes. */
 export const newLinkSchema = z.object({
-  url: z
-    .url("that does not look like a link — paste the whole address")
-    .refine((u) => /^https?:\/\//i.test(u), "only web links (http or https)"),
+  url: linkSchema,
   title: z.string().trim().min(1, "give it a title").max(200, "keep the title under 200 characters"),
   why: z
     .string()
     .trim()
-    .min(1, "say why it is here — that is the point of a canon")
+    .min(1, "say why it is here. that is the point of a canon.")
     .max(WHY_MAX, `keep the why to ${WHY_MAX} characters`),
   weight: weightSchema,
   /** "played to death": the pieces somebody keeps going back to */
   highlighted: z.boolean().default(false),
-  runtime: z.string().trim().max(20, "keep the runtime short, like 1hr 47m").optional(),
+  /** the catalogue is shared and has no eraser, so a length nobody could read is never put in it */
+  runtime: z
+    .string()
+    .trim()
+    .max(20, "keep the runtime short, like 1hr 47m")
+    .refine((r) => !r || toMinutes(r) > 0, { error: (issue) => unread(String(issue.input)) })
+    .optional(),
+  /** what they say it is, where the address does not settle it */
+  kind: kindSchema.optional(),
 });
 export type NewLink = z.input<typeof newLinkSchema>;
 
@@ -45,6 +58,12 @@ export function kindFromUrl(url: string): Kind {
   return "other";
 }
 
+/** What it goes down as: a video is a video whatever anybody calls it, and nothing else is one. */
+export function kindOf({ url, kind }: { url: string; kind?: Kind | undefined }): Kind {
+  const guess = kindFromUrl(url);
+  return guess === "youtube" || !kind || kind === "youtube" ? guess : kind;
+}
+
 export const DRAFT_PREFIX = "draft-";
 
 export function isDraft(entry: Entry): boolean {
@@ -57,7 +76,7 @@ export function entryFromLink(link: z.output<typeof newLinkSchema>, id: string):
   return entrySchema.parse({
     work: {
       id: `${DRAFT_PREFIX}${id}`,
-      kind: kindFromUrl(link.url),
+      kind: kindOf(link),
       title: link.title,
       url: link.url,
       ...(youtubeId ? { youtubeId } : {}),

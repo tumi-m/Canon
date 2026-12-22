@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ATTRIBUTION, creditFor, offersFor, onYourServices, regionName } from "./availability";
+import { ATTRIBUTION, creditFor, isKnownRegion, offersFor, onYourServices, regionName } from "./availability";
 import { getCanon } from "./canon";
 
 const pieces = getCanon("tumelo")!.entries.map((e) => e.work);
@@ -78,5 +78,10 @@ describe("regionName", () => {
   it("names the regions it knows and passes through the ones it does not", () => {
     expect(regionName("nz")).toBe("new zealand");
     expect(regionName("de")).toBe("de");
+  });
+
+  it("knows only the ones it has, and not what every object has", () => {
+    expect(isKnownRegion("jp")).toBe(true);
+    for (const region of ["constructor", "toString", "hasOwnProperty", "__proto__"]) expect(isKnownRegion(region), region).toBe(false);
   });
 });
