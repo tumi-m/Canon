@@ -377,6 +377,41 @@ export function buildHome(
   /* ---------- beams, panelling, the door ---------- */
   for (const z of [-1150, -540, 70, 600]) fix(slab(G.roomX * 2, 40, 58, { ease: 4 }), beamWood, 0, up(G.ceilY) - 20, z);
 
+  /* ---------- a brass spot or two for each bookcase ----------
+     The shades over the middle of the room stop short of the shelves: the light
+     came as far as the bottom of a cover and left its name in the dark. These
+     are clamped to the beams, a stride out from the books, which is far enough
+     to light a whole case and not only the top of it. */
+  const reflector = keep(lightSource("#ffe9cf", 7));
+  const spot = (x: number, z: number, to: THREE.Vector3, candela: number) => {
+    const under = up(G.ceilY) - 40;
+    const from = new THREE.Vector3(x, under - 27, z);
+    const aim = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, -1, 0), to.clone().sub(from).normalize());
+    const head = (geometry: THREE.BufferGeometry) => {
+      geometry.applyQuaternion(aim);
+      return geometry;
+    };
+    fix(rod(15, 4, 24), brass, x, under - 2, z);
+    fix(rod(2.6, 22, 12), brass, x, under - 13, z);
+    fix(new THREE.SphereGeometry(5, 16, 12), brass, x, under - 24, z);
+    // the hood: closed behind, open in front, and thick enough to have a rim
+    fix(head(turned([[0, 12], [7, 11.4], [11, 7], [12.6, -4], [15.6, -23], [16.6, -24], [15.4, -24.4], [12, -8], [0, -3]], 32)), brass, from.x, from.y, from.z);
+    fix(head(new THREE.CircleGeometry(12.4, 28).rotateX(Math.PI / 2).translate(0, -14, 0)), reflector, from.x, from.y, from.z);
+    // no shadow of its own: nothing stands between it and the books it is for
+    const light = new THREE.SpotLight(new THREE.Color("#ffe9cf"), candela, 1100, 0.86, 1, 2);
+    light.position.copy(to).sub(from).setLength(16).add(from);
+    light.target.position.copy(to);
+    scene.add(light, light.target);
+  };
+  for (const unit of world.units) {
+    if (unit.furniture !== "shelf") continue;
+    // the face of the case, a little under its middle: what is above that is nearer the lamp
+    const on = (along: number, out: number) => new THREE.Vector3(along, 0, out).applyAxisAngle(new THREE.Vector3(0, 1, 0), (unit.rot * Math.PI) / 180).add(new THREE.Vector3(unit.fx, up(unit.fy) - unit.height * 0.1, unit.fz));
+    // on the wall ahead one beam runs along the case; on the side walls two cross in front of it
+    if (unit.rot === 0) for (const s of [-0.27, 0.27]) spot(unit.fx + s * unit.width, -1150, on(s * 0.85 * unit.width, 60), 190_000);
+    else for (const z of [-1150, -540]) spot(on(0, 390).x, z, on(0, 60).setZ(unit.fz + Math.sign(z - unit.fz) * unit.width * 0.2), 230_000);
+  }
+
   /** panelling along a wall: rails, and stiles between recessed boards. `at` is the wall's middle. */
   const panel = (length: number, x: number, z: number, turn: number, opening?: { from: number; to: number }) => {
     const cos = Math.cos(turn);

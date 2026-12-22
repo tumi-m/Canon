@@ -167,6 +167,8 @@ function fronted(
 
 /** Printed stock gives back rather less light than its colour on a screen: a lit cream is cream and not a lamp. */
 const STOCK = new THREE.Color().setScalar(0.72);
+/** How much of a surface's own shine is left to add to a print. */
+const PRINT = 0.25;
 
 /** a colour as the page writes it, painted on every corner of a shape */
 function dyed(geometry: THREE.BufferGeometry, colour: string): THREE.BufferGeometry {
@@ -707,7 +709,7 @@ export function buildStage(
        stands up out of it, like a card pushed in among the records. */
     const crate = unit.furniture === "crate";
     const signW = Math.min(unit.width - 30, crate ? 300 : 480);
-    const signFace = keep(new THREE.MeshPhysicalMaterial({ map: keep(signTexture(unit.label)), color: STOCK, roughness: 0.5, clearcoat: 1, clearcoatRoughness: 0.15 }));
+    const signFace = keep(new THREE.MeshPhysicalMaterial({ map: keep(signTexture(unit.label)), color: STOCK, specularIntensity: PRINT, roughness: 0.5, clearcoat: 1, clearcoatRoughness: 0.15 }));
     const { box: sign } = fronted(signW, signW * (150 / 1024), 7, metal, signFace, 0.8);
     const signDepth = depthOf(unit) / 2;
     sign.position.set(0, crate ? unit.height / 2 + 24 : -unit.height / 2 - 56, crate ? signDepth - 6 : signDepth + PLINTH - 4);
@@ -739,7 +741,9 @@ export function buildStage(
         fine,
       });
       const cover = keep(
-        new THREE.MeshStandardMaterial({ map: print.paint(), color: STOCK, roughness: 0.62, normalMap: weaveAt(size.w, size.h), normalScale: new THREE.Vector2(0.35, 0.35) }),
+        // an ink's colour is what it looks like with its own faint shine on it, so most of the shine is in the map already:
+        // given all of it again, red is salmon and black is grey
+        new THREE.MeshPhysicalMaterial({ map: print.paint(), color: STOCK, specularIntensity: PRINT, roughness: 0.62, normalMap: weaveAt(size.w, size.h), normalScale: new THREE.Vector2(0.35, 0.35) }),
       );
       const mesh = banded(size.w, size.h, 22, print, binding, cover);
       // local offsets inside the unit, from the same numbers world.ts reports
@@ -963,7 +967,7 @@ export function buildStage(
     }
     const paint = (image?: HTMLImageElement) => pictureTexture(spineOf(entry), { aspect: w / h, image, fine });
     // behind glass
-    const picture = keep(new THREE.MeshPhysicalMaterial({ map: paint(), color: STOCK, roughness: 0.7, clearcoat: 0.7, clearcoatRoughness: 0.04 }));
+    const picture = keep(new THREE.MeshPhysicalMaterial({ map: paint(), color: STOCK, specularIntensity: PRINT, roughness: 0.7, clearcoat: 0.7, clearcoatRoughness: 0.04 }));
     const face = put(new THREE.PlaneGeometry(w, h), picture, 0, 0, hung ? 6 : 3.8);
     face.castShadow = false;
     face.userData["hit"] = {
