@@ -3,8 +3,14 @@
    Geometry lives in world.ts, meshes and light in scene.ts.
    This file dresses only what is between you and it: the two boards
    it hangs between, a card for what you are looking at, and the
-   piece you took off the shelf. All of it is flat printed stock, so
-   that the photograph is the only thing with any light in it.
+   piece you took off the shelf. The boards and the card are flat
+   printed stock. The piece came out of the room, and brings the
+   room's light with it.
+
+   Three rules hold for all of it. Amber is lamplight and means the
+   room itself. Whatever you can do is a block of ink and paper. Mint
+   is the one mark for the one that is chosen, and here that is the
+   place you are standing.
    ============================================================ */
 
 .room {
@@ -16,6 +22,10 @@
   cursor: default;
   touch-action: none;
   contain: strict;
+}
+/* it has the keyboard after something is put back, and is not a control to be ringed */
+.room:focus-visible {
+  outline: none;
 }
 /* over something you can take: the cursor says so */
 .room.over {
@@ -74,9 +84,17 @@
      skips that much of the picture; chromium skipped it at the other end, and
      left a black strip under the top board as deep as the bottom one. */
   background: color-mix(in srgb, var(--night) 99.5%, transparent);
-  color: var(--phos-dim);
-  font: 620 15px/1 var(--spine);
-  font-stretch: 70%;
+  color: var(--card);
+  font: 600 17px/1 var(--spine);
+  font-stretch: 74%;
+}
+/* what is in your hands is what there is to look at */
+.board {
+  transition: color 0.3s;
+}
+.board[inert],
+[inert] .board {
+  color: color-mix(in srgb, var(--card) 34%, var(--night));
 }
 .board button {
   display: inline-flex;
@@ -89,27 +107,43 @@
   white-space: nowrap;
   cursor: pointer;
 }
-.board button:hover:not(:disabled) {
-  color: var(--phos);
+/* a finger leaves its hover behind on whatever it touched last */
+@media (hover: hover) {
+  .board button:hover:not(:disabled) {
+    border-bottom-color: currentColor;
+  }
 }
-.board button[aria-pressed="true"],
+/* where you are: the one thing up here that is lit */
 .board button[aria-current] {
   color: var(--phos);
   border-bottom-color: currentColor;
+  font-weight: 720;
+}
+.board[inert] button[aria-current] {
+  color: inherit;
 }
 .board button:disabled {
   opacity: 0.45;
   cursor: default;
 }
+/* The way out has the keyboard from the moment you are in, and a browser
+   rings whatever has the keyboard once any key has gone down: walking about
+   put a box round the way out. So a ring is for somebody going from one thing
+   to the next with tab, which is what the attribute says. */
 .board button:focus-visible,
 .board select:focus-visible,
 .reach button:focus-visible {
-  outline: 2px solid var(--phos);
-  outline-offset: -4px;
+  outline: none;
+}
+[data-tabbing] .board button:focus-visible,
+[data-tabbing] .board select:focus-visible,
+[data-tabbing] .reach button:focus-visible {
+  outline: 3px solid var(--card);
+  outline-offset: -5px;
 }
 .board kbd,
 .aimLabel kbd {
-  font: 500 12px/1 var(--mono);
+  font: 500 13px/1 var(--mono);
 }
 /* on the letters' line: the two faces do not sit at the same height in theirs */
 .board kbd {
@@ -149,8 +183,10 @@
     linear-gradient(45deg, transparent 50%, currentColor 50%) right 10px top 54% / 6px 6px no-repeat,
     linear-gradient(-45deg, transparent 50%, currentColor 50%) right 4px top 54% / 6px 6px no-repeat;
 }
-.board select:hover {
-  color: var(--phos);
+@media (hover: hover) {
+  .board select:hover {
+    border-bottom-color: currentColor;
+  }
 }
 .board option {
   background: var(--night);
@@ -165,25 +201,19 @@
 }
 .board .exit {
   margin-left: -9px;
-  color: var(--card);
   font-weight: 760;
   font-stretch: 84%;
 }
-.exit kbd {
-  color: var(--phos-dim);
+.exit kbd,
+.places kbd {
+  opacity: 0.72;
 }
 .places {
   display: flex;
   margin: 0 auto;
 }
-.places kbd {
-  opacity: 0.7;
-}
 .walkTo {
   display: none;
-}
-.building {
-  color: var(--card);
 }
 
 /* everything along the bottom, stacked on the lower board so that nothing has to know how tall it is */
@@ -212,12 +242,23 @@
   margin-left: auto;
   margin-right: -9px;
 }
-/* what is on: the one thing on the boards that is lit */
+/* what a switch is at: said, and not left to a colour */
+.state {
+  opacity: 0.72;
+}
+[aria-pressed="true"] > .state {
+  opacity: 1;
+  font-weight: 760;
+}
+/* the short way of saying it, for a narrow board */
+.brief {
+  display: none;
+}
+/* what is on */
 .tuner {
   display: flex;
   align-items: center;
   min-width: 0;
-  color: var(--phos);
 }
 .now {
   overflow: hidden;
@@ -237,8 +278,21 @@
   padding: 0 20px 18px;
 }
 
-/* a card for it, in the paper of the band that is round it. in the corner:
-   in the middle it lay on the name of the shelf it was talking about */
+/* A card for it, in the paper of the band that is round it, hung on the thing
+   itself: under it, or over it if the name of the shelf is under it. In the
+   corner of the window it was half a metre from what it was about. */
+.tag {
+  position: fixed;
+  z-index: 205;
+  top: 0;
+  left: 0;
+  width: max-content;
+  max-width: min(460px, calc(100vw - 24px));
+  pointer-events: none;
+}
+.tag button {
+  pointer-events: auto;
+}
 .aimLabel {
   max-width: min(460px, 100%);
   padding: 13px 18px 12px;
@@ -354,8 +408,8 @@
   margin: 0 auto;
   padding: 9px 14px 11px;
   background: var(--night);
-  color: var(--phos-dim);
-  font: 500 12.5px/1.2 var(--mono);
+  color: var(--card);
+  font: 500 13px/1.2 var(--mono);
   pointer-events: none;
   animation: set 0.5s var(--ease) both;
 }
@@ -363,12 +417,9 @@
   position: absolute;
   inset: auto 0 0;
   height: 3px;
-  background: var(--amber);
+  background: var(--card);
   transform-origin: left;
   transition: transform 0.4s linear;
-}
-.printDone {
-  background: var(--phos);
 }
 
 /* ---------- in your hands ---------- */
@@ -380,47 +431,301 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 52px;
+  gap: 60px;
   padding: 24px;
   overflow: auto;
-  background: color-mix(in srgb, var(--night) 76%, transparent);
+  /* nothing over the room: it is out of focus, and darker, and still its own colours. see focus.ts */
   color: var(--card);
-  animation: dim 0.35s ease-out both;
 }
-/* as large as the window has room for */
+/* on its way back it is only a picture of itself */
+.going {
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* The box. Everything in it is measured from its front, which is the page's own cover:
+   --deep   how thick it is, from the case it came out of
+   --lamp   what the lamps are the colour of; --from-x and --from-y, where they are
+   --on-*   how much of that each side gets
+   --lx, --ly  where the mouse is, across it and down it */
 .hold {
+  --deep: 60px;
+  --lamp: var(--card);
+  --rubbed: color-mix(in srgb, var(--card-worn) 82%, var(--stone));
   flex: none;
-  width: min(420px, 84vw, calc((100dvh - 96px) * 0.8));
-  perspective: 1400px;
-  animation: pickUp 0.62s var(--ease) both;
+  width: min(clamp(380px, 28vw, 500px), 80vw, calc((100dvh - 150px) * 0.8));
 }
-.turn {
-  filter: drop-shadow(0 26px 34px color-mix(in srgb, black 55%, transparent));
-  transform: rotateY(calc(var(--lx, 0) * 14deg)) rotateX(calc(var(--ly, 0) * -10deg));
-  transition: transform 0.35s var(--ease);
+.thing {
+  position: relative;
+  transform-style: preserve-3d;
+  /* the same as in Held.tsx, which brings it here */
+  transform: perspective(1900px) rotateX(2.5deg) rotateY(17deg) rotateZ(-1.1deg);
 }
-/* the why arrives last: the band goes round it from the spine */
-.turn [data-part="band"] {
-  animation: wrap 0.75s 0.42s var(--ease) both;
+.tilt {
+  position: relative;
+  transform-style: preserve-3d;
+  transform: rotateY(calc(var(--lx, 0) * 7deg)) rotateX(calc(var(--ly, 0) * -5deg));
+  transition: transform 0.5s var(--ease);
 }
+@media (prefers-reduced-motion: reduce) {
+  .tilt {
+    transform: none;
+  }
+}
+.face {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 3px;
+  transform: translateZ(calc(var(--deep) / 2));
+}
+/* the front is only the front here: the spine is a side of its own */
+.face [data-part="cover"] {
+  --side: 0px;
+  padding-left: 0;
+}
+/* a strip of paper has a thickness at both its edges, and the top one is in the light */
+.face [data-part="band"] {
+  --over: 0px;
+  margin-inline: 0;
+  box-shadow:
+    0 -1px 0 color-mix(in srgb, var(--band) 72%, white),
+    0 2px 0 color-mix(in srgb, var(--front) 45%, var(--press)),
+    0 5px 7px color-mix(in srgb, black 34%, transparent);
+}
+.rubbed,
+.lit,
+.sheen {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.rubbed {
+  color: var(--rubbed);
+}
+/* the room's light across it: warm where the lamp is, going off towards the far corner, and in the weave */
+.lit {
+  mix-blend-mode: multiply;
+  background:
+    radial-gradient(
+      150% 125% at calc(50% + var(--from-x, 0) * 58%) calc(50% + var(--from-y, -0.8) * 62%),
+      color-mix(in srgb, var(--lamp) 70%, white) 14%,
+      color-mix(in srgb, var(--lamp) 90%, black) 56%,
+      color-mix(in srgb, var(--lamp) 54%, black) 100%
+    ),
+    var(--weave, none) 0 0 / 170px;
+  background-blend-mode: multiply;
+}
+/* and the little shine that printed card has, which moves when it does */
+.sheen {
+  mix-blend-mode: screen;
+  background: radial-gradient(
+    70% 46% at calc(50% + (var(--from-x, 0) * 0.5 - var(--lx, 0)) * 60%) calc(24% - var(--ly, 0) * 50%),
+    color-mix(in srgb, var(--lamp) 17%, transparent),
+    transparent
+  );
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, white 34%, transparent),
+    inset 1px 0 0 color-mix(in srgb, white 16%, transparent);
+}
+/* the board under the print, which is what shows where a corner has gone */
+.under,
+.far {
+  position: absolute;
+  inset: 0;
+  border-radius: 1.5px;
+  background: color-mix(in srgb, var(--rubbed) 62%, black);
+  transform: translateZ(calc(var(--deep) / 2 - 1.5px));
+}
+.far {
+  background: var(--edge);
+  transform: translateZ(calc(var(--deep) / -2));
+}
+.side {
+  position: absolute;
+  overflow: hidden;
+  /* the same light, going off down it, and the same weave */
+  --light: linear-gradient(var(--lamp), color-mix(in srgb, var(--lamp) 62%, black)), var(--weave, none) 0 0 / 170px;
+  background: var(--light), var(--cloth);
+  background-blend-mode: multiply;
+}
+.spine,
+.fore {
+  top: 0;
+  width: var(--deep);
+  height: 100%;
+  transform-origin: left;
+}
+.spine {
+  left: 0;
+  filter: brightness(var(--on-spine, 0.6));
+  transform: translateZ(calc(var(--deep) / -2)) rotateY(-90deg);
+}
+.fore {
+  left: 100%;
+  filter: brightness(var(--on-fore, 0.6));
+  transform: translateZ(calc(var(--deep) / 2)) rotateY(90deg);
+}
+.head,
+.tail {
+  left: 0;
+  width: 100%;
+  height: var(--deep);
+  transform-origin: top;
+}
+.head {
+  top: 0;
+  filter: brightness(var(--on-head, 0.9));
+  transform: translateZ(calc(var(--deep) / -2)) rotateX(90deg);
+}
+.tail {
+  top: 100%;
+  filter: brightness(var(--on-tail, 0.4));
+  transform: translateZ(calc(var(--deep) / 2)) rotateX(-90deg);
+}
+/* the band goes round the corner */
+.spine::after,
+.fore::after {
+  content: "";
+  position: absolute;
+  inset: var(--band-from, 60%) 0 auto;
+  height: var(--band-high, 0);
+  background: var(--light), var(--band);
+  background-blend-mode: multiply;
+  box-shadow: 0 2px 3px color-mix(in srgb, black 45%, transparent);
+}
+/* darker into the hinge, where a cloth back turns on to its boards */
+.spine::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, black 40%, transparent),
+    transparent 40% 82%,
+    color-mix(in srgb, black 30%, transparent) 93%,
+    color-mix(in srgb, white 14%, transparent)
+  );
+}
+.name {
+  position: absolute;
+  inset: 0 0 calc(100% - var(--band-from, 60%));
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  padding-top: calc(var(--deep) * 0.3);
+  writing-mode: vertical-rl;
+  color: var(--let);
+  font: 700 calc(var(--deep) * 0.44 * var(--name, 1)) / 1 var(--spine);
+  font-stretch: 74%;
+  white-space: nowrap;
+}
+/* what it keeps the light off: soft, because it is a long way from it */
+.cast {
+  position: absolute;
+  inset: 10%;
+  background: color-mix(in srgb, black 60%, transparent);
+  box-shadow: 0 0 110px 60px color-mix(in srgb, black 60%, transparent);
+  transform: translate3d(calc(var(--from-x, 0) * -60px), calc(var(--from-y, -0.8) * -50px), calc(var(--deep) / -2 - 90px));
+}
+
+/* what you can do about it */
 .beside {
-  width: 300px;
-  --ink-soft: var(--phos-dim);
-  animation: rise 0.5s 0.3s var(--ease) both;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+  width: 290px;
+  animation: rise 0.5s 0.34s var(--ease) both;
 }
-.where {
-  margin-bottom: 26px;
-  font-size: 23px;
-  line-height: 1.32;
+.going .beside {
+  opacity: 0;
+  animation: none;
 }
+/* an action: a block of paper with ink on it. there is one of these */
+.act {
+  display: block;
+  /* over the shadow of what it is next to */
+  position: relative;
+  padding: 22px 22px 19px;
+  background: var(--card);
+  color: var(--press);
+  font: 760 23px/1.05 var(--spine);
+  font-stretch: 92%;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .act:hover {
+    background: color-mix(in srgb, var(--card) 70%, white);
+    text-decoration: underline;
+    text-decoration-thickness: 3px;
+  }
+}
+/* and the way back from it: the same, the other way about, with its key */
+.quiet {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 48px;
+  padding: 5px 14px 3px 22px;
+  background: color-mix(in srgb, var(--night) 82%, transparent);
+  color: var(--card);
+  font: 600 18px/1.05 var(--spine);
+  font-stretch: 84%;
+  text-align: left;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .quiet:hover {
+    background: var(--night);
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 0.2em;
+  }
+}
+.quiet kbd {
+  padding: 3px 6px 4px;
+  border: 1px solid color-mix(in srgb, var(--card) 55%, transparent);
+  font: 500 13px/1 var(--mono);
+}
+.act:focus-visible,
+.quiet:focus-visible {
+  outline: none;
+}
+[data-tabbing] .act:focus-visible,
+[data-tabbing] .quiet:focus-visible {
+  outline: 3px solid var(--card);
+  outline-offset: 3px;
+}
+/* a finger has no key to press */
+@media (pointer: coarse) {
+  .quiet kbd {
+    display: none;
+  }
+}
+.absent,
+.also {
+  font: 400 19px/1.4 var(--serif);
+}
+.also a {
+  padding-block: 6px;
+  font-weight: 650;
+}
+.credit,
 .draft {
-  margin-bottom: 14px;
   font: 400 13px/1.45 var(--mono);
-  color: var(--phos-dim);
 }
+
 @keyframes dim {
   from {
-    background: transparent;
+    opacity: 0;
   }
 }
 @keyframes pickUp {
@@ -430,14 +735,6 @@
   }
   60% {
     opacity: 1;
-  }
-}
-@keyframes wrap {
-  from {
-    clip-path: inset(-4px 100% -4px 0);
-  }
-  to {
-    clip-path: inset(-4px 0 -4px 0);
   }
 }
 @keyframes rise {
@@ -590,7 +887,7 @@
 /* ---------- narrower ---------- */
 
 /* nine places do not fit beside the way out: they fold into a list */
-@media (max-width: 1180px) {
+@media (max-width: 1340px) {
   .places {
     display: none;
   }
@@ -599,7 +896,7 @@
     margin-left: auto;
   }
 }
-@media (max-width: 1080px) {
+@media (max-width: 1500px) {
   .hudBot {
     flex-wrap: wrap;
   }
@@ -643,17 +940,22 @@
   .inspect {
     flex-direction: column;
     justify-content: safe center;
-    gap: 26px;
+    gap: 30px;
   }
+  .brief {
+    display: inline;
+  }
+  .state {
+    opacity: 1;
+  }
+  /* what you do about it is as wide as what you do it to */
   .hold {
-    width: min(420px, 84vw, calc((100dvh - 270px) * 0.8));
+    width: min(400px, 78vw, calc((100dvh - 250px) * 0.8));
   }
   .beside {
-    width: min(420px, 84vw);
-  }
-  .where {
-    margin-bottom: 18px;
-    font-size: 19px;
+    gap: 10px;
+    width: min(400px, 78vw, calc((100dvh - 250px) * 0.8));
+    min-width: 240px;
   }
   .parcel {
     padding: 38px 20px 24px;
@@ -693,10 +995,10 @@
     padding: 12px 20px;
   }
   .hold {
-    width: calc((100dvh - 32px) * 0.8);
+    width: calc((100dvh - 64px) * 0.8);
   }
   .beside {
-    width: 260px;
+    width: 290px;
   }
   .parcel {
     max-height: calc(100dvh - 24px);

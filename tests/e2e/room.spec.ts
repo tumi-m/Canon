@@ -137,6 +137,49 @@ test.describe("the room", () => {
     await expect(card).toHaveCount(0);
   });
 
+  test("a piece taken and put back quickly leaves nothing in the way", async ({ page }) => {
+    // it is on its way for a moment both ways, and a second press can come before it has got there
+    await openRoom(page);
+    await page.keyboard.press("1");
+    const label = page.locator("[class*=aimLabel]");
+    await expect(label).toBeVisible({ timeout: 20_000 });
+    const card = page.getByRole("dialog");
+    for (let i = 0; i < 3; i++) {
+      await page.keyboard.press("e");
+      await page.keyboard.press("Escape");
+    }
+    await expect(card).toHaveCount(0);
+    // it is back, and only then is there nothing of it on the page
+    await expect(page.locator("[data-canon-room] [data-part=why]")).toHaveCount(0);
+    await expect(label).toBeVisible();
+    await page.keyboard.press("e");
+    await expect(card).toBeVisible();
+    // your hands are full: the piece has the keyboard and the boards do not
+    expect(await page.evaluate(() => !!document.activeElement?.closest("[role=dialog]"))).toBe(true);
+    await expect(page.locator("[class*=hudTop]")).toHaveAttribute("inert", "");
+  });
+
+  test("rings what has the keyboard for tab, and not for walking", async ({ page }) => {
+    await openRoom(page);
+    const out = page.getByRole("button", { name: "let yourself out" });
+    const ring = () => out.evaluate((el) => getComputedStyle(el).outlineStyle);
+    await expect(out).toBeFocused();
+    await page.keyboard.press("w");
+    expect(await ring()).toBe("none");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    await expect(out).toBeFocused();
+    expect(await ring()).toBe("solid");
+  });
+
+  test("a switch says what it is at", async ({ page }) => {
+    await openRoom(page);
+    const tracing = page.getByRole("button", { name: /ray tracing/ });
+    await expect(tracing).toHaveText(/off$/);
+    await tracing.click();
+    await expect(tracing).toHaveText(/on$/);
+  });
+
   test("keeps keyboard focus inside the room, and gives it back on leaving", async ({ page }) => {
     await openRoom(page);
     // the canon behind the room is switched off while you are inside
@@ -439,8 +482,8 @@ test.describe("on a touch screen", () => {
         );
       });
     expect(await underThumb()).toEqual([true, true, true]);
-    await page.getByRole("button", { name: "set on" }).click();
-    await expect(page.getByRole("button", { name: "set off" })).toBeVisible();
+    await page.getByRole("button", { name: "turn the set on" }).click();
+    await expect(page.getByRole("button", { name: "turn the set off" })).toBeVisible();
     expect(await underThumb()).toEqual([true, true, true]);
   });
 

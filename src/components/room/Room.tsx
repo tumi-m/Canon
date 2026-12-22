@@ -1,11 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import * as THREE from "three";
 import type { Entry, Region, Weight } from "@/lib/schema";
 import { typeset } from "@/lib/lettering";
-import { draw, spanOf } from "@/lib/spine";
 import { channelLabel, channelsFrom, MISSING, posterFor, surf, thumbnailFor } from "@/lib/youtube";
 import { createRoomSound, STRIDE, type RoomSound } from "@/lib/roomSound";
 import {
@@ -18,14 +17,14 @@ import { VENUES, venueById, type VenueId } from "./venues";
 import { loadScans, wantedFor, type Scans } from "./scans";
 import { loadBounce } from "./light";
 import { createPace } from "./pace";
+import { Focus } from "./focus";
+import Held from "./Held";
 import { AddLinkForm } from "../AddLink";
-import { clothOf, paperOf } from "../cloth";
+import { paperOf } from "../cloth";
 import controls from "../controls.module.css";
-import Cover from "../Cover";
 import { Door } from "../Doors";
-import Where from "../Where";
 import Monitor from "./Monitor";
-import { isDraft, type newLinkSchema } from "@/lib/drafts";
+import type { newLinkSchema } from "@/lib/drafts";
 import type { Accepts } from "./world";
 import styles from "./Room.module.css";
 
@@ -116,6 +115,14 @@ const LOSSES = 3;
 /** seconds of standing still before the room starts to develop */
 const STILL = 0.8;
 
+/** and how many your eyes take to come off the room and on to what is in your hands */
+const REFOCUS = 0.5;
+
+/** how tall the board across the top is, at its tallest */
+const BOARD = 50;
+/** the least room there is between the name of a thing and the thing, and the edge of the window, in px */
+const BESIDE = 12;
+
 /** Has the view changed — by more than the drift of a settling footstep? */
 const sameMatrix = (a: THREE.Matrix4, b: THREE.Matrix4) => {
   for (let i = 0; i < 16; i++) if (Math.abs(a.elements[i]! - b.elements[i]!) > 1e-3) return false;
@@ -149,6 +156,36 @@ const Arrow = ({ way }: { way: "up" | "right" | "down" | "left" }) => (
     <path d="M0.8 8.6 5 1.4 9.2 8.6Z" />
   </svg>
 );
+
+/** A switch, and what it is at: said in words, because a colour only says that something is. */
+const Switch = ({ on, children }: { on: boolean; children: ReactNode }) => (
+  <>
+    {children}
+    {/* whoever is listening is told by the button itself */}
+    <span className={styles.state} aria-hidden="true">
+      {on ? "on" : "off"}
+    </span>
+  </>
+);
+
+type Rect = { left: number; top: number; right: number; bottom: number };
+const corner = new THREE.Vector3();
+/** where a box in the room is in the window, or null if some of it is behind you */
+const onScreen = (box: THREE.Box3, camera: THREE.PerspectiveCamera): Rect | null => {
+  if (box.isEmpty()) return null;
+  const at = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
+  for (let i = 0; i < 8; i++) {
+    corner.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z);
+    if (corner.applyMatrix4(camera.matrixWorldInverse).z > -1) return null;
+    corner.applyMatrix4(camera.projectionMatrix);
+    const [x, y] = [((corner.x + 1) / 2) * window.innerWidth, ((1 - corner.y) / 2) * window.innerHeight];
+    at.left = Math.min(at.left, x);
+    at.right = Math.max(at.right, x);
+    at.top = Math.min(at.top, y);
+    at.bottom = Math.max(at.bottom, y);
+  }
+  return at;
+};
 
 /** What you are looking at, and what pressing will do about it. */
 type Aimed = { readonly title: string; readonly how: string; readonly does: string; readonly weight: Weight | null };
@@ -208,20 +245,32 @@ function RoomScene({
   const pickRef = useRef<((x: number, y: number) => Hit | null) | null>(null);
   /** when mouse look last let go of the pointer: the Esc that did it is not a request to leave */
   const releasedAt = useRef(0);
+  /** the card that names what you are looking at, and what puts it beside that */
+  const tagRef = useRef<HTMLDivElement>(null);
+  const hangRef = useRef<(() => void) | null>(null);
+  const footRef = useRef<HTMLDivElement>(null);
+  /** something is up in front of your face, and the room is what is behind it */
+  const closeUp = useRef(false);
   /** what the set in the room is showing, kept so a rebuilt room shows it too */
   const screenState = useRef<Screen>({ on: false });
 
   const [at, setAt] = useState<string | null>(null);
   const [aimLabel, setAimLabel] = useState<Aimed | null>(null);
-  const [opened, setOpened] = useState<number | null>(null);
+  /** the piece that is not on its shelf: in your hands, or on its way back from them */
+  const [inHand, setInHand] = useState<{ readonly entry: number; readonly from: string; readonly going: boolean } | null>(null);
+  const opened = inHand && !inHand.going ? inHand.entry : null;
+  /** what is off its shelf, kept for a room that is built again meanwhile */
+  const handRef = useRef(inHand);
   const [coarse, setCoarse] = useState(false);
+  /** a phone on its side: there is no floor to put a name on, only the shelf's own */
+  const [low, setLow] = useState(false);
   /** mouse look: the pointer captured, first-person style — only if asked for */
   const [captured, setCaptured] = useState(false);
   const [theatre, setTheatre] = useState(false);
   /** the capsule's card: what it is, and why it stays shut */
   const [capsule, setCapsule] = useState(false);
-  /** adding something from a sign: the shelf it starts on */
-  const [adding, setAdding] = useState<Accepts | null>(null);
+  /** adding something from a sign, and the shelf it starts on if the sign was on one */
+  const [adding, setAdding] = useState<{ readonly to: Accepts | null } | null>(null);
   /** the room is drawn on the gpu; say which of the three states it is in */
   const [gl, setGl] = useState<"loading" | "ready" | "failed">("loading");
   /** goes up when a lost graphics card comes back, and the room is built again where you stood */
@@ -302,7 +351,9 @@ function RoomScene({
         return;
       }
       if (hit.kind === "sign") {
-        setAdding(hit.accepts ?? { weight: 3, highlighted: false });
+        /* A shelf's own sign says which shelf. The noticeboard is for all of
+           them, and used to have "changed me" picked before you had said so. */
+        setAdding({ to: hit.accepts ?? null });
         sound.current?.pick();
         return;
       }
@@ -314,12 +365,19 @@ function RoomScene({
         return;
       }
       if (hit.entry !== null) {
-        setOpened(hit.entry);
+        setInHand({ entry: hit.entry, from: hit.key, going: false });
         sound.current?.pick();
       }
     },
     [channels.length],
   );
+  const putBack = useCallback(() => {
+    setInHand((held) => (held ? { ...held, going: true } : null));
+    // it had the keyboard, and the room has it now
+    rootRef.current?.focus({ preventScroll: true });
+  }, []);
+  const isBack = useCallback(() => setInHand((held) => (held?.going ? null : held)), []);
+  const theStage = useCallback(() => stageRef.current, []);
 
   /**
    * Everywhere the list can take you: the shelves, then the set (if anything
@@ -383,6 +441,7 @@ function RoomScene({
       }
       stageRef.current = stage;
       stage.setScreen(screenState.current);
+      if (handRef.current) stage.take(handRef.current.from, handRef.current.going);
       // whatever the reticle was holding belonged to the room that just went
       L.aim = null;
       setAimLabel(null);
@@ -442,6 +501,7 @@ function RoomScene({
            monitor, changes how many pixels there are to a pixel. Read once, a
            page zoomed in was drawn small and stretched. */
         pace.setSharpest(sharpestNow());
+        setLow(window.innerHeight <= 520);
         stage.resize(window.innerWidth, window.innerHeight, pace.picture.dpr);
         resized = true;
       };
@@ -479,6 +539,45 @@ function RoomScene({
       // was the last frame the tracer's? the time since it says nothing about the raster
       let tracing = false;
       window.addEventListener("resize", fit);
+
+      /* ---------- your eyes ----------
+         On the room, or on what you are holding up in front of it. */
+      let focus: Focus | null = null;
+      /** how far they have come off the room, 0 to 1 */
+      let far = 0;
+      // a page that comes back from behind another may have had its picture taken away
+      const seenAgain = () => (resized ||= !document.hidden);
+      document.addEventListener("visibilitychange", seenAgain);
+
+      /** what is being pointed at, and the name board of the shelf it is on, in the room */
+      const aimBox = new THREE.Box3();
+      const signBox = new THREE.Box3();
+      /**
+       * The name of a thing goes under it, in the middle. If that is where the
+       * shelf's own name is, it goes over it: one of the two was always being
+       * read through the other. Never off the edge of the window, and never
+       * under the boards.
+       */
+      const hang = (hangRef.current = () => {
+        const tag = tagRef.current;
+        if (!tag) return;
+        const at = onScreen(aimBox, stage.camera);
+        const [wide, high] = [window.innerWidth, window.innerHeight];
+        const { offsetWidth: w, offsetHeight: h } = tag;
+        // the lower board is two boards deep on a narrow window with something on
+        const [roof, floor] = [BOARD + BESIDE, (footRef.current?.getBoundingClientRect().top ?? high) - BESIDE - h];
+        const across = at ? (at.left + at.right) / 2 : wide / 2;
+        const x = Math.max(BESIDE, Math.min(wide - BESIDE - w, across - w / 2));
+        const under = at ? at.bottom + BESIDE : floor;
+        const over = at ? at.top - BESIDE - h : floor;
+        const taken = [onScreen(signBox, stage.camera), nubRef.current?.parentElement?.getBoundingClientRect()];
+        const clear = (y: number) =>
+          y >= roof && y <= floor &&
+          !taken.some((r) => r && x < r.right && x + w > r.left && y < r.bottom + 4 && y + h > r.top - 4);
+        const y = [under, over].find(clear) ?? [floor, roof].find(clear) ?? floor;
+        const to = `${Math.round(x)}px ${Math.round(y)}px`;
+        if (tag.style.translate !== to) tag.style.translate = to;
+      });
 
       const raycaster = new THREE.Raycaster();
       /**
@@ -613,12 +712,22 @@ function RoomScene({
         const elapsed = Math.max(0.001, (t - L.last) / 1000);
         const dt = Math.min(0.5, elapsed);
         L.last = t;
+        const close = closeUp.current;
         // in slices: half a second in one stride is long enough to land the far side of a lamp
         for (let left = dt; left > 0; left -= SLICE) step(Math.min(SLICE, left));
 
         // the reticle is a real ray now: no cones, no thresholds, no hysteresis.
         // every third frame, or every frame where a third one is a second away
-        if (++L.frame % 3 === 0 || elapsed > 0.05) {
+        L.frame++;
+        if (close) {
+          // your eyes are not on the room, and nothing in it comes out to meet them
+          if (L.aim) {
+            L.aim = null;
+            stage.highlight(null);
+            setAimLabel(null);
+            rootRef.current?.classList.remove(styles.over!);
+          }
+        } else if (L.frame % 3 === 0 || elapsed > 0.05) {
           // the camera is not in the scene graph, so nothing else refreshes it;
           // without this the ray is aimed a frame behind where you are looking
           stage.camera.updateMatrixWorld();
@@ -632,6 +741,13 @@ function RoomScene({
             rootRef.current?.classList.toggle(styles.pointed!, how === "click");
             L.aim = hit ?? null;
             stage.highlight(hit && hit.kind === "sleeve" ? (first?.object ?? null) : null);
+            aimBox.makeEmpty();
+            signBox.makeEmpty();
+            for (const target of hit ? stage.targets : []) {
+              const other = hitOf(target);
+              if (other?.key === hit!.key) aimBox.setFromObject(target);
+              else if (other?.kind === "sign" && other.shelf === hit!.shelf) signBox.setFromObject(target);
+            }
             // the cursor says it can be clicked; the label says what clicking does
             if (!document.pointerLockElement) {
               rootRef.current?.classList.toggle(styles.over!, !!hit && !!L.pointer);
@@ -661,6 +777,8 @@ function RoomScene({
           setAt(L.aim?.shelf ?? (close ? near.label : null));
         }
 
+        if (L.aim) hang();
+
         stage.tick(t / 1000, dt);
 
         /* Standing still — nothing you are doing moves the view, nothing in
@@ -677,8 +795,21 @@ function RoomScene({
         seen = stage.version;
         resized = false;
         stillFor = moved ? 0 : stillFor + dt;
+        const was = far;
+        const to = close ? 1 : 0;
+        if (reduced.current || software) far = to;
+        else far = to > far ? Math.min(1, far + dt / REFOCUS) : Math.max(0, far - dt / REFOCUS);
+        /* While something is in your hands the room behind it is a picture,
+           and once it has gone soft it is not drawn again: nothing for a phone
+           to get warm over. */
+        if (far === 1 && was === 1 && !moved) {
+          // the time since the last frame says nothing about what a frame costs
+          tracing = true;
+          L.raf = requestAnimationFrame(loop);
+          return;
+        }
         let developing = false;
-        if (stillsRef.current && stillFor > STILL) {
+        if (stillsRef.current && stillFor > STILL && far === 0) {
           darkroom ??= createDarkroom(stage, report);
           developing = darkroom.develop(dt);
           if (developing && L.frame % 10 === 0) report();
@@ -694,6 +825,7 @@ function RoomScene({
           fit();
         }
         stage.render(dt, developing && darkroom ? darkroom : undefined);
+        if (far > 0) (focus ??= new Focus()).draw(stage.renderer, far * far * (3 - 2 * far));
         L.raf = requestAnimationFrame(loop);
       };
 
@@ -716,7 +848,10 @@ function RoomScene({
         density?.removeEventListener("change", watchDensity);
         canvas.removeEventListener("webglcontextlost", lost);
         canvas.removeEventListener("webglcontextrestored", restored);
+        document.removeEventListener("visibilitychange", seenAgain);
         pickRef.current = null;
+        hangRef.current = null;
+        focus?.dispose();
         darkroom?.dispose();
         setPrint(null);
         stage.dispose();
@@ -802,8 +937,43 @@ function RoomScene({
      be clicked. */
   const covering = opened !== null || watching || capsule || adding !== null;
   useEffect(() => {
-    if (covering && document.pointerLockElement) document.exitPointerLock();
+    if (!covering) return;
+    if (document.pointerLockElement) document.exitPointerLock();
+    /* And you stop where you are. A key that was down as it opened went on
+       walking you about behind it, and one let go of over a form was never
+       seen to come up. */
+    const L = live.current;
+    L.keys.clear();
+    L.look = { x: 0, y: 0 };
+    L.stick = { x: 0, y: 0 };
+    L.vx = L.vz = 0;
+    L.glide = null;
   }, [covering]);
+
+  // before the next frame is drawn: the case goes from its shelf in the one that it turns up in your hands
+  useLayoutEffect(() => {
+    handRef.current = inHand;
+    closeUp.current = opened !== null || capsule;
+    stageRef.current?.take(inHand?.from ?? null, inHand?.going);
+  }, [inHand, opened, capsule]);
+  // and a new name is beside its thing before it is first seen
+  useLayoutEffect(() => hangRef.current?.(), [aimLabel, low]);
+
+  /* Which rings to draw is for whoever is going from one control to the next
+     with tab. Walking is done with keys as well, and is not that. */
+  useEffect(() => {
+    const tabbing = (e: KeyboardEvent) => {
+      if (e.key === "Tab") host.dataset.tabbing = "";
+      else if (KEYMAP[e.key.toLowerCase()] || /^[1-9]$/.test(e.key)) delete host.dataset.tabbing;
+    };
+    const not = () => delete host.dataset.tabbing;
+    document.addEventListener("keydown", tabbing, true);
+    document.addEventListener("pointerdown", not, true);
+    return () => {
+      document.removeEventListener("keydown", tabbing, true);
+      document.removeEventListener("pointerdown", not, true);
+    };
+  }, [host]);
 
   // the way out has focus from the moment you are in, not once the gpu is done
   useEffect(() => {
@@ -925,7 +1095,7 @@ function RoomScene({
         if (adding) setAdding(null);
         else if (capsule) setCapsule(false);
         else if (theatre) setTheatre(false);
-        else if (opened !== null) setOpened(null);
+        else if (opened !== null) putBack();
         else if (document.pointerLockElement === rootRef.current) {
           releasedAt.current = performance.now();
           document.exitPointerLock();
@@ -965,7 +1135,7 @@ function RoomScene({
       document.removeEventListener("keyup", up);
       window.removeEventListener("blur", blur);
     };
-  }, [activate, adding, capsule, channels.length, goTo, onLeave, opened, places, theatre, toggleStills, tune]);
+  }, [activate, adding, capsule, channels.length, goTo, onLeave, opened, places, putBack, theatre, toggleStills, tune]);
 
   /* ---------- the mouse ----------
      The mouse works the way it does on any page: point at something and it
@@ -1145,19 +1315,24 @@ function RoomScene({
   const covered = covering;
   /** the way out is there from the start; the rest of what you steer with waits for a room to steer in */
   const inside = gl === "ready";
-  const openedEntry = opened === null ? undefined : entries[opened];
-  const held = useMemo(() => (openedEntry ? draw(openedEntry) : null), [openedEntry]);
-  /** it leans a little towards the hand that is over it */
-  const lean = (e: React.PointerEvent<HTMLElement>) => {
-    if (e.pointerType !== "mouse") return;
-    const box = e.currentTarget.getBoundingClientRect();
-    e.currentTarget.style.setProperty("--lx", ((e.clientX - box.left) / box.width - 0.5).toFixed(3));
-    e.currentTarget.style.setProperty("--ly", ((e.clientY - box.top) / box.height - 0.5).toFixed(3));
-  };
-  const level = (e: React.PointerEvent<HTMLElement>) => {
-    e.currentTarget.style.removeProperty("--lx");
-    e.currentTarget.style.removeProperty("--ly");
-  };
+  const heldEntry = inHand ? entries[inHand.entry] : undefined;
+  const naming = `${styles.aimLabel} ${aimLabel?.weight ? paperOf(aimLabel.weight) : styles.plate}`;
+  /** what names a thing, and says what pressing does. keyed, so that it is a new card for each new thing */
+  const named =
+    !aimLabel || covered || !inside ? null : coarse ? (
+      // on touch the card is the button: there is no key to press
+      <button key={aimLabel.title} className={naming} onClick={() => activate(live.current.aim)}>
+        <b>{typeset(aimLabel.title)}</b>
+        <small>tap, {aimLabel.does}</small>
+      </button>
+    ) : (
+      <div key={aimLabel.title} className={naming}>
+        <b>{typeset(aimLabel.title)}</b>
+        <small>
+          <kbd>{aimLabel.how}</kbd> {aimLabel.does}
+        </small>
+      </div>
+    );
 
   return (
     <>
@@ -1166,6 +1341,7 @@ function RoomScene({
         className={styles.room}
         data-venue={place.id}
         role="application"
+        tabIndex={-1}
         aria-label={`${displayName}'s ${place.noun}`}
       >
         {/* a canvas whose graphics were lost may never draw again: each attempt has its own */}
@@ -1206,7 +1382,7 @@ function RoomScene({
       {inside ? (
         <>
           <div className={styles.vign} />
-          <div className={`${styles.retic} ${aimLabel ? styles.reticHot : ""}`} />
+          {covered ? null : <div className={`${styles.retic} ${aimLabel ? styles.reticHot : ""}`} />}
         </>
       ) : null}
       {/* the darkroom: how far the print has come */}
@@ -1218,6 +1394,13 @@ function RoomScene({
             className={`${styles.printBar} ${print.state === "developed" ? styles.printDone : ""}`}
             style={{ transform: `scaleX(${Math.min(print.samples, FULL_EXPOSURE) / FULL_EXPOSURE})` }}
           />
+        </div>
+      ) : null}
+
+      {/* what you are looking at, named beside it */}
+      {named && (!coarse || low) ? (
+        <div ref={tagRef} className={styles.tag}>
+          {named}
         </div>
       ) : null}
 
@@ -1263,7 +1446,6 @@ function RoomScene({
           ))}
         </select>
         <select
-          className={styles.building}
           value={place.id}
           onChange={(e) => onVenue(e.target.value as VenueId)}
           aria-label="where you keep it"
@@ -1278,38 +1460,17 @@ function RoomScene({
 
       <div className={`${styles.foot} ${inside ? "" : styles.waiting}`} inert={covered ? true : undefined}>
         <div className={`${styles.reach} ${coarse ? styles.thumbs : ""}`}>
-          {coarse && inside ? (
+          {/* gone while your hands are full: it lay under what you had in them */}
+          {coarse && inside && !covered ? (
             <div className={styles.stick} {...stickHandlers}>
               <i ref={nubRef} />
             </div>
           ) : null}
-          {aimLabel && !covered && inside ? (
-            // keyed, so that it is a new card for each new thing
-            coarse ? (
-              // on touch the caption is the button: there is no key to press
-              <button
-                key={aimLabel.title}
-                className={`${styles.aimLabel} ${aimLabel.weight ? paperOf(aimLabel.weight) : styles.plate}`}
-                onClick={() => activate(live.current.aim)}
-              >
-                <b>{typeset(aimLabel.title)}</b>
-                <small>tap, {aimLabel.does}</small>
-              </button>
-            ) : (
-              <div
-                key={aimLabel.title}
-                className={`${styles.aimLabel} ${aimLabel.weight ? paperOf(aimLabel.weight) : styles.plate}`}
-              >
-                <b>{typeset(aimLabel.title)}</b>
-                <small>
-                  <kbd>{aimLabel.how}</kbd> {aimLabel.does}
-                </small>
-              </div>
-            )
-          ) : null}
+          {/* under the other thumb, where there is the height for it */}
+          {coarse && !low ? named : null}
         </div>
 
-        <div className={`${styles.board} ${styles.hudBot}`}>
+        <div ref={footRef} className={`${styles.board} ${styles.hudBot}`}>
           {/* on a touch screen the stick walks you */}
           {coarse ? null : (
             <div className={styles.pad} role="group" aria-label="walk">
@@ -1328,15 +1489,19 @@ function RoomScene({
               disabled={channels.length === 0}
               title={channels.length ? "watch full size (t)" : "nothing on this canon plays on a screen"}
             >
-              watch
+              <span>
+                <span className={styles.whole}>sit down and </span>watch
+              </span>
             </button>
             <button
               onClick={() => setTvOn((on) => !on)}
               disabled={channels.length === 0}
               title={channels.length ? "the set in the room" : "nothing on this canon plays on a screen"}
-              aria-pressed={tvOn}
             >
-              {tvOn ? "set off" : "set on"}
+              <span className={styles.whole}>turn the set {tvOn ? "off" : "on"}</span>
+              <span className={styles.brief} aria-hidden="true">
+                set: {tvOn ? "on" : "off"}
+              </span>
             </button>
           </div>
           {/* what is on, when something is; otherwise where you are, which the top board shows */}
@@ -1369,7 +1534,7 @@ function RoomScene({
                 title="mouse look: the pointer turns your head until you press esc (l)"
                 aria-pressed={captured}
               >
-                mouse look
+                <Switch on={captured}>mouse look:</Switch>
               </button>
             )}
             {/* a phone would spend its battery on it: the tracer is for machines on a desk */}
@@ -1379,11 +1544,11 @@ function RoomScene({
                 title="stand still for a moment and the room is path traced: real light, bounced round the room (p)"
                 aria-pressed={stills}
               >
-                ray tracing
+                <Switch on={stills}>ray tracing:</Switch>
               </button>
             )}
             <button onClick={toggleSound} title="room sound: footsteps, not a soundtrack" aria-pressed={audible}>
-              sound
+              <Switch on={audible}>sound:</Switch>
             </button>
             <button onClick={onBrowseList}>
               <span>
@@ -1422,7 +1587,7 @@ function RoomScene({
       {adding ? (
         <AddLinkForm
           tone="room"
-          accepts={adding}
+          {...(adding.to ? { accepts: adding.to } : {})}
           shelfNames={place.shelves}
           onSave={onAdd}
           onClose={() => setAdding(null)}
@@ -1442,30 +1607,23 @@ function RoomScene({
               <p>nobody can seal one yet. this one is empty, and stays shut.</p>
             </div>
           </div>
-          <button className={controls.go} onClick={() => setCapsule(false)} autoFocus>
+          <button className={styles.act} onClick={() => setCapsule(false)} autoFocus>
             leave it sealed
           </button>
         </div>
       ) : null}
 
-      {openedEntry && held ? (
-        <div className={styles.inspect} role="dialog" aria-modal="true" aria-label={openedEntry.work.title}>
-          {/* the piece itself, the same one that is on the page: its sleeve, and the band that says why */}
-          <div className={styles.hold} onPointerMove={lean} onPointerLeave={level}>
-            <div
-              className={`${styles.turn} ${clothOf(held)}`}
-            >
-              <Cover piece={held} heading="h2" thick={spanOf(held) * 1.6} />
-            </div>
-          </div>
-          <div className={styles.beside}>
-            {isDraft(openedEntry) ? <p className={styles.draft}>a draft. it is on this device and nowhere else.</p> : null}
-            <Where work={openedEntry.work} region={region} className={styles.where} />
-            <button className={controls.go} onClick={() => setOpened(null)} autoFocus>
-              put it back
-            </button>
-          </div>
-        </div>
+      {inHand && heldEntry ? (
+        <Held
+          key={inHand.from}
+          entry={heldEntry}
+          from={inHand.from}
+          region={region}
+          stage={theStage}
+          going={inHand.going}
+          onPutBack={putBack}
+          onBack={isBack}
+        />
       ) : null}
     </>
   );

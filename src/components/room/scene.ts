@@ -73,6 +73,22 @@ export type Hit = {
   readonly accepts?: Accepts;
 };
 
+/** Where a case is, in three's axes, and how large: what somebody holding it needs to know. */
+export type Whereabouts = {
+  readonly position: THREE.Vector3;
+  readonly quaternion: THREE.Quaternion;
+  readonly width: number;
+  readonly height: number;
+  readonly depth: number;
+};
+
+/** The light on something held up in front of you: its colour, and where it comes from as you see it. */
+export type HandLight = {
+  readonly colour: THREE.Color;
+  /** across to the right, up, and towards you: length one */
+  readonly from: THREE.Vector3;
+};
+
 /** The set is off, or on a channel — with its artwork once that arrives. */
 export type Screen =
   | { readonly on: false }
@@ -107,8 +123,21 @@ export type Stage = {
   render(dt: number, source?: FrameSource): void;
   /** what the set in the room is showing: nothing, or a channel */
   setScreen(state: Screen): void;
-  /** lift whatever the reticle is on, and drop whatever it left */
+  /** draw out whatever is pointed at, and let whatever was go back */
   highlight(object: THREE.Object3D | null): void;
+  /**
+   * A piece is in somebody's hands, and where it was there is a gap. `coming`
+   * back, it is still not there, but there is room for it again.
+   */
+  take(key: string | null, coming?: boolean): void;
+  /**
+   * Where a case is, or null if this room has no such case. Asked by the key
+   * of the case and not by the piece: one that you keep going back to is on
+   * two shelves, and is taken from the one you are standing at.
+   */
+  whereIs(key: string): Whereabouts | null;
+  /** what the lamps would make of something held up in front of you */
+  handLight(): HandLight;
   /**
    * Ask something of the room with every case where it lives. A held case
    * slides out from under the ray that is holding it: seen from the side, the
@@ -208,6 +237,75 @@ function banded(width: number, height: number, depth: number, { dyes, band }: Pr
   face.castShadow = false;
   box.add(face);
   return box;
+}
+
+/** How far a case comes out to meet you: a hand's breadth, seven and a half centimetres. */
+const DRAWN = 0.075 * METRE;
+/** How much more light there is out there than there was between its neighbours: most of a stop. All of one, and red is salmon. */
+const STOP = 1.6;
+/** How far past its edges the shadow it throws on them goes. */
+const SHADE = 34;
+/** Drawn in the picture and nowhere else: not when it is asked how far away things are, or what they reflect. */
+const PAINTED = 2;
+/** The pitch of a pile: a case, and the air a case lets in under the next. */
+const PILED = 22.5;
+
+type Shade = THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+
+/** A case, or a print in a frame: everything about it that changes when somebody points at it. */
+type Case = {
+  readonly mesh: THREE.Mesh;
+  readonly face: THREE.MeshStandardMaterial;
+  readonly size: { readonly width: number; readonly height: number; readonly depth: number };
+  /** where it lives. in a pile that is lower while one under it is out */
+  readonly home: THREE.Vector3;
+  /** which way it comes out, in its own shelf's axes. null for a print in a frame, which does not */
+  readonly way: THREE.Vector3 | null;
+  /** how far out it is, 0 to 1 */
+  out: number;
+  /** how high it is on its way to being: only a pile ever changes this. and how high it is with nothing taken */
+  sits: number;
+  readonly high: number;
+  /** what draws its shadow on its neighbours, while it is out from between them */
+  shade: Shade | null;
+  /** everything lying on the same table */
+  readonly pile?: readonly Case[];
+};
+
+/**
+ * The shadow a case throws on its neighbours when it is out: a soft frame
+ * round it, longer below than above, because the lamps are overhead. The
+ * room's own shadows were drawn once, with every case at home.
+ */
+function shadeRound(width: number, height: number): THREE.BufferGeometry {
+  const RINGS = 5;
+  const TURNS = 5;
+  const at: number[] = [];
+  const dark: number[] = [];
+  const index: number[] = [];
+  const round = 4 * (TURNS + 1);
+  for (let ring = 0; ring <= RINGS; ring++) {
+    const far = ring / RINGS;
+    const reach = far * SHADE;
+    for (const [i, [sx, sy]] of ([[1, 1], [-1, 1], [-1, -1], [1, -1]] as const).entries())
+      for (let turn = 0; turn <= TURNS; turn++) {
+        const angle = (Math.PI / 2) * (i + turn / TURNS);
+        // from just under the edge of the case, so that there is no line of light round it
+        at.push(sx * (width / 2 - 2) + Math.cos(angle) * reach, sy * (height / 2 - 2) + Math.sin(angle) * reach * (sy < 0 ? 1.25 : 0.75), 0);
+        dark.push(0, 0, 0, (1 - far) ** 2);
+      }
+    if (ring === 0) continue;
+    for (let i = 0; i < round; i++) {
+      const [a, b] = [(ring - 1) * round, ring * round];
+      const next = (i + 1) % round;
+      index.push(a + i, b + i, b + next, a + i, b + next, a + next);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(at, 3));
+  geometry.setAttribute("color", new THREE.Float32BufferAttribute(dark, 4));
+  geometry.setIndex(index);
+  return geometry;
 }
 
 /** How deep the carcass is. A crate is a shallow box you flip through. */
@@ -355,7 +453,9 @@ class FramePass extends Pass {
       renderer.setRenderTarget(this.room);
       renderer.clear();
       this.light.film(true);
+      this.camera.layers.enable(PAINTED);
       renderer.render(this.scene, this.camera);
+      this.camera.layers.disable(PAINTED);
       this.light.film(false);
     }
     uniforms["raster"]!.value = this.room.texture;
@@ -658,6 +758,38 @@ export function buildStage(
   const pending: { material: THREE.MeshStandardMaterial; entry: Entry; paint(image?: HTMLImageElement): THREE.Texture }[] = [];
   // a case's five sides are the cloth it is bound in, whichever that is
   const binding = keep(finished(scans, "linen", { colour: "#ffffff", rough: 1.1, extra: { vertexColors: true } }));
+  // and the same cloth out in the light, for whichever one is pointed at
+  const lit = keep(binding.clone());
+  lit.color.multiplyScalar(STOP);
+  /** every case in the room, by its key */
+  const cases = new Map<string, Case>();
+  /** and by what a ray lands on */
+  const caseOf = new Map<THREE.Object3D, Case>();
+  /* Two of these are enough: one for the case that is out, and one for the case
+     that is on its way back in. They are here from the start, so that the first
+     thing you point at does not wait for a shader. */
+  const shades = [0, 1].map((): Shade => {
+    const shade = new THREE.Mesh(new THREE.BufferGeometry(), keep(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, opacity: 0 })));
+    shade.layers.set(PAINTED);
+    shade.visible = false;
+    scene.add(shade);
+    return shade;
+  });
+  const outlines = new Map<string, THREE.BufferGeometry>();
+  const outlineOf = ({ width, height }: Case["size"]) => {
+    const key = `${width.toFixed(1)}x${height.toFixed(1)}`;
+    const made = outlines.get(key) ?? keep(shadeRound(width, height));
+    outlines.set(key, made);
+    return made;
+  };
+  // the lit cloth has to be on something for the room's light to find it
+  const spare = new THREE.Mesh(shadeRound(1, 1), lit);
+  spare.visible = false;
+  scene.add(spare);
+  const file = (key: string, one: Case) => {
+    cases.set(key, one);
+    caseOf.set(one.mesh, one);
+  };
 
   /* A cover is printed cloth: the picture is the page's, the weave under it is
      the binding's, at the size a weave is. */
@@ -705,6 +837,7 @@ export function buildStage(
        dark between it and the next. What you can aim at fills them both: the
        reticle is a real ray, and a real ray goes between two things that do
        not meet. Height keeps a few units back for the shelf board. */
+    const pile: Case[] = [];
     // a case on the coffee table is its own size, not the size of a grid slot
     const size = unit.furniture === "table" ? { w: 80, h: 104 } : { w: slot.w + GAP - 3.4, h: slot.h - 10 };
     for (const sleeve of unit.sleeves) {
@@ -739,7 +872,6 @@ export function buildStage(
         const turn = (((hash(sleeve.key) % 31) - 15) / piles) * (Math.PI / 180);
         mesh.position.set(aside + Math.sin(i * 2.1) * (10 / piles), Math.cos(i * 1.7) * 8, 11 + i * 22.5);
         mesh.rotation.z = turn;
-        mesh.userData["lift"] = 16;
       } else {
         // put back by hand: none of them is quite in line, or quite square
         const [a, b, c] = [hash(`${sleeve.key} in`), hash(`${sleeve.key} turn`), hash(`${sleeve.key} lean`)].map((n) => (n % 101) / 50 - 1) as [number, number, number];
@@ -761,7 +893,22 @@ export function buildStage(
         label: entry.work.title,
         shelf: unit.label,
       } satisfies Hit;
-      mesh.userData["rest"] = mesh.position.z;
+      const one: Case = {
+        mesh,
+        face: cover,
+        size: { width: size.w, height: size.h, depth: 22 },
+        home: mesh.position.clone(),
+        /* Out of a bookcase towards you, up out of a crate, and off a pile
+           whichever way you are standing: that one is worked out as you point. */
+        way: crate ? new THREE.Vector3(0, 0.96, 0.28) : new THREE.Vector3(0, 0, 1),
+        out: 0,
+        sits: mesh.position.z,
+        high: mesh.position.z,
+        shade: null,
+        ...(unit.furniture === "table" ? { pile } : {}),
+      };
+      if (unit.furniture === "table") pile.push(one);
+      file(sleeve.key, one);
       group.add(mesh);
       targets.push(mesh);
       pending.push({ material: cover, entry, paint: print.paint });
@@ -870,7 +1017,6 @@ export function buildStage(
     entry: null,
     label: board.label,
     shelf: board.label,
-    accepts: { weight: 3, highlighted: false },
   } satisfies Hit;
   boardGroup.add(panel);
   scene.add(boardGroup);
@@ -968,8 +1114,9 @@ export function buildStage(
       label: entry.work.title,
       shelf: locus.place,
     } satisfies Hit;
-    /* no resting place, so looking at it lifts nothing: a print that slid out
+    /* it has no way out, so looking at it moves nothing: a print that slid out
        of its frame like a case off a shelf hung in the air in front of its own card */
+    file(`locus-${locus.key}`, { mesh: face, face: picture, size: { width: w, height: h, depth: 0 }, home: face.position.clone(), way: null, out: 0, sits: face.position.z, high: face.position.z, shade: null });
     group.add(face);
     targets.push(face);
     pending.push({ material: picture, entry, paint });
@@ -1040,26 +1187,77 @@ export function buildStage(
     });
   }
 
-  let lifted: THREE.Object3D | null = null;
-  /** cases still easing off or back onto their shelf */
-  const moving = new Set<THREE.Object3D>();
+  let lifted: Case | null = null;
+  /** the piece that is in somebody's hands, and not here */
+  let taken: Case | null = null;
+  /** cases still on their way out or back */
+  const moving = new Set<Case>();
   let screenOn = false;
 
-  /** where a case wants to be: out and a touch larger if held, home if not */
-  const settle = (object: THREE.Object3D, dt: number) => {
-    const rest = object.userData["rest"] as number;
-    const held = object === lifted;
-    // a case slides out of a bookcase; one on a pile only lifts a little off it
-    const z = held ? rest + ((object.userData["lift"] as number | undefined) ?? 46) : rest;
-    const k = held ? 1.06 : 1;
-    if (still) {
-      object.position.z = z;
-      object.scale.setScalar(k);
-      return true;
+  /** which case that is, if it is one that comes out: the ray lands on its front, its sides or the air round it */
+  const ownerOf = (object: THREE.Object3D | null): Case | null => {
+    for (let node = object; node; node = node.parent) {
+      const one = caseOf.get(node);
+      if (one) return one;
     }
-    object.position.z = approach(object.position.z, z, 14, dt);
-    object.scale.setScalar(approach(object.scale.x, k, 14, dt));
-    return Math.abs(object.position.z - z) < 0.2 && Math.abs(object.scale.x - k) < 0.001;
+    return null;
+  };
+
+  /** is that one lying on this one, or on something that is? there can be a second pile beside the first */
+  const liesOn = (that: Case, one: Case) => that.high > one.high && Math.abs(that.home.x - one.home.x) < 40;
+  const eye = new THREE.Vector3();
+  /** a case off a pile comes towards you, wherever round the table you are; the one on top is picked up a little as well */
+  const towards = (one: Case) => {
+    const { mesh, way, pile } = one;
+    if (!way || !pile) return;
+    mesh.parent!.worldToLocal(eye.copy(camera.position)).sub(mesh.position).setZ(0).normalize();
+    way.copy(eye).setZ(pile.some((that) => liesOn(that, one)) ? 0 : 0.5);
+  };
+
+  /** put it where it has got to, lit as it would be there */
+  const pose = (one: Case) => {
+    const { mesh, face, home, way, out, shade } = one;
+    mesh.position.copy(home);
+    if (way) mesh.position.addScaledVector(way, out * DRAWN);
+    face.color.copy(STOCK).multiplyScalar(1 + (STOP - 1) * out);
+    if (mesh.material !== face) mesh.material = one === lifted ? lit : binding;
+    if (!shade) return;
+    // on the fronts of the ones either side, the furthest out of which is six units past this
+    shade.position.copy(mesh.position).setZ(home.z + 11 + 7);
+    shade.rotation.copy(mesh.rotation);
+    shade.material.opacity = 0.62 * out;
+    shade.visible = out > 0;
+    if (out > 0) return;
+    shade.removeFromParent();
+    one.shade = null;
+  };
+  const settle = (one: Case, dt: number) => {
+    const to = one === lifted ? 1 : 0;
+    const { home, sits } = one;
+    one.out = still ? to : approach(one.out, to, to ? 13 : 9, dt);
+    home.z = still ? sits : approach(home.z, sits, 16, dt);
+    const there = Math.abs(one.out - to) < 0.004 && Math.abs(home.z - sits) < 0.1;
+    if (there) {
+      one.out = to;
+      home.z = sits;
+    }
+    pose(one);
+    return there;
+  };
+  /** something to draw the shadow of a case with: a spare one, or that of whichever is nearest home */
+  const shadeFor = (one: Case) => {
+    // one off a pile is lying on the next, which is not beside it
+    if (one.pile || !one.way || one.shade) return;
+    const used = [...moving].filter((other) => other.shade);
+    let shade = shades.find((s) => !used.some((other) => other.shade === s));
+    if (!shade) {
+      const nearest = used.reduce((a, b) => (a.out < b.out ? a : b));
+      shade = nearest.shade!;
+      nearest.shade = null;
+    }
+    shade.geometry = outlineOf(one.size);
+    one.mesh.parent!.add(shade);
+    one.shade = shade;
   };
 
   /* ---------- the picture: what happens after the scene is drawn ----------
@@ -1185,28 +1383,98 @@ export function buildStage(
       screenMat.needsUpdate = true;
     },
     highlight(object) {
-      // the ray lands on a case's front or its sides; it is the case that comes off the shelf
-      let owner = object;
-      while (owner && typeof owner.userData["rest"] !== "number") owner = owner.parent;
+      const next = ownerOf(object);
+      const owner = next?.way && next !== taken ? next : null;
       if (lifted === owner) return;
       if (lifted) moving.add(lifted);
       lifted = owner;
-      if (lifted) moving.add(lifted);
+      if (lifted) {
+        towards(lifted);
+        shadeFor(lifted);
+        moving.add(lifted);
+      }
       version++;
     },
+    take(key, coming = false) {
+      const next = key === null ? null : (cases.get(key) ?? null);
+      const back = taken === next ? null : taken;
+      for (const one of cases.values()) one.mesh.visible = one !== next;
+      taken = next;
+      if (next) {
+        /* It stays as far out as it was when a hand closed on it: that is
+           where it is put back to, and it is pushed home from there. */
+        if (lifted === next) lifted = null;
+        moving.delete(next);
+        next.shade?.removeFromParent();
+        next.shade = null;
+      }
+      if (back) {
+        shadeFor(back);
+        moving.add(back);
+      }
+      // whatever was on top of it comes down by one
+      for (const one of cases.values()) {
+        if (!one.pile || one === next) continue;
+        const sits = one.high - (next?.pile && !coming && liesOn(one, next) ? PILED : 0);
+        if (sits === one.sits) continue;
+        one.sits = sits;
+        moving.add(one);
+      }
+      version++;
+    },
+    whereIs(key) {
+      const one = cases.get(key);
+      if (!one) return null;
+      one.mesh.updateWorldMatrix(true, false);
+      const position = new THREE.Vector3();
+      const quaternion = new THREE.Quaternion();
+      one.mesh.matrixWorld.decompose(position, quaternion, new THREE.Vector3());
+      return { position, quaternion, ...one.size };
+    },
+    handLight() {
+      // half a metre in front of your face, with its back to the room
+      const at = new THREE.Vector3(0, 0, -0.5 * METRE).applyQuaternion(camera.quaternion).add(camera.position);
+      const back = camera.quaternion.clone().invert();
+      const colour = new THREE.Color(0, 0, 0);
+      const from = new THREE.Vector3();
+      const ray = new THREE.Vector3();
+      const aim = new THREE.Vector3();
+      scene.traverseVisible((object) => {
+        const lamp = object as THREE.SpotLight & THREE.PointLight;
+        if (!(lamp.isSpotLight || lamp.isPointLight) || lamp.intensity <= 0) return;
+        lamp.getWorldPosition(ray).sub(at);
+        const far = ray.length();
+        ray.divideScalar(far);
+        let much = lamp.intensity / (far * far + 2300);
+        if (lamp.isSpotLight) {
+          lamp.target.getWorldPosition(aim).sub(lamp.getWorldPosition(new THREE.Vector3())).normalize();
+          much *= THREE.MathUtils.smoothstep(-aim.dot(ray), Math.cos(lamp.angle), Math.cos(lamp.angle * (1 - lamp.penumbra)));
+        }
+        ray.applyQuaternion(back);
+        // what is behind it does not light its face, but a lamp nearly over it lights it along the top
+        much *= Math.max(0, ray.z + 0.25);
+        colour.add(lamp.color.clone().multiplyScalar(much));
+        from.addScaledVector(ray, much);
+      });
+      if (from.lengthSq() < 1e-9) {
+        from.set(-0.3, 0.8, 0.5);
+        colour.set(p.light);
+      }
+      return { from: from.normalize(), colour: colour.multiplyScalar(1 / Math.max(colour.r, colour.g, colour.b, 1e-6)) };
+    },
     atRest(ask) {
-      const out = [...(lifted ? [lifted] : []), ...moving].filter((object, i, all) => all.indexOf(object) === i);
-      const where = out.map((object) => ({ object, z: object.position.z, scale: object.scale.x }));
-      for (const { object } of where) {
-        object.position.z = object.userData["rest"] as number;
-        object.scale.setScalar(1);
-        object.updateWorldMatrix(false, true);
+      const out = new Set(moving);
+      if (lifted) out.add(lifted);
+      if (taken) out.add(taken);
+      const where = [...out].map(({ mesh, home }) => ({ mesh, home, was: mesh.position.clone() }));
+      for (const { mesh, home } of where) {
+        mesh.position.copy(home);
+        mesh.updateWorldMatrix(false, true);
       }
       const answer = ask();
-      for (const { object, z, scale } of where) {
-        object.position.z = z;
-        object.scale.setScalar(scale);
-        object.updateWorldMatrix(false, true);
+      for (const { mesh, was } of where) {
+        mesh.position.copy(was);
+        mesh.updateWorldMatrix(false, true);
       }
       return answer;
     },
