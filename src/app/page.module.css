@@ -27,21 +27,19 @@ header nav.masthead {
 }
 
 /* ---------- the first thing anybody sees ----------
-   The headline, and what this is, on the wall over a real shelf. The pieces
-   too thin to letter have their titles standing between the two. */
+   The headline, and what this is, on the wall over a real shelf. The titles
+   of the pieces too thin to letter are on the wall as well, under both. */
 
 .words {
   position: relative;
   /* over the lamp, which hangs on the shelf */
   z-index: 1;
-  /* a unit of the shelf, which runs from one edge of the window to the other */
-  --u: calc(100vw / 1328);
   /* five and a half ems to the measure: see HEADLINE */
   --size: min(calc((60vw - var(--gut)) / 5.55), 17vh);
   display: grid;
   /* the second starts where the lettering of the last spine does */
   grid-template-columns: 73.5vw minmax(0, 1fr);
-  padding: calc(24px + var(--size) * 0.03) var(--gut) calc(var(--size) * 0.16) 0;
+  padding: calc(24px + var(--size) * 0.03) var(--gut) calc(var(--size) * 0.12) 0;
   pointer-events: none;
 }
 .words > * {
@@ -56,17 +54,6 @@ header nav.masthead {
   padding-top: calc(var(--size) * 0.2);
   font: 400 clamp(17px, 1.36vw, 26px) / 1.4 var(--serif);
   text-wrap: pretty;
-}
-/* while the window is wide enough for the titles on the wall to be read (Spine says when that is, a scrollbar sooner) */
-@media (min-width: 1160px) {
-  /* down among them, as far as the tops of the books */
-  .words {
-    margin-bottom: calc(-1 * var(--over) * var(--u));
-  }
-  /* one stands under this, and it comes no nearer than that */
-  .lede {
-    padding-bottom: calc(var(--under) * var(--u) + 18px - var(--size) * 0.16);
-  }
 }
 .lede p + p {
   margin-top: 0.75em;
@@ -120,7 +107,7 @@ header nav.masthead {
 .paper {
   /* it goes round something no thicker than the piece it is beside */
   --side: 10px;
-  --front: var(--paper);
+  --front: var(--page);
   --in: 7cqw;
   --why: 11.5;
   container-type: inline-size;
@@ -141,7 +128,6 @@ header nav.masthead {
   grid-template-columns: minmax(0, 32.5vw) minmax(0, 1fr);
   align-items: end;
   gap: 40px clamp(36px, 6vw, 110px);
-  margin-top: clamp(72px, 8vw, 128px);
   padding: clamp(56px, 6vw, 104px) var(--gut) clamp(28px, 3vw, 48px);
   background: var(--night);
   color: var(--ink);

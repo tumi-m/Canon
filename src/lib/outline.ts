@@ -1,5 +1,5 @@
 import { CHARS, SERIF_ADVANCES, SPINE } from "./lettering.metrics";
-import { along, INK, WORD_GAP, type Lettering } from "./lettering";
+import { along, seats, WORD_GAP, type Lettering } from "./lettering";
 import { MONO_OUTLINES, SERIF_OUTLINES, SPINE_OUTLINES } from "./outline.data";
 
 /**
@@ -75,17 +75,17 @@ export function outlineOf(text: string, { face, size, wdth = 100, x, y }: Settin
 export function outlinesOf(set: Lettering, { x, ...place }: { x: number } & ({ top: number } | { middle: number })): string {
   // writing neither face has is the reader's own machine's to set, and there is no reader here
   if (set.face === "system") return "";
-  const { face, size, leading } = set;
-  const { seat } = INK[face];
-  const top = "top" in place ? place.top : place.middle + (set.nudge - (set.lines.length * leading) / 2) * size;
+  const { face, size } = set;
+  const { at, high } = seats(set);
+  const top = "top" in place ? place.top : place.middle + (set.nudge - high / 2) * size;
   return set.lines
     .map((line, i) =>
       outlineOf(line.text, {
         face,
-        size,
+        size: size * line.scale,
         wdth: line.wdth ?? 100,
-        x: x - line.hang * size,
-        y: top + (leading / 2 + seat + i * leading) * size,
+        x: x - line.hang * size * line.scale,
+        y: top + (at[i] ?? 0) * size,
       }),
     )
     .join("");

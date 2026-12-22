@@ -1,7 +1,6 @@
 import type { CSSProperties } from "react";
 import { cutAt, letter, linesIn, typeset, type Lettering, type Line } from "@/lib/lettering";
-import { formatMinutes } from "@/lib/runtime";
-import { LABEL, LEAST, type Drawn, type Placed } from "@/lib/spine";
+import { gildingOf, JOINT, LABEL, lettered, slipFor, SLIVER, type Drawn, type Placed } from "@/lib/spine";
 import styles from "./Spine.module.css";
 
 const FACE = { spine: styles.faceSpine, serif: styles.faceSerif, system: styles.faceSystem };
@@ -9,11 +8,17 @@ const FACE = { spine: styles.faceSpine, serif: styles.faceSerif, system: styles.
 /** Custom properties, which react's own type does not know about. */
 export const vars = (values: Record<`--${string}`, string | number | undefined>) => values as CSSProperties;
 
-/** The width a line was opened or closed to, with the weight and the spacing that go with that. */
-export function cut({ wdth, hang = 0 }: Pick<Line, "wdth"> & Partial<Pick<Line, "hang">>): CSSProperties {
-  if (wdth === null) return {};
+/** The width a line was opened or closed to, with the weight and the spacing that go with that, and its size among the rest. */
+export function cut({ wdth, hang = 0, scale = 1, down = 0 }: Pick<Line, "wdth"> & Partial<Line>): CSSProperties {
+  const size: CSSProperties = {
+    ...(scale === 1 ? {} : { fontSize: `${scale}em` }),
+    // it is said in ems of the whole, and css reads it in ems of this line
+    ...(down ? { marginBlockStart: `${Math.round((down / scale) * 1000) / 1000}em` } : {}),
+  };
+  if (wdth === null) return size;
   const { wght, track } = cutAt(wdth);
   return {
+    ...size,
     fontStretch: `${wdth}%`,
     fontWeight: wght,
     letterSpacing: track ? `${track}em` : undefined,
@@ -39,88 +44,69 @@ function Print({ set, className }: { set: Lettering; className: string | undefin
   );
 }
 
-/** What the slip says: how long, or that nobody knows. */
-const slipFor = (piece: Pick<Drawn, "minutes">) => (piece.minutes === null ? "?" : formatMinutes(piece.minutes));
-
-/** Units the slip at the foot takes, and the title keeps clear of. */
-const SLIP = 27;
 /** The why, on a spine wide enough to carry it: its size, and what is kept clear either side. */
 const WHY = { size: 22, from: 26, to: 96 };
-/** Films have gilt rules at head and tail instead. */
-const RULES = 46;
 
 /**
  * A spine, standing: its thickness is its runtime. Fills whatever box it is
  * put in; the box's size, and --u, are the shelf's business.
  */
 export function StandingSpine({ piece }: { piece: Placed }) {
-  const { thick, tall, film, sliver, label, entry } = piece;
-  const slip = slipFor(piece);
-  const title = typeset(entry.work.title);
-  // wide enough to read across, like a box set
-  const flat = thick > tall * 0.92;
-  const room = thick >= slip.length * 8.4 + 8;
-
+  const { thick, plain, film, label, entry } = piece;
   // two lines of the why at most. more of it than that is what the band is for
   const said = typeset(entry.why);
-  const whyLines = flat ? linesIn(said, (thick - WHY.from - WHY.to) / WHY.size, "serif") : 0;
+  const whyLines = thick > plain * 0.92 ? linesIn(said, (thick - WHY.from - WHY.to) / WHY.size, "serif") : 0;
   const why = whyLines > 0 && whyLines <= 2;
-
-  let set: Lettering | null = null;
-  if (flat) {
-    const rules = film ? 2 * RULES - 26 : 0;
-    set = letter(title, { face: film ? "serif" : "spine", length: thick - 52, depth: tall - 72 - rules - (why ? whyLines * 26 + 8 : 0), min: LEAST });
-  }
-  else if (!sliver) {
-    set = letter(title, {
-      face: film ? "serif" : "spine",
-      length: film ? tall - 2 * RULES - 14 : tall - 28 - (room ? SLIP : 0),
-      depth: thick - 2 * Math.max(2.5, thick * (film ? 0.15 : 0.11)),
-      lines: thick < 60 ? 1 : 4,
-      min: LEAST,
-    });
-  }
+  const { set, flat, slip } = lettered(piece, thick, plain, why ? whyLines * 26 + 8 : 0);
+  const { head, foot } = gildingOf(piece);
 
   return (
-    <span className={`${styles.spine} ${flat ? styles.flat : ""} ${film ? styles.film : ""}`} data-weight={piece.weight}>
-      {set ? <Print set={set} className={flat ? styles.across : styles.up} /> : null}
+    <span
+      className={`${styles.spine} ${flat ? styles.flat : ""} ${film && thick >= SLIVER ? styles.film : ""}`}
+      data-weight={piece.weight}
+      style={film ? vars({ "--head": head, "--foot": foot }) : undefined}
+    >
+      {set ? <Print set={set} className={`${flat ? styles.across : styles.up} ${slip ? styles.over : ""}`} /> : null}
       {label ? (
-        <span
-          className={styles.label}
-          data-t={title}
-          style={{ ...vars({ "--at": label.at, "--aside": label.aside, "--long": label.long, "--size": LABEL.size }), ...cut(LABEL) }}
-        />
+        <span className={`${styles.label} ${label.side === "left" ? styles.back : ""}`} style={{ ...vars({ "--at": label.at }), ...cut(LABEL) }}>
+          {label.lines.map((line) => (
+            <span key={line} data-t={line} />
+          ))}
+        </span>
       ) : null}
       {why ? <span className={styles.why} data-t={said} /> : null}
-      {room ? <span className={styles.slip} data-t={slip} /> : null}
+      {slip ? <span className={styles.slip} data-t={slipFor(piece)} /> : null}
     </span>
   );
 }
 
 /** Thinner than this, in pile units, and a lying spine cannot be lettered. */
-export const THIN = 20;
+export const THIN = 23;
+/** Units the slip at the end of a lying one takes, by what it has to say. */
+const slipLong = (slip: string) => Math.max(34, slip.length * 7.3 + 15);
 
-/** What a lying spine has printed on it, if there is room for anything. */
-function lettered(piece: Drawn, thick: number, length: number) {
+/** What a lying spine has printed on it, if there is room for anything. `keep` is what else has to go on a brick, under the title. */
+function printed(piece: Drawn, thick: number, long: number, keep = 0) {
   const { film, entry } = piece;
-  const long = length * lengthOf(piece);
   const thin = thick < THIN;
   // a brick has room for the slip under the title; anything else has it at the end
   const brick = thick > 190;
+  const end = slipLong(slipFor(piece));
   const set = thin
     ? null
     : letter(typeset(entry.work.title), {
         face: film ? "serif" : "spine",
-        length: brick ? long - (film ? 76 : 28) : long - (film ? 40 : 14) - 72,
-        depth: brick ? thick - 74 : thick - 2 * Math.max(3, thick * 0.13),
-        min: 13,
+        length: brick ? long - (film ? 76 : 32) : long - (film ? 40 + 16 : 14 + 9) - end,
+        depth: brick ? thick - 66 - keep : thick - JOINT - 2 * Math.max(3.5, thick * (film ? 0.13 : 0.1)),
+        min: 12,
+        centred: !brick,
       });
-  return { long, thin, brick, set };
+  return { thin, brick, end, set };
 }
 
 /** Does a lying spine say the whole of its title, or does it need writing out beside it? */
-export const saysItself = (piece: Drawn, thick: number, length: number): boolean => {
-  const { set } = lettered(piece, thick, length);
+export const saysItself = (piece: Drawn, thick: number, long: number): boolean => {
+  const { set } = printed(piece, thick, long);
   return set !== null && !set.cut;
 };
 
@@ -132,27 +118,33 @@ export const saysItself = (piece: Drawn, thick: number, length: number): boolean
 export function LyingSpine({
   piece,
   thick,
-  length,
+  long,
+  why = false,
 }: {
   piece: Drawn;
   /** units */
   thick: number;
-  /** units, before the piece's own height is taken into account */
-  length: number;
+  long: number;
+  /** print it on a brick, as on a standing one: for a pile, where nothing is said beside it */
+  why?: boolean;
 }) {
   const { film } = piece;
-  const { long, thin, brick, set } = lettered(piece, thick, length);
+  const said = typeset(piece.entry.why);
+  const whyLines = why && thick > 190 ? linesIn(said, (long - 92) / 20, "serif") : 0;
+  const says = whyLines > 0 && whyLines <= 3;
+  const { thin, brick, end, set } = printed(piece, thick, long, says ? whyLines * 23.6 : 0);
   return (
     <span
-      className={`${styles.spine} ${styles.lying} ${film ? styles.film : ""} ${brick ? styles.brick : ""}`}
+      className={`${styles.spine} ${styles.lying} ${film && !thin ? styles.film : ""} ${brick ? styles.brick : ""}`}
       data-weight={piece.weight}
-      style={vars({ "--long": long, "--thick": thick })}
+      style={vars({ "--long": Math.round(long * 100) / 100, "--thick": thick, "--end": Math.round(end) })}
     >
-      {set ? <Print set={set} className={styles.along} /> : null}
+      {set && !set.cut ? <Print set={set} className={styles.along} /> : null}
+      {says ? <span className={styles.why} data-t={said} /> : null}
       {thin ? null : <span className={styles.slip} data-t={slipFor(piece)} />}
     </span>
   );
 }
 
-/** How much of the length a lying spine takes: a tall book is a long one lying down. */
+/** How much of the length a lying spine takes in a pile: a tall book is a long one lying down. */
 export const lengthOf = (piece: Pick<Drawn, "height">) => Math.min(1, piece.height / 1.06);

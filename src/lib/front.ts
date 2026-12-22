@@ -1,31 +1,22 @@
 import { getCanon } from "./canon";
 import type { Entry, Profile } from "./schema";
-import { MEASURE } from "./spine";
 
 /** Whose canon stands on the front page. A real one: there are no sample canons. */
 const SHOWN = "tumelo";
 
 /*
- * The order they stand in there, which is not the order he keeps them in. The
- * four too thin to letter have their titles standing on the wall above them,
- * and each has a place where the wall is clear: two in the gap between the
- * headline and what is beside it, one under that, and one past the end of it.
- * No two pieces side by side are bound alike.
+ * The order they stand in there, which is not the order he keeps them in. A
+ * red one and then one that is not, all the way along. The five too thin to
+ * letter each have something wide after them for their title to fly over, so
+ * no more than two of those are ever one above the other; and the one that is
+ * out stands straight over its sleeve.
  */
-const ORDER = "port senn mine hl2 btls case jiro mark comf miya fred gtav star dogs jobs fish".split(" ");
+const ORDER = "senn gtav hl2 dogs comf btls fred mine jiro port jobs miya star mark case fish".split(" ");
 const placeOf = (entry: Entry) => ORDER.indexOf(entry.work.id) + 1 || Infinity;
 
 /** The piece that is off the shelf: the thinnest thing on it but one, and it changed him. */
 export const OUT = "gtav";
 export const LINE = ["the content", "that made you"] as const;
-
-/** Where what is beside the headline starts and ends, of the width of the window: page.module.css has the same. */
-export const LEDE = [0.735, 0.96] as const;
-/** Does a piece stand under it? */
-export const isUnderLede = ({ x, thick }: { x: number; thick: number }) => {
-  const middle = (x + thick / 2) / MEASURE;
-  return middle > LEDE[0] && middle < LEDE[1];
-};
 
 /** The canon on the front page, and on the card the front page unfurls as. */
 export function shown(): Profile {

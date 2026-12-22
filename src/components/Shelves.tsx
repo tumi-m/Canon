@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import type { Entry, Region, Weight } from "@/lib/schema";
-import { draw, layOut, MEASURE, pileScaleFor, scaleFor, smallerThan, spanOf } from "@/lib/spine";
+import { draw, filling, layOut, MEASURE, pileScaleFor, scaleFor, smallerThan, spanOf } from "@/lib/spine";
 import { widthOf } from "@/lib/lettering";
 import { DEFAULT_SHELF_NAMES } from "./room/world";
 import Shelf from "./Shelf";
@@ -74,6 +74,7 @@ export default function Shelves<E extends Entry>({
   tools,
   vacancy,
   after,
+  between,
 }: {
   entries: readonly E[];
   region: Region;
@@ -82,6 +83,8 @@ export default function Shelves<E extends Entry>({
   /** stands in the empty end of the last shelf */
   vacancy?: ReactNode;
   after?: ReactNode;
+  /** something that comes after the first board, and before the rest of them */
+  between?: ReactNode;
 }) {
   const stocked = shelvesOf(entries).filter((shelf) => shelf.entries.length > 0);
   if (!stocked.length) return null;
@@ -94,7 +97,8 @@ export default function Shelves<E extends Entry>({
       const { rows } = layOut(s.entries, { scale });
       return sum + (rows.length === 1 ? wants(rows[0]?.long ?? 0, s.entries.length) : Infinity) + BETWEEN;
     }, -BETWEEN) <= MEASURE;
-  const scale = [largest, ...smallerThan(largest, stocked.flatMap((s) => s.entries))].find(together) ?? largest;
+  const one = [largest, ...smallerThan(largest, stocked.flatMap((s) => s.entries))].find(together);
+  const scale = one ?? filling(largest, stocked.map((s) => s.entries));
   const pile = pileScaleFor(stocked.map((s) => s.entries));
   const sized = stocked.map((shelf) => {
     const { rows, total } = layOut(shelf.entries, { scale });
@@ -112,14 +116,20 @@ export default function Shelves<E extends Entry>({
     else boards.push([shelf]);
   }
 
+  // whatever is left over on a board goes to the last shelf on it
+  const spareOn = (board: typeof sized) => (board.length > 1 ? MEASURE - board.reduce((sum, s) => sum + s.wide, 0) - BETWEEN * (board.length - 1) : 0);
+  // and if that has one piece on it, its sleeve is as wide as it is, and so is every other: a page has one right-hand edge
+  const lone = boards.filter((board) => board.length > 1 && board.at(-1)?.entries.length === 1).map((board) => (board.at(-1)?.wide ?? 0) + spareOn(board));
+  const covers = lone.find((wide) => wide <= 480);
+
   return (
     <div className={styles.case}>
-      {boards.map((board) => {
+      {boards.map((board, nth) => {
         // more than two names along a board are set at one size: the largest they all fit at
         const named = board.length > 2 ? Math.min(...board.map((s) => (s.wide - 20) / widthOf(s.name, 74)), 58) : 0;
-        const spare = MEASURE - board.reduce((sum, s) => sum + s.wide, 0) - BETWEEN * (board.length - 1);
         return (
-          <div key={board[0]?.id} className={board.length > 1 ? styles.shared : styles.whole}>
+          <Fragment key={board[0]?.id}>
+          <div className={board.length > 1 ? styles.shared : styles.whole}>
             {board.map((shelf, i) => (
               <Shelf
                 key={shelf.id}
@@ -129,17 +139,19 @@ export default function Shelves<E extends Entry>({
                 region={region}
                 scale={scale}
                 pile={pile}
-                // whatever is left over goes to the last on the board
-                measure={board.length > 1 ? shelf.wide + (i === board.length - 1 ? spare : 0) : MEASURE}
+                measure={board.length > 1 ? shelf.wide + (i === board.length - 1 ? spareOn(board) : 0) : MEASURE}
                 high={Math.max(...board.map((s) => s.high))}
                 bare={Math.max(...board.map((s) => s.bare))}
                 life={shelf === longest}
                 {...(named ? { named } : {})}
+                {...(covers ? { covers } : {})}
                 {...(tools ? { tools } : {})}
                 {...(shelf === sized.at(-1) ? { vacancy, after } : {})}
               />
             ))}
           </div>
+          {nth === 0 ? between : null}
+          </Fragment>
         );
       })}
     </div>

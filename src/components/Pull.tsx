@@ -13,11 +13,16 @@ const pointsAt = (hash: string) => {
 };
 const still = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** This piece off its shelf, and everything else on it. */
-export function takeOut(story: HTMLElement) {
+/**
+ * This piece off its shelf, and everything else on it. If somebody asked for
+ * it, a pile on a phone opens where it lay; until anybody has, the pile is
+ * left whole and the one that is out is under it.
+ */
+export function takeOut(story: HTMLElement, asked = true) {
   const list = story.closest("ol");
   for (const li of list?.children ?? []) li.toggleAttribute("data-out", li.contains(story));
   list?.toggleAttribute("data-live", true);
+  list?.toggleAttribute("data-asked", asked);
 }
 
 /**
@@ -44,9 +49,9 @@ export default function Pull({ children, ...rest }: ComponentPropsWithoutRef<"ol
 
   /** the page is showing `id` from now on. false if it is not on this shelf */
   const mark = useCallback(
-    (id: string | null) => {
+    (id: string | null, asked = true) => {
       const next = pieces().find((p) => p.story.id === id);
-      if (next) takeOut(next.story);
+      if (next) takeOut(next.story, asked);
       return next;
     },
     [pieces],
@@ -67,6 +72,8 @@ export default function Pull({ children, ...rest }: ComponentPropsWithoutRef<"ol
       const moved = (held?.getBoundingClientRect().top ?? 0) - before;
       if (Math.abs(moved) > 1) window.scrollBy({ top: moved, behavior: "instant" });
 
+      // the browser may still be on its way to the title that was tabbed to a moment ago, and would carry on there
+      window.scrollTo({ top: window.scrollY, behavior: "instant" });
       const cover = next.story.firstElementChild;
       const at = next.story.getBoundingClientRect();
       const seen = Math.min(at.bottom, window.innerHeight) - Math.max(at.top, 0);
@@ -90,7 +97,7 @@ export default function Pull({ children, ...rest }: ComponentPropsWithoutRef<"ol
     const asked = pointsAt(window.location.hash);
     if (mark(asked)) return;
     const first = all.find((p) => p.li.hasAttribute("data-rest")) ?? all[0];
-    mark(first?.story.id ?? null);
+    mark(first?.story.id ?? null, false);
   });
 
   // a link to a piece from anywhere else on the page

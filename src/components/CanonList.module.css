@@ -2,8 +2,11 @@
    the pixels in a unit, and a piece is --thick of them. */
 
 .list {
+  position: relative;
   container-type: inline-size;
   padding: 0 var(--gut);
+  /* the page runs off the right of the window, as the boards do */
+  overflow-x: clip;
 }
 .shelf {
   --pu: clamp(0.8px, 0.0977cqw, 1.5px);
@@ -26,7 +29,7 @@
 }
 
 .shelf:first-child {
-  padding-top: clamp(48px, 5vw, 72px);
+  padding-top: 34px;
 }
 
 .head {
@@ -60,12 +63,27 @@
 }
 
 .pile {
+  position: relative;
   display: grid;
   /* no wider than the page, whatever is on it */
   grid-template-columns: minmax(0, 1fr);
   row-gap: 28px;
   margin-top: 40px;
   list-style: none;
+}
+
+/* the pieces lie along the wall, and what is said about them is on a page beside it */
+@media (min-width: 861px) {
+  .pile {
+    --beside: clamp(48px, 5vw, 84px);
+  }
+  .pile::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: -28px -100vmax -28px calc(400 * var(--pu) + var(--beside) * 0.42);
+    background: var(--page);
+  }
 }
 
 /* in its owner's hand, on its way somewhere else */
@@ -79,7 +97,7 @@
 .item {
   display: grid;
   grid-template-columns: calc(400 * var(--pu)) minmax(0, 1fr);
-  column-gap: clamp(28px, 3.4vw, 56px);
+  column-gap: var(--beside, 28px);
   align-items: start;
   scroll-margin-top: 24px;
 }
@@ -158,7 +176,7 @@
   margin-top: 5px;
 }
 .vacancy {
-  margin-top: 40px;
+  margin-top: 60px;
 }
 
 /* on a phone, the piece and then what is said about it */

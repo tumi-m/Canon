@@ -70,7 +70,7 @@ export default function Cover({
         "--t": Math.round(thick),
         "--why": size,
         "--title": title.size,
-        "--leading": title.leading,
+        "--leading": title.set?.leading ?? title.leading,
         "--rise": title.rise,
         "--least": least,
       })}

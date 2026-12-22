@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { isUnderLede, LEDE, OUT, shown } from "./front";
+import { OUT, shown } from "./front";
 import { LABEL, layOut, MEASURE } from "./spine";
+import { typeset } from "./lettering";
 import { totalMinutes } from "./runtime";
 
 describe("the shelf on the front page", () => {
@@ -14,30 +15,27 @@ describe("the shelf on the front page", () => {
   });
 
   const thin = shelf.pieces.filter((p) => p.sliver);
-  const middle = (p: { x: number; thick: number }) => (p.x + p.thick / 2) / MEASURE;
 
-  it("stands every title too thin for its spine on the wall over it, whole, and well apart", () => {
+  it("flies every title too thin for its spine from the top of it, whole", () => {
     expect(thin.length).toBeGreaterThan(0);
     for (const p of thin) {
       expect(p.label, `${p.id} has nowhere to put its title`).not.toBeNull();
-      // just over its own spine and not leaning off it
-      expect(p.label?.at, p.id).toBeCloseTo(p.tall + LABEL.gap, 5);
-      expect(p.label?.aside, p.id).toBe(0);
-      expect(p.label?.long, `${p.id} is cut short`).toBeLessThan(LABEL.most);
+      expect(p.label?.lines.join(" "), p.id).toBe(typeset(p.entry.work.title));
+      // over its own spine, and not over the edge of the window
+      expect(p.label?.at, p.id).toBeGreaterThanOrEqual(p.plain + LABEL.over);
+      const end = p.label?.side === "left" ? p.x - LABEL.off - p.label.long : p.x + p.thick + LABEL.off + (p.label?.long ?? 0);
+      expect(end, p.id).toBeGreaterThan(0);
+      expect(end, p.id).toBeLessThan(MEASURE);
     }
-    // 120px of a window 1440 wide
-    thin.slice(1).forEach((p, i) => expect(middle(p) - middle(thin[i]!), p.id).toBeGreaterThan(120 / 1440));
   });
 
-  it("keeps them out of the headline, and lets one stand under what is beside it", () => {
-    // page.module.css: the headline ends by 60vw, and the shelf keeps clear of whatever is under the rest
-    for (const p of thin) expect(middle(p), p.id).toBeGreaterThan(0.61);
-    const beside = thin.filter((p) => !isUnderLede(p));
-    for (const p of beside) expect(middle(p) < LEDE[0] - 0.01 || middle(p) > LEDE[1] + 0.01, p.id).toBe(true);
-    expect(thin.length - beside.length).toBe(1);
+  it("keeps them low: never more than one over another, so none of them gets up among the words", () => {
+    const bare = Math.max(...shelf.pieces.map((p) => p.plain));
+    // what a piece comes up when it is taken off, a title, and another with what is left between the two
+    for (const p of thin) expect(p.tall, p.id).toBeLessThan(bare + LABEL.over + 28 + 2 * (LABEL.high + LABEL.over + 7));
   });
 
-  it("puts no two of them bound alike side by side", () => {
-    shelf.pieces.slice(1).forEach((p, i) => expect([p.cloth, p.shade], p.id).not.toEqual([shelf.pieces[i]?.cloth, shelf.pieces[i]?.shade]));
+  it("stands something that changed him beside something that did not, all the way along", () => {
+    shelf.pieces.slice(1).forEach((p, i) => expect(p.cloth === "red", p.id).not.toBe(shelf.pieces[i]?.cloth === "red"));
   });
 });

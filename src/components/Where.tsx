@@ -8,6 +8,9 @@ const Out = ({ href, children }: { href: string; children: React.ReactNode }) =>
   </a>
 );
 
+/** What somewhere is called in the middle of a sentence. */
+const within = (region: Region) => (region === "us" ? "the united states" : regionName(region));
+
 /** "a", "a or b", "a, b or c" */
 function either(offers: readonly Offer[]) {
   return offers.map((offer, i) => (
@@ -32,15 +35,15 @@ export default function Where({ work, region, className }: { work: Work; region:
   const streaming = offers?.filter((o) => o.provider.kind !== "rent") ?? [];
   const rented = offers?.find((o) => o.provider.kind === "rent");
   // a video on youtube is on youtube wherever you are; only what came out of the table is about a place
-  const place = credit ? `, in ${regionName(region)}` : "";
+  const place = credit ? `, in ${within(region)}` : "";
 
   return (
-    <p className={`${styles.where} ${className ?? ""}`}>
+    <p data-part="where" className={`${styles.where} ${className ?? ""}`}>
       {offers === null ? (
         <Out href={work.url}>find it</Out>
       ) : offers.length === 0 ? (
         <>
-          not streaming in {regionName(region)}. <Out href={work.url}>find it</Out>
+          not streaming in {within(region)}. <Out href={work.url}>find it</Out>
         </>
       ) : (
         <>
@@ -55,7 +58,14 @@ export default function Where({ work, region, className }: { work: Work; region:
         </>
       )}
       {/* plan §6: the credit belongs on the item, not in a footer */}
-      {credit ? <span className={styles.credit}>{credit}</span> : null}
+      {credit ? (
+        <>
+          {" "}
+          <span data-part="credit" className={styles.credit}>
+            {credit}
+          </span>
+        </>
+      ) : null}
     </p>
   );
 }

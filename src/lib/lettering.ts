@@ -10,6 +10,11 @@ import { CHARS, SERIF_ADVANCES, SPINE } from "./lettering.metrics";
  * axis until its ink runs the full measure. It closes only so far: past that
  * the letters touch, and a smaller title is better than one nobody can read.
  *
+ * And it is one title in one voice. Where its lines turn is decided by what
+ * it says, not by the box, so it turns in the same places wherever there is
+ * the same number of them; and no line of it is much wider in its cut than
+ * another, or the shortest word would always be the loudest.
+ *
  * All of it is arithmetic on a table of letter widths, so the server can do
  * it, twice the same way, and nothing on the page moves once it is there.
  *
@@ -26,6 +31,10 @@ export type Line = {
   readonly wdth: number | null;
   /** ems to pull the line back by so that its ink, not its side bearing, starts on the edge */
   readonly hang: number;
+  /** its size, of the size of the whole: less than one for what is in brackets, and for a line a good deal longer than the rest */
+  readonly scale: number;
+  /** ems of the whole that it comes down by, or up if it is less than nothing, from where a line of its own size would sit */
+  readonly down: number;
 };
 
 export type Lettering = {
@@ -38,7 +47,7 @@ export type Lettering = {
   readonly nudge: number;
   /** ems of empty space above the ink of the first line */
   readonly rise: number;
-  /** some of the title was left off, and an ellipsis put in its place */
+  /** only the first part of the title is here: what came after its colon, or was in brackets, had no room */
   readonly cut: boolean;
 };
 
@@ -53,6 +62,8 @@ export type Box = {
   /** smaller than this is not worth printing */
   readonly min?: number;
   readonly max?: number;
+  /** it will be set with the middle of its small letters in the middle of the depth, and still has to be all inside it */
+  readonly centred?: boolean;
 };
 
 /** Extra space between words, in ems: the face's own space all but closes at its narrowest. The css sets the same. */
@@ -168,7 +179,8 @@ function split(run: string): string[] {
       return out;
     }, []);
   }
-  if (each.length <= LONGEST) return [run];
+  // the number that goes with it is no part of how long the word is
+  if (letters(run.replace(/ .*$/, "")).length <= LONGEST) return [run];
   // a hyphen is where whoever wrote it would have turned the line
   const parts = run.match(/[^-–—/]+[-–—/]*|[-–—/]+/g) ?? [run];
   if (parts.length > 1) return parts.flatMap(split);
@@ -206,32 +218,58 @@ function measure(words: readonly Word[], face: Face): { at: Widths; left: Widths
 
 const say = (words: readonly Word[]) => words.map((w, i) => (i && w.spaced ? " " : "") + w.text).join("");
 
+const hangAt = (left: Widths, wdth: number) => Math.round(widthAt(left, wdth) * 1000) / 1000;
+
 function lineOf(words: readonly Word[], face: Face, want: number): Line {
   const { at, left } = measure(words, face);
-  if (face !== "spine") return { text: say(words), wdth: null, hang: 0 };
+  if (face !== "spine") return { text: say(words), wdth: null, hang: 0, scale: 1, down: 0 };
   const wdth = openTo(at, want);
-  return { text: say(words), wdth, hang: Math.round(widthAt(left, wdth) * 1000) / 1000 };
+  return { text: say(words), wdth, hang: hangAt(left, wdth), scale: 1, down: 0 };
 }
 
 /* ---------- breaking ---------- */
 
-/** Every way of breaking n words into so many lines, as the indexes lines start at. Only for a few words. */
-function everyBreak(n: number, lines: number, from = 0): number[][] {
-  if (lines === 1) return [[from]];
-  const out: number[][] = [];
-  for (let next = from + 1; next <= n - lines + 1; next++) {
-    for (const rest of everyBreak(n, lines - 1, next)) out.push([from, ...rest]);
-  }
-  return out;
+/** Words that say nothing on their own. A line may start with one; it may not be one, and had better not end in one. */
+const WEAK = /^[([{“‘"']?(the|an?|of|and|in|on|at|to|for|from|with|by|or|&|\+|vs\.?)$/i;
+/** Where whoever wrote the title turned the line themselves. */
+const TURNS = /[:;–—-]$/;
+
+/** What is in brackets at the end of a title is said more quietly. How many of its words that is. */
+function bracketed(words: readonly Word[]): number {
+  const from = words.findIndex((w) => /^[([]/.test(w.text));
+  const rest = from > 0 ? say(words.slice(from)) : "";
+  return /^\([^()]*\)$|^\[[^[\]]*\]$/.test(rest) ? words.length - from : 0;
 }
 
-/** The one way of breaking a lot of words into so many lines that leaves the lines most alike. */
-function evenBreak(words: readonly Word[], lines: number): number[] {
-  const upTo = [0];
-  for (const w of words) upTo.push((upTo.at(-1) ?? 0) + w.at[1] + (w.spaced ? 0.25 : 0));
+/**
+ * The one way of breaking some words into so many lines: the lines as alike in
+ * length as they go, turned where the title itself turns, and none of them an
+ * article left on its own. Nothing about the box comes into it, nor which of
+ * the two faces it is in. `cost` is how far short of that it falls.
+ */
+function breakInto(words: readonly Word[], lines: number, face: Face): { starts: number[]; cost: number } {
   const n = words.length;
+  const upTo = [0];
+  for (const w of words) upTo.push((upTo.at(-1) ?? 0) + (face === "serif" ? spacedAdvance(w.text, "spine") : w.at)[1] + (w.spaced ? 0.25 : 0));
   const mean = (upTo[n] ?? 0) / lines;
-  const off = (a: number, b: number) => ((upTo[b] ?? 0) - (upTo[a] ?? 0) - mean) ** 2;
+  // is a bracket still open where this word starts?
+  const inside = words.map((_, i) => /[([][^)\]]*$/.test(say(words.slice(0, i))));
+  const off = (a: number, b: number) => {
+    const last = words[b - 1]?.text ?? "";
+    const alone = lines > 1 && words.slice(a, b).every((w) => WEAK.test(w.text));
+    const turned = words.slice(a, b - 1).some((w) => TURNS.test(w.text));
+    return (
+      (((upTo[b] ?? 0) - (upTo[a] ?? 0)) / mean - 1) ** 2 +
+      (alone ? 9 : 0) +
+      // nor is a year much of a line
+      (lines > 1 && b - a === 1 && /^\d+$/.test(last) ? 0.9 : 0) +
+      (b < n && WEAK.test(last) ? 0.09 : 0) +
+      (a > 0 && inside[a] ? 0.3 : 0) +
+      (b < n && TURNS.test(last) ? -0.05 : 0) +
+      // a colon in the middle of a line is a turn that was missed
+      (turned ? 0.3 : 0)
+    );
+  };
   // cost[i]: the best that can be done with the first i words, one line at a time
   let cost = Array.from({ length: n + 1 }, (_, i) => (i ? off(0, i) : Infinity));
   const back: number[][] = [];
@@ -256,7 +294,7 @@ function evenBreak(words: readonly Word[], lines: number): number[] {
     end = from[end] ?? 0;
     starts.unshift(end);
   }
-  return [0, ...starts];
+  return { starts: [0, ...starts], cost: Math.max(0, (cost[n] ?? 0) / lines) };
 }
 
 /* ---------- fitting ---------- */
@@ -293,54 +331,135 @@ function tangled(above: string, below: string, face: Face): boolean {
 
 type Try = Lettering & { readonly score: number };
 
+/** The widest line of a title is no more than this much wider in its cut than the narrowest. */
+export const SPREAD = 1.25;
+/** Before one is left short of the measure, the longest may be this much smaller than the rest. */
+const SMALLER = 0.84;
+/** What is in brackets, of the size of what is not; and how small it may get before it is not worth saying quietly. */
+const ASIDE = [0.56, 0.42] as const;
+/** A word that cannot reach the end of its line however wide it is set is left at a width that suits it. */
+const EASY = 112;
+/** The wide cut is for the large sizes. This is as wide as anything is set at the least that can be read, and it is all of it at four times that. */
+const PLAIN = 96;
+const widestAt = (size: number, min: number) =>
+  min ? PLAIN + (SPINE[2].wdth - PLAIN) * Math.min(1, Math.max(0, (size / min - 1.25) / 2.75)) : SPINE[2].wdth;
+
+/** The width and the size of each line, for all of them to be the length of the measure: `want`, in ems. */
+function justified(inks: readonly Widths[], want: number, widest: number): { wdth: number; scale: number }[] {
+  const reaches = inks.some((at) => widthAt(at, widest) >= want * 0.94);
+  const most = reaches ? widest : Math.min(widest, EASY);
+  const needs = inks.map((at) => Math.min(most, openTo(at, want)));
+  const least = Math.max(...needs) / SPREAD;
+  const lines = inks.map((at, i) => {
+    const need = needs[i] ?? 100;
+    if (need >= least && at[0] <= want) return { wdth: need, scale: 1 };
+    // too long to be as wide as the others: a little smaller instead, and then narrower
+    const scale = Math.min(1, Math.max(SMALLER, want / widthAt(at, Math.max(least, SPINE[0].wdth))));
+    return { wdth: openTo(at, want / scale), scale };
+  });
+  const stop = Math.floor(Math.min(...lines.map((l) => l.wdth)) * SPREAD * 2) / 2;
+  return lines.map(({ wdth, scale }) => ({ wdth: Math.min(wdth, stop), scale }));
+}
+
+/** A line of its own size sits this far under the one before it, baseline to baseline: ems of the whole. */
+const pitch = (leading: number, above: number, below: number) => leading * (0.36 * above + 0.64 * below);
+
+/** Ems from the top of the block to each line's baseline, and to the bottom of the block. */
+export function seats({ face, leading, lines }: Pick<Lettering, "face" | "leading" | "lines">): { at: number[]; high: number } {
+  const own = leading / 2 + INK[face].seat;
+  let high = 0;
+  const at = lines.map(({ scale, down }) => {
+    const seat = high + down + own * scale;
+    high += down + leading * scale;
+    return seat;
+  });
+  return { at, high };
+}
+/** Ems from the top of the ink to the bottom of the block. */
+export const depthOf = (set: Lettering): number => seats(set).high - set.rise;
+
 function fit(words: readonly Word[], box: Box, face: Face, cut: boolean): Try | null {
   const m = INK[face];
   const max = box.max ?? Infinity;
+  const round = (n: number) => Math.round(n * 1000) / 1000;
+  const quiet = bracketed(words);
   let best: Try | null = null;
   for (let count = 1; count <= Math.min(box.lines ?? 4, words.length); count++) {
-    const breaks = words.length <= 10 ? everyBreak(words.length, count) : [evenBreak(words, count)];
-    for (const starts of breaks) {
-      const sets = starts.map((from, i) => words.slice(from, starts[i + 1]));
-      const texts = sets.map(say);
-      const inks = sets.map((set) => measure(set, face).at);
-      // a tail hanging into the letters below wants room; otherwise lines sit as tight as bricks
-      const clash = texts.some((t, i) => i < count - 1 && TAIL.test(t) && topOf(texts[i + 1] ?? "", face) > m.low);
-      const caught = clash && texts.some((t, i) => i < count - 1 && tangled(t, texts[i + 1] ?? "", face));
-      const leading = caught ? Math.max(m.open, m.tail + m.tall + 0.03) : clash ? m.open : m.tight;
-      const top = topOf(texts[0] ?? "", face);
-      const tail = tailOf(texts.at(-1) ?? "", face);
-      const deep = top + (count - 1) * leading + tail;
-      const size = Math.min(max, box.depth / deep, box.length / Math.max(...inks.map((at) => at[0])));
-      const lines = sets.map((set) => lineOf(set, face, box.length / size));
-      const long = inks.map((at, i) => widthAt(at, lines[i]?.wdth ?? 100) * size);
-      const cover = long.reduce((sum, l) => sum + Math.min(1, l / box.length), 0) / count;
-      let score = size * count * cover ** 3 * (count === 1 ? 1.06 : 1);
-      if (face !== "spine") {
-        // no width axis to justify with, so what matters is that the lines are of a length
-        score = size * Math.sqrt(count) * (0.55 + (0.45 * Math.min(...long)) / Math.max(...long));
-      } else {
-        // one title, one voice: a squeezed line under an airy one looks like a fault in the type
-        const widths = lines.map((l) => l.wdth ?? 100);
-        score *= 1 - Math.max(0, Math.max(...widths) - Math.min(...widths) - 20) / 150;
+    // what is in brackets has a line to itself, as soon as there is more than one
+    const aside = count > 1 && quiet ? words.slice(-quiet) : [];
+    const loud = aside.length ? words.slice(0, -quiet) : words;
+    const main = count - (aside.length ? 1 : 0);
+    if (main > loud.length) break;
+    const { starts, cost } = breakInto(loud, main, face);
+    const sets = starts.map((from, i) => loud.slice(from, starts[i + 1]));
+    const inks = sets.map((set) => measure(set, face).at);
+    const longest = Math.max(...inks.map((at) => at[0]));
+    const murmur = measure(aside, face).at;
+    if (aside.length) sets.push(aside);
+
+    const texts = sets.map(say);
+    // a tail hanging into the letters below wants room; otherwise lines sit as tight as bricks
+    const clash = texts.some((t, i) => i < main - 1 && TAIL.test(t) && topOf(texts[i + 1] ?? "", face) > m.low);
+    const caught = clash && texts.some((t, i) => i < main - 1 && tangled(t, texts[i + 1] ?? "", face));
+    const leading = caught ? Math.max(m.open, m.tail + m.tall + 0.03) : clash ? m.open : m.tight;
+    const top = topOf(texts[0] ?? "", face);
+    const tail = tailOf(texts.at(-1) ?? "", face);
+
+    // the sizes the lines come out at change how deep they are, and that the size: twice round and it has settled
+    let size = 0;
+    let shapes: { wdth: number | null; scale: number }[] = [];
+    let scales: number[] = sets.map((_, i) => (i < main ? 1 : ASIDE[0]));
+    for (let go = 0; go < 3; go++) {
+      const over = top * (scales[0] ?? 1);
+      const under = tail * (scales.at(-1) ?? 1);
+      const down = scales.slice(1).reduce((sum, k, i) => sum + pitch(leading, scales[i] ?? 1, k), 0);
+      const low = m.low * (scales[0] ?? 1);
+      // set about the middle of its small letters, whichever side of that goes further has to fit twice
+      const deep = box.centred ? Math.max(2 * over + down - low, down + low + 2 * under) : over + down + under;
+      size = Math.min(max, box.depth / deep, box.length / (longest * (face === "spine" && main > 1 ? SMALLER : 1)));
+      const want = box.length / size;
+      shapes = face === "spine" ? justified(inks, want, widestAt(size, box.min ?? 0)) : inks.map(() => ({ wdth: null, scale: 1 }));
+      if (aside.length) {
+        const wdth = face === "spine" ? Math.min(100, Math.min(...shapes.map((l) => l.wdth ?? 100)) * 1.12) : null;
+        shapes.push({ wdth, scale: Math.min(ASIDE[0], (want / widthAt(murmur, wdth ?? 100)) * 0.995) });
       }
-      if (best && score <= best.score) continue;
-      // where the ink is in the block of lines, and where the bodies of the letters are: the eye goes between the two
-      const base = leading / 2 + m.seat;
-      const last = base + (count - 1) * leading;
-      const ink = (base - top + last + tail) / 2;
-      const body = (base - m.low + last) / 2;
-      const round = (n: number) => Math.round(n * 1000) / 1000;
-      best = {
-        face,
-        size: Math.floor(size * 100) / 100,
-        leading,
-        lines,
-        nudge: round((count * leading) / 2 - (ink + body) / 2),
-        rise: round(base - top),
-        cut,
-        score,
-      };
+      scales = shapes.map((l) => l.scale);
     }
+    // more in the brackets than there is room to say quietly
+    if (aside.length && (scales.at(-1) ?? 0) < ASIDE[1]) continue;
+
+    // sizes are rounded down, and never up: a line may be a hair short but not a hair long
+    const lines = sets.map((set, i): Line => {
+      const { wdth = null, scale = 1 } = shapes[i] ?? {};
+      const above = scales[i - 1];
+      // where its own line height would have put it, against where it goes
+      const down = above === undefined ? 0 : pitch(leading, above, scale) - leading / 2 * (above + scale) - m.seat * (scale - above);
+      return { text: texts[i] ?? "", wdth, hang: wdth === null ? 0 : hangAt(measure(set, face).left, wdth), scale: Math.floor(scale * 1000) / 1000, down: round(down) };
+    });
+
+    const reach = inks.map((at, i) => (widthAt(at, lines[i]?.wdth ?? 100) * (lines[i]?.scale ?? 1) * size) / box.length);
+    // no width axis to justify with, so what matters there is that the lines are of a length
+    const even = face === "spine" ? reach.reduce((sum, r) => sum + Math.min(1, r), 0) / main : 0.8 + (0.2 * Math.min(...reach)) / Math.max(...reach);
+    const tightest = Math.min(...lines.map((l) => l.wdth ?? 100));
+    // more lines are only worth having while they are easy to read
+    const easy = box.min ? Math.min(1, size / (box.min * 1.35)) : 1;
+    const score = ((size * count ** (face === "spine" ? 0.6 : 0.3) * even ** 1.5 * easy) / (1 + 2.6 * cost)) * (0.9 + 0.1 * Math.min(1, (tightest - SPINE[0].wdth) / 16));
+    if (best && score <= best.score) continue;
+
+    const { at, high } = seats({ face, leading, lines });
+    const first = at[0] ?? 0;
+    // the middle of the small letters, from the top of them on the first line to the last line's feet: that is where the eye puts it
+    const body = (first - m.low * (scales[0] ?? 1) + (at.at(-1) ?? 0)) / 2;
+    best = {
+      face,
+      size: Math.floor(size * 100) / 100,
+      leading,
+      lines,
+      nudge: round(high / 2 - body),
+      rise: round(first - top * (scales[0] ?? 1)),
+      cut,
+      score,
+    };
   }
   return best;
 }
@@ -351,15 +470,17 @@ const SET = new Map<string, Lettering | null>();
 const REMEMBER = 2000;
 
 /**
- * Set a title in a box. Null when no part of it can be read at that size:
- * the caller then has to put it somewhere else, not print it anyway.
+ * Set a title in a box. Null when it cannot be read at the size that would
+ * take: the caller then has to put it somewhere else, not print it anyway.
  *
- * A title too long to be legible whole is cut at a word, the way a publisher
- * drops the subtitle; whoever draws it must have the whole of it nearby.
+ * A title is never stopped in the middle with three dots after it: no spine
+ * was ever printed like that. One too long to be legible whole loses its
+ * subtitle, the way a publisher drops it, and whoever draws it must have the
+ * whole of it nearby.
  */
 export function letter(title: string, box: Box): Lettering | null {
-  const { length, depth, face, lines, min, max } = box;
-  const key = JSON.stringify([title, length, depth, face, lines, min, max]);
+  const { length, depth, face, lines, min, max, centred } = box;
+  const key = JSON.stringify([title, length, depth, face, lines, min, max, centred]);
   let set = SET.get(key);
   if (set === undefined) {
     if (SET.size >= REMEMBER) SET.clear();
@@ -383,25 +504,23 @@ function settle(title: string, box: Box): Lettering | null {
   const words = wordsOf(title, face);
   const whole = legible(words, false);
   if (whole || !words.length) return whole;
-
-  const clipped = (n: number): Word[] => {
-    const kept = words.slice(0, n);
-    const end = kept.pop();
-    const text = `${(end?.text ?? "").replace(/[\s\p{P}]+$/u, "")}…`;
-    return [...kept, { text, spaced: end?.spaced ?? false, at: spacedAdvance(text, face) }];
-  };
-  // the most words that still fit. a longer title never sets larger, so halve the difference
-  let fits = 0;
-  let over = words.length;
-  while (over - fits > 1) {
-    const middle = (fits + over) >> 1;
-    if (legible(clipped(middle), true)) fits = middle;
-    else over = middle;
+  for (const short of withoutSubtitle(words, face)) {
+    const set = legible(short, true);
+    if (set) return set;
   }
-  if (!fits) return null;
-  const short = clipped(fits);
-  // "the…" says nothing. better to stand the title somewhere it can be read
-  return letters(say(short)).length < (face === "system" ? 4 : 9) ? null : legible(short, true);
+  return null;
+}
+
+/** A title without what is in brackets at the end of it, and then without what comes after its colon. */
+function withoutSubtitle(words: readonly Word[], face: Face): Word[][] {
+  const loud = words.slice(0, words.length - bracketed(words));
+  const turn = loud.findIndex((w) => TURNS.test(w.text));
+  const before = loud.slice(0, turn + 1).map((w, i) => {
+    const text = i === turn ? w.text.replace(/[\s:;–—-]+$/u, "") : w.text;
+    return { ...w, text, at: spacedAdvance(text, face) };
+  });
+  // "a: …" without the rest of it says nothing
+  return [loud, before].filter((short) => say(short) !== say(words) && letters(say(short)).length >= 4);
 }
 
 /** About how many lines some running text takes, for leaving it room. `length` is in ems. */

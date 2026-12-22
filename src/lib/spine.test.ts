@@ -1,7 +1,25 @@
 import { describe, expect, it } from "vitest";
 import { getCanon } from "./canon";
 import type { Entry, Kind, Weight } from "./schema";
-import { atRest, draw, hoursIn, layOut, listScaleFor, MEASURE, NOMINAL, pileScaleFor, scaleFor, SLIVER, smallerThan, yardstick } from "./spine";
+import { typeset } from "./lettering";
+import {
+  atRest,
+  draw,
+  filling,
+  hoursIn,
+  LABEL,
+  layOut,
+  lettered,
+  listScaleFor,
+  MEASURE,
+  NOMINAL,
+  pileScaleFor,
+  scaleFor,
+  smallerThan,
+  TALL,
+  tieAt,
+  yardstick,
+} from "./spine";
 
 const piece = (id: string, runtime?: string, weight: Weight = 2, kind: Kind = "youtube"): Entry => ({
   work: { id, kind, title: `the one called ${id}`, url: `https://example.com/${id}`, runtime: runtime ?? "???" },
@@ -53,6 +71,20 @@ describe("the shelf", () => {
     }
   });
 
+  it("never stands two of a height side by side, or they read as one", () => {
+    for (const shelf of [...shelves, Array.from({ length: 40 }, (_, i) => piece(`p${i}`, "20m", 3))]) {
+      const { pieces } = layOut(shelf, { scale });
+      pieces.slice(1).forEach((p, i) => p.row === pieces[i]!.row && expect(Math.abs(p.plain - pieces[i]!.plain), p.id).toBeGreaterThanOrEqual(11.99));
+    }
+  });
+
+  it("runs from one margin to the other once it is most of the way there, and is left alone when it is not", () => {
+    const most = [[piece("a", "6h"), piece("b", "5h")], [piece("c", "1h")]];
+    const scale = filling(1.7, most);
+    expect(layOut(most[0]!, { scale }).rows[0]?.long).toBeCloseTo(MEASURE, 6);
+    expect(filling(1.7, [[piece("a", "2h")]])).toBe(1.7);
+  });
+
   it("starts another row rather than cutting a piece in two", () => {
     const { pieces, rows } = layOut([piece("a", "3h"), piece("b", "3h"), piece("c", "3h")], { scale: 5 });
     expect(rows).toHaveLength(3);
@@ -98,21 +130,48 @@ describe("the ruler", () => {
     expect(second?.x).toBe(pieces[2]?.x);
   });
 
-  it("leaves its labels room", () => {
+  it("leaves its labels room, and marks every division between them, all of a size", () => {
     for (const scale of [12, 5, 2.4, 1.7, 0.8, 0.25]) {
       const ticks = layOut([piece("a", "9h")], { scale, measure: 1e6 }).rows[0]?.ticks ?? [];
-      ticks.slice(1).forEach((t, i) => expect(t.x - (ticks[i]?.x ?? 0)).toBeGreaterThanOrEqual(60));
+      const said = ticks.filter((t) => t.label);
+      said.slice(1).forEach((t, i) => expect(t.x - (said[i]?.x ?? 0)).toBeGreaterThanOrEqual(60));
+      const apart = ticks[1]!.x;
+      ticks.forEach((t, i) => expect(t.x).toBeCloseTo(i * apart, 6));
+      expect(9 * 60 * scale - ticks.at(-1)!.x).toBeLessThanOrEqual(apart + 0.01);
     }
   });
 
-  it("never writes an hour where it would run out of the piece it is on", () => {
-    const { pieces } = layOut([piece("a", "50m"), piece("b", "15m"), piece("c", "3h")], { scale: 1.2 });
-    for (const p of pieces) {
-      for (const hour of hoursIn(p, 1.2)) {
-        if (hour.side === "under") expect(((p.minutes ?? 0) - hour.at) * 1.2).toBeGreaterThanOrEqual(16);
-        if (hour.side === "over") expect(hour.at * 1.2).toBeGreaterThanOrEqual(16);
-      }
+  it("goes on being one ruler across a whole shelf, whatever stands on it", () => {
+    for (const shelf of byWeight(getCanon("tumelo")?.entries ?? [])) {
+      const { rows, total } = layOut(shelf, { scale: 1.7 });
+      const hours = rows.flatMap((r) => r.ticks).filter((t) => t.label);
+      expect(hours).toHaveLength(Math.ceil(total / 60));
+      if (rows.length === 1) hours.forEach((t, i) => expect(t.x).toBeCloseTo(i * 60 * 1.7, 6));
     }
+  });
+
+  it("never drops an hour beside a pile: it is marked, and only goes unsaid where there is no room to say it", () => {
+    const { pieces, total } = layOut([piece("a", "50m"), piece("b", "15m"), piece("c", "3h"), piece("d", "58m")], { scale: 1.2 });
+    const hours = pieces.flatMap((p) => hoursIn(p, 1.2).map((hour) => ({ ...hour, gone: p.from + hour.at, left: ((p.minutes ?? 0) - hour.at) * 1.2 })));
+    expect(hours.map((hour) => hour.gone)).toEqual(Array.from({ length: Math.ceil(total / 60) }, (_, i) => i * 60));
+    for (const hour of hours) expect(hour.said, hour.label).toBe(hour.left >= 17);
+    // the ruler may go on past the end of the piece, and then there is room again
+    const b = pieces[1]!;
+    expect(hoursIn(b, 1.2)[0]?.said).toBe(false);
+    expect(hoursIn(b, 1.2, 40)[0]?.said).toBe(true);
+  });
+
+  it("carries on down to a sleeve without going through a figure", () => {
+    const ticks = [0, 60, 120].map((minutes) => ({ x: minutes * 2, label: `${minutes / 60}h` }));
+    const clear = (x: number) => ticks.every((t) => x <= t.x + 1 || x >= t.x + 24);
+    for (const [x, thick] of [[0, 12], [0, 40], [10, 220], [112, 20], [118, 60], [235, 90]] as const) {
+      const at = tieAt({ x, thick }, ticks);
+      expect(at, `${x}, ${thick}`).toBeGreaterThanOrEqual(x);
+      expect(at, `${x}, ${thick}`).toBeLessThanOrEqual(x + thick);
+      expect(clear(at), `${x}, ${thick}: ${at}`).toBe(true);
+    }
+    // and no further along than its sleeve is
+    expect(tieAt({ x: 0, thick: 900 }, [], 300)).toBe(300);
   });
 
   it("does not mark every hour of a pile that is nothing but the longest things there can be", () => {
@@ -128,14 +187,42 @@ describe("the ruler", () => {
 describe("a piece too thin to letter", () => {
   const thin = Array.from({ length: 30 }, (_, i) => piece(`t${i}`, `${2 + (i % 4)}m`));
 
-  it("has its title over it, and no two of those touch", () => {
-    const { pieces } = layOut(thin, { scale: 2 });
-    expect(pieces.every((p) => p.sliver && p.thick < SLIVER)).toBe(true);
-    const middles = pieces.flatMap((p) => (p.label ? [p.x + p.thick / 2 + p.label.aside] : []));
-    expect(middles.length).toBeGreaterThan(3);
-    // nor does the first hang off the end of the shelf
-    expect(middles[0]).toBeGreaterThanOrEqual(5);
-    middles.slice(1).forEach((x, i) => expect(x - (middles[i] ?? 0)).toBeGreaterThanOrEqual(15));
+  type Laid = ReturnType<typeof layOut>["pieces"][number];
+  /** the ground a flying title covers */
+  const flag = (p: Laid) => {
+    const { at, long, side, lines } = p.label!;
+    const pole = side === "right" ? p.x + p.thick + LABEL.off : p.x - LABEL.off + p.thick - long;
+    return { from: pole, to: pole + long, foot: at, top: at + LABEL.high + (lines.length - 1) * LABEL.leading };
+  };
+
+  it("flies its title over what is beside it, whole, and through nobody else's", () => {
+    const { pieces } = layOut([...thin.slice(0, 5), piece("wide", "2h"), ...thin.slice(5, 9), piece("wider", "3h")], { scale: 2 });
+    const slivers = pieces.filter((p) => p.sliver);
+    expect(slivers).toHaveLength(9);
+    const flying = slivers.filter((p) => p.label);
+    expect(flying.length).toBeGreaterThan(3);
+    for (const p of flying) {
+      expect(p.label?.lines.join(" ")).toBe(typeset(p.entry.work.title));
+      const a = flag(p);
+      expect(a.from).toBeGreaterThanOrEqual(0);
+      expect(a.to).toBeLessThanOrEqual(MEASURE);
+      for (const q of pieces) if (q !== p && q.x < a.to && q.x + q.thick > a.from) expect(a.foot, `${p.id} over ${q.id}`).toBeGreaterThan(q.plain);
+      for (const q of flying) {
+        const b = flag(q);
+        if (q !== p) expect(a.to <= b.from || b.to <= a.from || a.foot >= b.top || b.foot >= a.top, `${p.id} and ${q.id}`).toBe(true);
+      }
+    }
+  });
+
+  it("is anything whose title could not be read on it, and nothing else", () => {
+    for (const p of layOut([...thin, piece("a", "14m"), piece("b", "2h")], { scale: 2 }).pieces) {
+      expect(p.sliver, p.id).toBe(lettered(p, p.thick, p.plain).set === null);
+      if (!p.sliver) expect(p.label, p.id).toBeNull();
+    }
+  });
+
+  it("does not go up without end, however many of them there are", () => {
+    for (const p of layOut(thin, { scale: 2 }).pieces) expect(p.tall).toBeLessThanOrEqual(TALL + LABEL.up);
   });
 
   it("borrows room to be hit in, but never the middle of what is next to it", () => {
@@ -150,9 +237,9 @@ describe("a piece too thin to letter", () => {
 
   it("makes the shelf tall enough for the titles standing on it", () => {
     const { pieces, rows } = layOut(thin, { scale: 2 });
-    for (const p of pieces) if (p.label) expect(p.label.at + p.label.long).toBeLessThanOrEqual(rows[p.row]?.high ?? 0);
+    for (const p of pieces) if (p.label) expect(flag(p).top).toBeLessThanOrEqual(rows[p.row]?.high ?? 0);
     // and with the titles left out, for all the pieces themselves
-    for (const p of pieces) expect(p.tall).toBeLessThan((rows[p.row]?.high ?? 0) - (rows[p.row]?.titles ?? 0) + (rows[p.row - 1]?.titles ?? 0));
+    for (const p of pieces) expect(p.plain).toBeLessThan((rows[p.row]?.high ?? 0) - (rows[p.row]?.titles ?? 0) + (rows[p.row - 1]?.titles ?? 0));
   });
 });
 

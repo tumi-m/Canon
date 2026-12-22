@@ -511,15 +511,21 @@ the rules for them are already in the database.
 page follows from that sentence.
 
 - *Thickness is time.* A piece is as thick as it is long and the ruler under
-  it says so. Nothing is resized to look tidy; a piece nobody has timed is in
-  brown paper, marked as not measured.
+  it says so. An hour is one length all the way along, and its mark is always
+  there, even where there is no room to say which it is. Nothing is resized to
+  look tidy; a piece nobody has timed is in brown paper, marked as not measured.
 - *Red means "changed me", and nothing else.* Not a link, not an error, not a
-  focus ring.
+  focus ring. It is one red, and two books side by side are told apart by the
+  joint between them and by never being quite of a height.
 - *Lettered, not labelled.* Titles are set to fill their spines in
   [Anybody](https://fonts.google.com/specimen/Anybody), a face that goes from
   very narrow to very wide, fitted on the server so nothing moves when the
-  page arrives. Newsreader is the person talking. IBM Plex Mono is the
-  machine: rulers and switches.
+  page arrives. A title turns its lines in the same places wherever it is set,
+  and is never cut short: one with no room on its spine flies from the top of
+  it. Newsreader is the person talking. IBM Plex Mono is the machine: rulers
+  and switches.
+- *The wall stops at the board.* Spines are for looking at. What is said about
+  them is for reading, and that is on paper, under each board.
 - *Two hours of the day.* Sage wall by daylight, bottle green by lamplight.
   What the light changes turns over; what things are made of does not.
 

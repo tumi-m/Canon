@@ -4,7 +4,7 @@ import { allHandles, getCanon } from "@/lib/canon";
 import { accountCanon, type AccountCanon } from "@/lib/profiles";
 import type { Entry } from "@/lib/schema";
 import { isKnownRegion } from "@/lib/availability";
-import { letter } from "@/lib/lettering";
+import { letter, widthOf } from "@/lib/lettering";
 import { inWords, sayTotal, toMinutes } from "@/lib/runtime";
 import CanonList from "@/components/CanonList";
 import Keeping from "@/components/Keeping";
@@ -68,8 +68,22 @@ export default async function CanonPage({
   const { entries, displayName, own } = canon;
   const bare = entries.length === 0;
 
+  /* The way into the room. It goes in with the shelves, after the first of them, which is where it is on a phone: a canon
+     opens with the canon. A wider window has room for both at once, and stands it over there beside the name. An owner's
+     shelves are drawn by Keeping, so theirs is beside the name to begin with, and on a phone goes under the last shelf. */
+  const doors = bare ? null : (
+    <div id="the-room" className={styles.doors}>
+      <RoomLauncher
+        entries={entries}
+        region={region}
+        displayName={displayName}
+        handle={canon.handle}
+        listHref={`/${canon.handle}?region=${region}&view=list`}
+      />
+    </div>
+  );
   const intro = (
-    <section className={`${styles.intro} ${own && bare ? styles.fresh : ""}`}>
+    <section className={`${styles.intro} ${bare ? styles.fresh : ""} ${own ? styles.owned : ""}`}>
       <div className={styles.whose}>
         <Name>{displayName}</Name>
         <div className={styles.about}>
@@ -79,17 +93,7 @@ export default async function CanonPage({
         {own && !bare ? <OwnersLine /> : null}
       </div>
       {/* an empty room is nowhere to send somebody. until there is something in it, who will see it is what matters here */}
-      {!bare ? (
-        <RoomLauncher
-          entries={entries}
-          region={region}
-          displayName={displayName}
-          handle={canon.handle}
-          listHref={`/${canon.handle}?region=${region}&view=list`}
-        />
-      ) : own ? (
-        <OwnersLine />
-      ) : null}
+      {own ? (doors ?? <OwnersLine />) : null}
     </section>
   );
 
@@ -98,7 +102,7 @@ export default async function CanonPage({
       <Masthead handle={canon.handle} entries={entries}>
         {bare ? null : <ViewSwitch handle={canon.handle} region={region} view={view} />}
       </Masthead>
-      <main>
+      <main className={own ? styles.keeping : undefined}>
         {canon.own ? (
           <Keeping handle={canon.handle} entries={canon.entries} open={canon.own.open} region={region} view={view}>
             {intro}
@@ -111,9 +115,9 @@ export default async function CanonPage({
               {bare ? (
                 <p className={styles.bare}>{nothingHere(canon)}</p>
               ) : view === "list" ? (
-                <CanonList entries={entries} region={region} />
+                <CanonList entries={entries} region={region} between={doors} />
               ) : (
-                <Shelves entries={entries} region={region} />
+                <Shelves entries={entries} region={region} between={doors} />
               )}
             </div>
           </>
@@ -128,8 +132,8 @@ export default async function CanonPage({
   );
 }
 
-/** Units the name has to itself, across and down. The css makes that the width of its column. */
-const NAME = { length: 816, line: 150, block: 230, least: 140 };
+/** Units the name has to itself, across and down, and the least it is on one line. The css makes that the width of its column. */
+const NAME = { length: 816, line: 128, block: 190, least: 116 };
 
 /** A name, as large as it goes: on one line if it can be, or on as many as it takes. Never cut. */
 function Name({ children }: { children: string }) {
@@ -138,12 +142,15 @@ function Name({ children }: { children: string }) {
   // too small on one line it stops being monumental, and two or three open ones are better
   const set = one && !one.cut && one.size >= NAME.least ? one : letter(name, { length: NAME.length, depth: NAME.block, lines: 4 });
   if (!set) return <h1 className={styles.name}>{name}</h1>;
+  // a short one is stopped by how tall it may be. on a phone it is the width that runs out first, so there it goes on
+  const across = Math.max(...set.lines.map((l) => (l.wdth === null ? NAME.length / set.size : widthOf(l.text, l.wdth) * l.scale)));
+  const phone = set.size * Math.min(1.45, NAME.length / (across * set.size));
   let rest = name;
   return (
     <h1
       className={`${styles.name} ${styles.lettered}`}
       data-face={set.face}
-      style={vars({ "--size": set.size, "--leading": set.leading, "--rise": set.rise })}
+      style={vars({ "--size": set.size, "--phone": Math.floor(phone * 10) / 10, "--leading": set.leading, "--rise": set.rise })}
     >
       {set.lines.map((line, i) => {
         // a space where the name has one, so that it is still the name to whoever reads it aloud or copies it
@@ -176,6 +183,10 @@ function Sum({ entries }: { entries: readonly Entry[] }) {
           {changed < entries.length ? inWords(changed) : changed === 1 ? "it" : changed === 2 ? "both" : "all of them"} changed me.
         </span>
       ) : null}
+      {/* where they are is out of sight of here on a phone, and a long way off with a keyboard, so it says there is such a thing */}
+      <span className={styles.or}>
+        or <a href="#the-room">walk into the room</a>
+      </span>
     </p>
   );
 }

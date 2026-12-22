@@ -5,6 +5,8 @@
 
    --cloth  the binding            --let     what is printed on it
    --edge   the same, turned away
+   --joint  the line down the side of it, where the next book starts
+   --rib / --weave  the threads of it, and which way they run
    --tag / --tag-let  the slip at the foot that says how long
    --band / --band-let  the paper band, by what the piece did to you
 
@@ -20,6 +22,7 @@
   --tag: var(--night);
   --tag-let: var(--card);
   --edge: color-mix(in srgb, var(--cloth) 74%, var(--press));
+  --joint: color-mix(in srgb, var(--cloth) 54%, var(--press));
   --rib: transparent;
 }
 
@@ -38,18 +41,20 @@
 }
 
 .film {
-  --cloth: var(--night);
+  --cloth: var(--black);
   --let: var(--gilt);
   --tag: transparent;
   --tag-let: var(--gilt);
-  --edge: color-mix(in srgb, var(--night) 60%, black);
+  --edge: color-mix(in srgb, var(--black) 60%, black);
+  /* there is nothing darker than it to draw a line with, so the light catches the edge instead */
+  --joint: color-mix(in srgb, var(--gilt) 42%, var(--black));
   --rib: color-mix(in srgb, var(--card) 7%, transparent);
 }
 .film.shade1 {
-  --cloth: color-mix(in srgb, var(--night) 86%, var(--night-worn));
+  --weave: 0deg;
 }
 .film.solid {
-  --cloth: var(--night-worn);
+  --cloth: color-mix(in srgb, var(--black) 84%, var(--stone));
 }
 
 .record {
@@ -62,25 +67,26 @@
   --cloth: color-mix(in srgb, var(--stone) 88%, var(--press));
 }
 
-/* changed me. nothing else is ever this colour */
+/* changed me. nothing else is ever this colour, and it is always this colour: two red books side by side are told apart
+   by where one stops, by how tall they stand and by which way the cloth is woven, never by a second red */
 .red {
   --cloth: var(--red);
   --let: var(--card);
   --tag: var(--card);
   --tag-let: var(--press);
-  --rib: color-mix(in srgb, var(--press) 9%, transparent);
+  --joint: color-mix(in srgb, var(--red) 34%, var(--press));
+  --rib: color-mix(in srgb, var(--press) 11%, transparent);
 }
 .red.shade1 {
-  --cloth: var(--red-sun);
+  --weave: 0deg;
 }
-.red.shade2,
-.red.gilt {
-  --cloth: var(--red-deep);
+.red.shade2 {
+  --weave: 45deg;
 }
 .red.gilt {
   --let: var(--gilt);
   --tag: transparent;
-  --tag-let: var(--gilt);
+  --tag-let: color-mix(in srgb, var(--gilt) 50%, var(--card));
 }
 
 /* nobody has timed it: brown paper, as it came from the shop */

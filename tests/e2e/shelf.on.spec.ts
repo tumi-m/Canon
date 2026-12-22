@@ -388,6 +388,9 @@ test.describe("somebody's own canon", () => {
     // carried by the grip, up past the other two. once they are all standing still: a piece on its way to its
     // place is not where it was measured by the time it is reached for, and the hand closed on nothing
     await page.waitForFunction(() => !document.querySelector("#canon-view")?.getAnimations({ subtree: true }).length);
+    // and with all three of them in the window: how far the page went for the button to be pressed is not always the same,
+    // and the last of them is not always in reach of a hand from there
+    await piece(page, "two").evaluate((el) => window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 40, behavior: "instant" }));
     const from = (await piece(page, "three").locator("[data-grip]").boundingBox())!;
     const top = (await piece(page, "two").boundingBox())!;
     await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);

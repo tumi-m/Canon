@@ -6,15 +6,15 @@
   inset: 0;
   color: var(--let);
   background-color: var(--cloth);
-  background-image: repeating-linear-gradient(90deg, var(--rib) 0 1px, transparent 1px 3px);
+  background-image: repeating-linear-gradient(var(--weave, 90deg), var(--rib) 0 1px, transparent 1px 3px);
 }
-/* the edge it turns away at. never more than a sliver of a sliver */
+/* the edge it turns away at: all there is between one book and another bound the same. never more than a sliver of a sliver */
 .spine::after {
   content: "";
   position: absolute;
   inset: 0 0 0 auto;
-  width: min(2px, 24%);
-  background: color-mix(in srgb, var(--cloth) 58%, var(--press));
+  width: min(max(1.5px, calc(2 * var(--u))), 24%);
+  background: var(--joint);
 }
 
 /* ---------- lettering ---------- */
@@ -32,13 +32,13 @@
 /* which way it reads is for the words to say, and they are only here in the css, where dir="auto" does not look:
    hebrew and arabic had their full stops at the wrong end */
 .print i,
-.label,
+.label span,
 .why {
   unicode-bidi: plaintext;
 }
 /* the picture of a title. the empty string after the slash is what a screen reader hears */
 .print i::before,
-.label::before,
+.label span::before,
 .slip::before,
 .why::before {
   content: attr(data-t);
@@ -72,15 +72,17 @@
 }
 .up {
   writing-mode: vertical-rl;
-  left: 50%;
-  top: calc((100% - 27 * var(--u)) / 2);
+  /* in the middle of the cloth, which stops at the joint */
+  left: calc(50% - var(--u));
+  top: 50%;
   transform: translate(calc(-50% - var(--nudge) * 1em), -50%);
 }
-.up:last-child {
-  top: 50%;
+/* and clear of the slip at its foot */
+.up.over {
+  top: calc((100% - 27 * var(--u)) / 2);
 }
 .film .up {
-  top: 50%;
+  top: calc(50% + (var(--head) - var(--foot)) / 2 * var(--u));
 }
 
 .across {
@@ -118,31 +120,37 @@
   left: calc(26 * var(--u));
   bottom: calc(21 * var(--u));
   right: calc(96 * var(--u));
-  font: 560 max(13px, calc(21 * var(--u))) / 1.2 var(--serif);
+  font: 560 max(13px, calc(22 * var(--u))) / 1.18 var(--serif);
+  text-wrap: balance;
 }
 
-/* ---------- a title with no room on its spine stands on the wall above it ----------
-   All of them one size. Where that would come out smaller than twelve pixels
-   there are none, and the index says what the piece is. */
+/* ---------- a title with no room on its spine flies from the top of it ----------
+   All of them one size. Where that would come out too small to read there are
+   none, and the index says what the piece is. */
 
 .label {
   position: absolute;
   bottom: calc(var(--at) * var(--u));
-  left: calc(50% + var(--aside) * var(--u));
-  transform: translateX(-50%);
-  max-height: calc(var(--long) * var(--u));
-  overflow: hidden;
-  text-overflow: ellipsis;
-  writing-mode: vertical-rl;
-  white-space: nowrap;
+  left: calc(100% + 6 * var(--u));
+  /* the feet of its last line, not of its last line's space */
+  margin-bottom: calc(-4.3 * var(--u));
   font-family: var(--spine);
-  font-size: calc(var(--size) * var(--u));
-  line-height: 1.1;
+  font-size: calc(15 * var(--u));
+  line-height: calc(17 * var(--u));
   word-spacing: 0.08em;
+  white-space: nowrap;
   color: var(--ink);
 }
-/* fourteen units, of which there are 1328 to the width of the case */
-@container (max-width: 1138px) {
+.label span {
+  display: block;
+}
+.back {
+  left: auto;
+  right: calc(100% + 6 * var(--u));
+  text-align: right;
+}
+/* and these are eleven pixels tall at the least */
+@container (max-width: 979px) {
   .label {
     display: none;
   }
@@ -153,7 +161,7 @@
 .film::before {
   content: "";
   position: absolute;
-  inset: calc(20 * var(--u)) 0 calc(37 * var(--u));
+  inset: calc(var(--head) * var(--u)) 0 calc(var(--foot) * var(--u));
   --rule: linear-gradient(currentColor, currentColor);
   background:
     var(--rule) 0 0 / 100% 1px,
@@ -163,19 +171,19 @@
   background-repeat: no-repeat;
 }
 .film .slip {
-  height: calc(37 * var(--u));
+  height: calc(36 * var(--u));
 }
 
 /* wide enough to be read across: inside its rules */
 .film.flat .across {
-  top: calc((26 + 22) * var(--u) - var(--rise) * var(--size) * var(--u));
+  top: calc((var(--head) + 26) * var(--u) - var(--rise) * var(--size) * var(--u));
 }
 .film.flat .slip {
-  inset: auto calc(26 * var(--u)) calc(50 * var(--u)) auto;
+  inset: auto calc(26 * var(--u)) calc((var(--foot) + 20) * var(--u)) auto;
   height: auto;
 }
 .film.flat .why {
-  bottom: calc(47 * var(--u));
+  bottom: calc((var(--foot) + 17) * var(--u));
 }
 
 /* ---------- on its side ---------- */
@@ -184,34 +192,25 @@
   --u: var(--pu);
   inset: 0 auto 0 0;
   width: calc(var(--long) * var(--pu));
-  background-image: repeating-linear-gradient(0deg, var(--rib) 0 1px, transparent 1px 3px);
+  background-image: repeating-linear-gradient(calc(var(--weave, 90deg) - 90deg), var(--rib) 0 1px, transparent 1px 3px);
 }
 .lying::after {
   inset: auto 0 0;
   width: auto;
-  height: min(2px, 24%);
+  height: min(max(1.5px, calc(2 * var(--u))), 24%);
 }
 .along {
   left: calc(14 * var(--u));
-  top: 50%;
+  top: calc(50% - var(--u));
   transform: translateY(calc(-50% + var(--nudge) * 1em));
 }
 .lying .slip {
-  inset: 0 0 0 auto;
+  inset: 0 0 calc(2 * var(--u)) auto;
   height: auto;
-  width: calc(58 * var(--u));
-}
-.brick .along {
-  top: calc((100% - 34 * var(--u)) / 2);
-}
-.brick .slip {
-  inset: auto calc(14 * var(--u)) calc(14 * var(--u)) auto;
-  width: auto;
-  background: none;
-  color: var(--let);
+  width: calc(var(--end) * var(--u));
 }
 .lying.film::before {
-  inset: 0 calc(60 * var(--u)) 0 calc(14 * var(--u));
+  inset: 0 calc((var(--end) + 2) * var(--u)) 0 calc(14 * var(--u));
   background:
     var(--rule) 0 0 / 1px 100%,
     var(--rule) 5px 0 / 3px 100%,
@@ -219,16 +218,38 @@
     var(--rule) calc(100% - 5px) 0 / 3px 100%;
   background-repeat: no-repeat;
 }
+.lying.film .along {
+  left: calc(38 * var(--u));
+}
+.lying .faceSystem {
+  max-width: none;
+  max-height: none;
+}
+
+/* as much of a box as it is a book: set like the front of one */
+.brick .along {
+  left: calc(16 * var(--u));
+  top: calc((18 - var(--rise) * var(--size)) * var(--u));
+  transform: none;
+}
+.brick .slip {
+  inset: auto calc(16 * var(--u)) calc(16 * var(--u)) auto;
+  width: auto;
+  background: none;
+  color: var(--let);
+}
+.brick .why {
+  left: calc(16 * var(--u));
+  bottom: calc(12 * var(--u));
+  right: calc(76 * var(--u));
+  font-size: calc(20 * var(--u));
+}
 .brick.film::before {
   right: calc(14 * var(--u));
 }
 .brick.film .slip {
   right: calc(38 * var(--u));
 }
-.lying .faceSystem {
-  max-width: none;
-  max-height: none;
-}
-.lying.film .along {
+.brick.film .why {
   left: calc(38 * var(--u));
 }

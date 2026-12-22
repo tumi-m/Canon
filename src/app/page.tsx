@@ -1,8 +1,6 @@
 import Link from "next/link";
-import { isUnderLede, LINE, OUT, shown } from "@/lib/front";
-import { totalMinutes } from "@/lib/runtime";
+import { LINE, OUT, shown } from "@/lib/front";
 import { WEIGHT_LABEL, type Weight } from "@/lib/schema";
-import { layOut, LIFT, MEASURE, TALL } from "@/lib/spine";
 import { accountsEnabled } from "@/lib/supabase/env";
 import { paperOf } from "@/components/cloth";
 import { Band } from "@/components/Cover";
@@ -11,7 +9,6 @@ import Lines from "@/components/Lines";
 import Masthead, { Footer } from "@/components/Masthead";
 import RoomLauncher from "@/components/RoomLauncher";
 import { Strip } from "@/components/Shelves";
-import { vars } from "@/components/Spine";
 import controls from "@/components/controls.module.css";
 import styles from "./page.module.css";
 
@@ -21,12 +18,6 @@ const HEADLINE = { em: 5.55, narrow: 4.9 };
 export default function Home() {
   const accounts = accountsEnabled();
   const canon = shown();
-  const minutes = totalMinutes(canon.entries.map((e) => e.work.runtime));
-  const { rows, pieces } = layOut(canon.entries, { scale: MEASURE / minutes });
-  // how far the titles standing on the wall reach above the tops of the books: the headline comes down beside them
-  const over = (rows[0]?.high ?? TALL) - TALL - LIFT;
-  // and the one that stands under what is beside the headline, which has to stop short of it
-  const under = Math.max(0, ...pieces.flatMap((p) => (p.label && isUnderLede(p) ? p.label.at + p.label.long + LIFT / 2 - TALL - LIFT : [])));
 
   return (
     <>
@@ -37,7 +28,7 @@ export default function Home() {
       </Masthead>
 
       <main className={styles.page}>
-        <div className={styles.words} style={vars({ "--over": Math.floor(over), "--under": Math.ceil(under) })}>
+        <div className={styles.words}>
           <Lines as="h1" of={LINE} {...HEADLINE} className={styles.headline} />
           <div className={styles.lede}>
             <p>

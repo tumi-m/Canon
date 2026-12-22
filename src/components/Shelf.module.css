@@ -5,8 +5,11 @@
   --ledge: 36px;
   /* between one board and the tops of whatever stands on the next */
   --gap: 30px;
-  --cover: clamp(280px, 29vw, 460px);
   --aside: clamp(28px, 3.4vw, 56px);
+  /* the sleeve of the piece that is out: as wide as Shelves says, so that one on its own at the end of a board stops where the board does */
+  --cover: max(280px, calc(var(--covers, 417) * var(--u)));
+  /* from the bottom board to what is said under it */
+  --drop: 52px;
   min-width: 0;
 }
 
@@ -50,14 +53,16 @@
 .run {
   position: relative;
   isolation: isolate;
-  margin-top: 26px;
+  /* what is on the shelf leaves room over itself for being taken off, and that is most of the gap */
+  margin-top: 12px;
 }
 
 /* every picture of some words in here is drawn from an attribute, and silent */
 .tick::before,
 .end::before,
 .hour::before,
-.note span::before {
+.mark::before,
+.note [data-t]::before {
   content: attr(data-t);
   content: attr(data-t) / "";
 }
@@ -84,13 +89,37 @@
   inset: 0;
   transition: transform 0.26s var(--ease);
 }
-/* where it was: the dark at the back of the shelf */
+/* it is the place that is pointed at, and that never moves. if the piece counted as well, one lifted off the pointer
+   would fall back under it, and do it again */
+.standing,
+.lying,
+.mark {
+  pointer-events: none;
+}
+/* where it was: a gap of just its size, dashed like every other place kept on this site */
 .slot::before {
   content: "";
   position: absolute;
-  inset: 0;
-  background: var(--night);
+  border: 2px dashed var(--ink);
   visibility: hidden;
+}
+
+/* its length of the ruler, lit: a line of it for the piece that is out, and all of it, with how long that is, for the
+   one that is pointed at */
+.mark {
+  position: absolute;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: var(--phos);
+  color: var(--night);
+  font: 600 12px/1 var(--mono);
+  white-space: nowrap;
+  visibility: hidden;
+}
+.tie {
+  display: none;
 }
 
 /* ---------- which one is out ----------
@@ -102,7 +131,8 @@
     .books:not([data-live]) > :has(:target),
     .books:not([data-live], :has(:target)) > [data-rest]
   ) {
-  .slot::before {
+  .slot::before,
+  .mark {
     visibility: visible;
   }
   .story {
@@ -119,11 +149,11 @@
       )
   ) {
   .story {
-    order: 1;
-    padding-bottom: 30px;
+    order: 2;
+    padding-bottom: 28px;
     line-height: 1.3;
   }
-  .under,
+  .tools,
   [data-part="art"],
   [data-part="more"] {
     display: none;
@@ -158,6 +188,7 @@
     span {
       display: inline;
       margin: 0 !important;
+      font-size: inherit !important;
       font-stretch: 88% !important;
       font-weight: 700 !important;
       letter-spacing: 0 !important;
@@ -179,6 +210,18 @@
     text-align: left;
     text-wrap: pretty;
   }
+  .under {
+    padding-top: 5px;
+  }
+  [data-part="where"] {
+    color: var(--ink-soft);
+    font-size: 17px;
+    line-height: 1.35;
+    text-wrap: pretty;
+  }
+  [data-part="credit"] {
+    margin-top: 0;
+  }
 }
 
 .under {
@@ -187,10 +230,14 @@
 
 /* whatever comes after the last why */
 .after {
-  order: 2;
+  order: 3;
 }
 .alone .after {
   padding-top: 36px;
+}
+/* a place kept down here has no board to stand on, so it is closed at the bottom */
+.after > button {
+  border-bottom: 2px dashed var(--line);
 }
 
 /* a shelf with no index: the other titles are there for a keyboard and a
@@ -210,8 +257,27 @@
   overflow: hidden;
   clip-path: inset(50%);
 }
+.shown {
+  --cover: clamp(280px, 29vw, 460px);
+}
 .shown .run {
   margin-top: 0;
+  /* down to whatever is next on the page */
+  padding-bottom: clamp(72px, 8vw, 128px);
+}
+
+/* pointed at, on the shelf or in the index under it: each lights the other */
+@media (hover: hover) {
+  .piece:has(> .slot:hover) [data-part="title"] a {
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+  }
+  .piece:is(:has(> .slot:hover), :has([data-part="title"] a:hover)) .mark {
+    visibility: visible;
+  }
+}
+.piece:has([data-part="title"] a:focus-visible) .mark {
+  visibility: visible;
 }
 
 /* ---------- standing up ---------- */
@@ -258,26 +324,36 @@
     position: absolute;
     left: calc(var(--x) * var(--u));
     top: 4px;
-    height: 20px;
-    padding: 10px 0 0 6px;
+    height: 21px;
+    padding: 11px 0 0 6px;
     border-left: 1px solid currentColor;
     white-space: nowrap;
+  }
+  .small {
+    height: 6px;
+  }
+  .unsaid {
+    height: 9px;
+  }
+  @container (max-width: 1138px) {
+    .tight::before {
+      content: none;
+    }
   }
   .end {
     position: absolute;
     left: calc(var(--x) * var(--u));
     top: 4px;
-    height: 20px;
-    padding: 10px 7px 0 0;
+    height: 21px;
+    padding: 11px 6px 0 0;
     border-right: 1px solid var(--phos);
-    background: var(--night);
     color: var(--phos);
     font-weight: 600;
     white-space: nowrap;
     transform: translateX(-100%);
   }
   .outside {
-    padding: 10px 0 0 7px;
+    padding: 11px 0 0 6px;
     border-right: 0;
     border-left: 1px solid var(--phos);
     transform: none;
@@ -291,6 +367,18 @@
     background: repeating-linear-gradient(135deg, var(--phos-dim) 0 1px, var(--night) 1px 6px);
   }
 
+  .run {
+    --floor: calc((var(--down) - var(--titles) * var(--bare)) * var(--u) + var(--boards) * var(--ledge) + (var(--boards) - 1) * var(--gap));
+    padding-bottom: 48px;
+  }
+  /* the wall stops at the last board. what is read is on a page */
+  .run::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: calc(var(--floor) - 1px) calc(-1 * var(--to, 100vmax)) 0 calc(-1 * var(--from, 100vmax));
+    background: var(--page);
+  }
   .books {
     display: grid;
     grid-template-columns: min(100%, var(--cover)) repeat(
@@ -299,15 +387,14 @@
       );
     column-gap: var(--aside);
     align-items: start;
-    padding-top: calc(
-      (var(--down) - var(--titles) * var(--bare)) * var(--u) + var(--boards) * var(--ledge) + (var(--boards) - 1) * var(--gap) + 44px
-    );
+    padding-top: calc(var(--floor) + var(--drop));
   }
   .alone {
     grid-template-columns: min(100%, var(--cover));
   }
   .shown {
     .books {
+      --home: var(--gut);
       grid-template-columns: min(100%, var(--cover)) minmax(0, 1fr);
       padding-inline: var(--gut);
     }
@@ -324,15 +411,18 @@
 
   .slot,
   .vacancy {
+    /* with no titles flying there is no call for flagpoles */
+    --stands: calc(var(--tall) * (1 - var(--bare)) + var(--plain, var(--tall)) * var(--bare));
     position: absolute;
     left: calc(var(--x) * var(--u));
-    top: calc((var(--board) - var(--titles) * var(--bare) - var(--tall)) * var(--u) + var(--row) * (var(--ledge) + var(--gap)));
+    top: calc((var(--board) - var(--titles) * var(--bare) - var(--stands)) * var(--u) + var(--row) * (var(--ledge) + var(--gap)));
     width: max(1.5px, calc(var(--t) * var(--u)));
-    height: calc(var(--tall) * var(--u));
+    height: calc(var(--stands) * var(--u));
   }
   .slot::before {
     inset: auto 0 0;
-    height: calc(40 * var(--u));
+    height: calc(var(--lift) * var(--u) + 3px);
+    border-width: 0 2px;
   }
   /* a thin piece can be hit from a little way either side, never from the middle of its neighbour */
   .slot::after {
@@ -340,17 +430,16 @@
     position: absolute;
     inset: 0 calc(-1 * var(--beyond) * var(--u)) 0 calc(-1 * var(--before) * var(--u));
   }
-  .sliver .slot {
-    z-index: 1;
+  .flag {
+    position: absolute;
+    left: 0;
+    bottom: calc((var(--at) - 4) * var(--u));
+    width: calc((var(--t) + var(--long)) * var(--u));
+    height: calc((var(--high) + 8) * var(--u));
   }
-  .standing {
-    --lift: 34;
-  }
-  .sliver .standing {
-    --lift: 17;
-  }
-  .slot:hover .standing {
-    transform: translateY(calc(-8 * var(--u)));
+  .back {
+    left: auto;
+    right: 0;
   }
   .lying,
   .note,
@@ -358,10 +447,65 @@
     display: none;
   }
 
-  .piece:has([data-part="title"] a:focus-visible) .standing {
-    outline: 3px solid var(--focus);
-    outline-offset: 2px;
-    z-index: 2;
+  .mark {
+    inset: calc(100% + 4px) 0 auto;
+    height: 4px;
+    &::before {
+      visibility: hidden;
+    }
+  }
+  .piece:has([data-part="title"] a:focus-visible) {
+    .slot {
+      z-index: 4;
+    }
+    .standing {
+      transform: translateY(calc(min(var(--lift), 14) * -1 * var(--u)));
+      outline: 3px solid var(--focus);
+      outline-offset: 3px;
+    }
+  }
+  .piece:has([data-part="title"] a:focus-visible) .mark {
+    height: calc(var(--ledge) - 4px);
+    overflow: visible;
+    &::before {
+      visibility: visible;
+    }
+  }
+  @media (hover: hover) {
+    .slot:hover {
+      z-index: 3;
+    }
+    .piece:is(:has(> .slot:hover), :has([data-part="title"] a:hover)) .standing {
+      transform: translateY(calc(min(var(--lift), 14) * -1 * var(--u)));
+    }
+    .piece:is(:has(> .slot:hover), :has([data-part="title"] a:hover)) .mark {
+      height: calc(var(--ledge) - 4px);
+      overflow: visible;
+      &::before {
+        visibility: visible;
+      }
+    }
+  }
+  /* too short a length of ruler to write in: beside it, over whatever hour is there */
+  .beside,
+  .behind {
+    grid-template-columns: max-content;
+    place-content: center start;
+    &::before {
+      height: calc(var(--ledge) - 4px);
+      display: grid;
+      place-items: center;
+      margin-left: calc(var(--t) * var(--u));
+      padding: 0 8px;
+      background: var(--night);
+      color: var(--phos);
+    }
+  }
+  .behind {
+    place-content: center end;
+    &::before {
+      margin: 0 calc(var(--t) * var(--u)) 0 0;
+    }
   }
 
   .piece:is(
@@ -375,18 +519,38 @@
     .standing {
       transform: translateY(calc(var(--lift) * -1 * var(--u)));
     }
-    /* and the ruler reads the piece that is out */
-    .slot::after {
-      inset: auto 0 -4px;
-      height: 4px;
-      background: var(--phos);
-    }
     .story {
       grid-column: 1;
       /* beside every line of the index, however many there are */
       grid-row: 1 / span 60;
       /* without javascript the browser jumps here: leave the shelf in view above it */
       scroll-margin-top: calc(420 * var(--u) + 60px);
+    }
+    /* and the ruler carries it to the sleeve: down, if some of its own length of it is over the sleeve, and otherwise
+       along the bottom of the board first */
+    .tie {
+      --far: calc(var(--home, 0px) + var(--cover) - 26px);
+      --down-from: calc(var(--mid) * var(--u));
+      --to: min(var(--down-from), var(--far));
+      display: block;
+      position: absolute;
+      z-index: 1;
+      left: calc(max(var(--to), var(--home, 0px) + 1px) - 1px);
+      top: calc(var(--floor) - var(--ledge) + 8px);
+      width: calc(var(--down-from) - max(var(--to), var(--home, 0px) + 1px) + 2px);
+      height: calc(var(--ledge) - 8px);
+      border: solid var(--phos);
+      border-width: 0 2px 2px 0;
+      pointer-events: none;
+    }
+    .tie::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 100%;
+      width: 2px;
+      height: calc(var(--drop) + 2px);
+      background: var(--ink);
     }
   }
 }
@@ -408,9 +572,10 @@
 
 @media (max-width: 860px) {
   .shelf {
-    --upright: 30px;
+    --upright: 32px;
   }
-  .boards {
+  .boards,
+  .flag {
     display: none;
   }
   .sum {
@@ -424,23 +589,24 @@
     display: none;
   }
   .slot {
+    --deep: max(2px, calc(var(--m) * var(--pile) * var(--pu)));
     position: relative;
     display: block;
-    height: calc(var(--m) * var(--pile) * var(--pu));
+    height: calc(var(--note) * var(--pu) + var(--deep));
   }
-  .thin {
-    height: calc(var(--m) * var(--pile) * var(--pu) + 27px);
+  .lying,
+  .slot::before,
+  .mark {
+    inset: auto 0 0;
+    height: var(--deep);
   }
-  .lying {
-    top: auto;
-    height: max(2px, calc(var(--m) * var(--pile) * var(--pu)));
-  }
-  /* the upright, a length of it beside every piece */
+  /* the upright, a length of it beside every piece and none beside a title: an hour is as long on it here as it is there */
   .slot::after {
     content: "";
     position: absolute;
-    inset: 0 calc(-1 * var(--gut)) 0 auto;
+    inset: auto calc(-1 * var(--gut)) 0 auto;
     width: calc(var(--upright) + var(--gut));
+    height: var(--deep);
     z-index: -1;
     background: var(--night);
     border-left: 3px solid var(--timber);
@@ -449,15 +615,22 @@
     background: repeating-linear-gradient(135deg, var(--phos-dim) 0 1px, var(--night) 1px 6px);
   }
   .slot::before {
-    top: auto;
-    right: calc(var(--upright) + 8px);
-    height: max(2px, calc(var(--m) * var(--pile) * var(--pu)));
+    width: calc(var(--long, 312) * var(--pu));
+    border-width: 1.5px 0 1.5px 2px;
+  }
+  .mark {
+    left: auto;
+    right: calc(-1 * var(--gut));
+    width: 4px;
+    &::before {
+      visibility: hidden;
+    }
   }
   .hour {
     position: absolute;
     right: calc(-1 * var(--gut));
     width: calc(var(--upright) + var(--gut) - 3px);
-    bottom: calc(var(--m) * var(--pile) * var(--pu) - var(--at) * var(--pile) * var(--pu));
+    bottom: calc((var(--m) - var(--at)) * var(--pile) * var(--pu));
     height: 0;
     color: var(--phos-dim);
     font: 400 11px/1 var(--mono);
@@ -469,42 +642,64 @@
     left: 8px;
     white-space: nowrap;
   }
-  .over::before {
-    top: auto;
-    bottom: 5px;
-  }
   .note {
     position: absolute;
-    inset: 0 calc(var(--upright) + 8px) auto 0;
+    inset: 0 calc(var(--upright) + 10px) auto 0;
     display: flex;
     justify-content: space-between;
-    align-items: baseline;
+    align-items: last baseline;
     gap: 12px;
-    height: 27px;
-    padding-top: 7px;
+    height: calc(var(--note) * var(--pu));
+    padding-top: calc(5 * var(--pu));
     color: var(--ink);
-    font: 660 14px/1.15 var(--spine);
-    font-stretch: 84%;
-    word-spacing: 0.06em;
+    font: 660 calc(14.5 * var(--pu)) / calc(17 * var(--pu)) var(--spine);
+    word-spacing: 0.08em;
     white-space: nowrap;
-    span {
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      /* as on the spines: the words are only in the css, and say which way they read */
+    /* as on the spines: the words are only in the css, and say which way they read */
+    [data-t] {
+      display: block;
       unicode-bidi: plaintext;
     }
-    span:last-child {
-      flex: none;
+    > :last-child {
       font: 400 12px/1.2 var(--mono);
     }
   }
 
-  /* the board the pile stands on, with what it all comes to */
+  @media (hover: hover) {
+    .piece:is(:has(> .slot:hover), :has([data-part="title"] a:hover)) {
+      .lying {
+        transform: translateX(6px);
+      }
+      .mark {
+        width: calc(var(--upright) + var(--gut) - 3px);
+      }
+    }
+  }
+  .piece:has([data-part="title"] a:focus-visible) {
+    .slot {
+      z-index: 2;
+    }
+    .lying > * {
+      outline: 3px solid var(--focus);
+      outline-offset: 2px;
+    }
+    .mark {
+      width: calc(var(--upright) + var(--gut) - 3px);
+    }
+  }
+
+  .run {
+    overflow-y: clip;
+  }
+  /* the board the pile stands on, with what it all comes to, and everything from there down is the page */
   .books::after {
+    position: relative;
+    z-index: -1;
+    box-shadow: 0 0 0 9999px var(--page);
+    clip-path: inset(0 0 -9999px);
     content: attr(data-total);
     content: attr(data-total) / "";
-    margin: 0 calc(-1 * var(--gut)) 34px;
+    margin: 0 calc(-1 * var(--gut)) 30px;
     padding: 13px var(--gut) 0;
     height: 40px;
     background: var(--night);
@@ -515,57 +710,85 @@
   .vacancy {
     margin-right: calc(var(--upright) + 8px);
   }
+  .after > button {
+    margin-bottom: 32px;
+  }
   .piece:is(
       .books[data-live] > [data-out],
       .books:not([data-live]) > :has(:target),
       .books:not([data-live], :has(:target)) > [data-rest]
     ) {
     .lying {
-      transform: translateX(12px);
+      transform: translateX(14px);
     }
     .story {
       padding: var(--above, 22px) 0 32px;
       scroll-margin-top: 72px;
     }
   }
+  /* until somebody asks for one, the pile is whole, and the piece that is out is under it */
+  .books:not([data-asked], :has(:target)) > .piece[data-rest] .story.story {
+    order: 1;
+    padding-top: 0;
+  }
 }
 
 /* a tablet has room for the one that is out beside the pile, not in the middle of it */
 @media (min-width: 700px) and (max-width: 860px) {
-  .shown {
+  .shelf {
     --upright: 42px;
-    --above: 0px;
-    .books {
-      display: grid;
-      grid-template-columns: 46cqw minmax(0, 1fr);
-      column-gap: 36px;
-    }
-    .slot {
-      grid-column: 1;
-    }
-    .slot::after {
-      right: 0;
-      width: var(--upright);
-    }
-    .hour {
-      right: 0;
-      width: calc(var(--upright) - 3px);
-    }
-    .story,
-    .after {
-      grid-column: 2;
-      grid-row: 1 / span 60;
-      align-self: start;
-      padding: 0;
-    }
-    .after {
-      align-self: end;
-      padding-bottom: 36px;
-    }
-    .books::after {
-      grid-column: 1 / -1;
-      margin-bottom: 0;
-    }
+  }
+  .books {
+    display: grid;
+    /* whatever height the sleeve has over the pile is over the pile: then a row for each piece, and one for a place kept */
+    grid-template: 1fr repeat(var(--pieces), auto) auto [end] / 46cqw minmax(0, 1fr);
+    column-gap: 36px;
+  }
+  .slot,
+  .vacancy {
+    grid-area: calc(var(--nth) + 2) / 1;
+  }
+  .slot::after {
+    right: 0;
+    width: var(--upright);
+  }
+  .hour,
+  .mark {
+    right: 0;
+  }
+  .hour {
+    width: calc(var(--upright) - 3px);
+  }
+  .hour::before {
+    left: 3px;
+  }
+  .piece:is(:has(> .slot:hover), :has([data-part="title"] a:hover), :has([data-part="title"] a:focus-visible)) .mark {
+    width: calc(var(--upright) - 3px);
+  }
+  .books::after {
+    grid-column: 1 / -1;
+  }
+  .piece:is(
+      .books[data-live] > [data-out],
+      .books:not([data-live]) > :has(:target),
+      .books:not([data-live], :has(:target)) > [data-rest]
+    ) .story.story,
+  .shown .after {
+    grid-column: 2;
+    grid-row: 1 / end;
+    align-self: start;
+    padding: 0 0 30px;
+  }
+  .shown .after {
+    align-self: end;
+  }
+  /* with nothing to say under it there is no call for a page */
+  .shown .run {
+    padding-bottom: 0;
+  }
+  .shown .books::after,
+  .alone::after {
+    margin-bottom: 0;
   }
 }
 @media (max-width: 699px) {

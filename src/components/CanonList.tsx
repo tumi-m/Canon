@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { anchorOf } from "@/lib/keeping";
 import type { Entry, Region } from "@/lib/schema";
 import { formatMinutes, inWords, sayTotal } from "@/lib/runtime";
@@ -7,7 +7,7 @@ import { linesIn, typeset } from "@/lib/lettering";
 import { clothOf } from "./cloth";
 import { Named } from "./Shelf";
 import { shelvesOf } from "./Shelves";
-import { lengthOf, LyingSpine, saysItself, vars } from "./Spine";
+import { LyingSpine, saysItself, vars } from "./Spine";
 import Where from "./Where";
 import styles from "./CanonList.module.css";
 
@@ -33,6 +33,7 @@ export default function CanonList<E extends Entry>({
   region,
   tools,
   vacancy,
+  between,
 }: {
   entries: readonly E[];
   region: Region;
@@ -40,6 +41,8 @@ export default function CanonList<E extends Entry>({
   tools?: (entry: E) => ReactNode;
   /** a place kept for the next one, after the last */
   vacancy?: ReactNode;
+  /** something that comes after the first shelf, and before the rest of them */
+  between?: ReactNode;
 }) {
   const stocked = shelvesOf(entries).filter((shelf) => shelf.entries.length > 0);
   const scale = listScaleFor(entries);
@@ -50,7 +53,8 @@ export default function CanonList<E extends Entry>({
         const minutes = pieces.reduce((sum, p) => sum + (p.minutes ?? 0), 0);
         const untimed = pieces.filter((p) => p.minutes === null).length;
         return (
-          <section key={shelf.id} className={styles.shelf} aria-labelledby={`${shelf.id}-name`} style={vars({ "--scale": scale })}>
+          <Fragment key={shelf.id}>
+          <section className={styles.shelf} aria-labelledby={`${shelf.id}-name`} style={vars({ "--scale": scale })}>
             <div className={styles.head}>
               <Named id={shelf.id} name={shelf.name}>
                 {pieces.length === 1 ? null : `${inWords(pieces.length)} pieces, `}
@@ -68,6 +72,8 @@ export default function CanonList<E extends Entry>({
               ))}
             </ol>
           </section>
+          {i === 0 ? between : null}
+          </Fragment>
         );
       })}
       {vacancy ? <div className={styles.vacancy}>{vacancy}</div> : null}
@@ -98,7 +104,7 @@ function Item({
       id={anchorOf(piece.entry)}
       className={`${styles.item} ${clothOf(piece)} ${written ? styles.written : ""} ${brick ? styles.brick : ""}`}
       data-weight={piece.weight}
-      style={vars({ "--thick": Math.round(thick * 100) / 100, "--long": LENGTH * lengthOf(piece), "--why": brick ? loud(said, thick) : undefined })}
+      style={vars({ "--thick": Math.round(thick * 100) / 100, "--long": LENGTH, "--why": brick ? loud(said, thick) : undefined })}
     >
       <h3 className={styles.title}>
         {/* the link is the title, and its reach is the whole of the piece */}
@@ -109,7 +115,7 @@ function Item({
         </a>{" "}
         <span className={written ? styles.time : "sr-only"}>{time}</span>
         <span className={styles.spine}>
-          <LyingSpine piece={piece} thick={thick} length={LENGTH} />
+          <LyingSpine piece={piece} thick={thick} long={LENGTH} />
         </span>
       </h3>
       <div className={styles.said}>

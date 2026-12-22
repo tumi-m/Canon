@@ -1,8 +1,8 @@
-import { isCovered, letter, typeset, type Lettering } from "./lettering";
+import { depthOf, isCovered, letter, typeset, type Lettering } from "./lettering";
 import { lengthOf, outlineOf, outlinesOf } from "./outline";
 import { formatMinutes, inWords, sayTotal } from "./runtime";
 import type { Entry } from "./schema";
-import { draw, spanOf, type Drawn } from "./spine";
+import { draw, gildingOf, JOINT, spanOf, type Drawn } from "./spine";
 
 /**
  * The picture a link unfurls as: the shelf itself, and whose it is.
@@ -28,11 +28,9 @@ export const INKS = {
   wrap: "#c6a676",
   stone: "#4d6759",
   night: "#14201b",
-  "night-worn": "#2a3b32",
+  black: "#14201b",
   press: "#14201b",
   red: "#c2261b",
-  "red-deep": "#a31b14",
-  "red-sun": "#c52a1e",
   "band-great": "#fcf6e7",
   gilt: "#f6cf86",
   timber: "#8a5426",
@@ -46,20 +44,19 @@ function mix(a: string, b: string, amount: number): string {
   return `#${[0, 1, 2].map((i) => Math.round(part(a, i) * amount + part(b, i) * (1 - amount)).toString(16).padStart(2, "0")).join("")}`;
 }
 
-/** cloth.module.css, for a picture: what a piece is bound in, what is printed on it, and the slip at its foot. */
-function dyed({ cloth, shade, film, weight }: Drawn): { cloth: string; let: string; tag: string | null; tagLet: string } {
+/** cloth.module.css, for a picture: what a piece is bound in, what is printed on it, the slip at its foot, and the line down the side of it. */
+function dyed({ cloth, shade, film, weight }: Drawn): { cloth: string; let: string; tag: string | null; tagLet: string; joint?: string } {
   const c = INKS;
   switch (cloth) {
     case "red":
-      return film
-        ? { cloth: c["red-deep"], let: c.gilt, tag: null, tagLet: c.gilt }
-        : { cloth: shade === 0 ? c.red : shade === 1 ? c["red-sun"] : c["red-deep"], let: c.card, tag: c.card, tagLet: c.press };
+      return { ...(film ? { let: c.gilt, tag: null, tagLet: mix(c.gilt, c.card, 0.5) } : { let: c.card, tag: c.card, tagLet: c.press }), cloth: c.red, joint: mix(c.red, c.press, 0.34) };
     case "film":
       return {
-        cloth: weight === 1 ? c["night-worn"] : shade === 1 ? mix(c.night, c["night-worn"], 0.86) : c.night,
+        cloth: weight === 1 ? mix(c.black, c.stone, 0.84) : c.black,
         let: c.gilt,
         tag: null,
         tagLet: c.gilt,
+        joint: mix(c.gilt, c.black, 0.42),
       };
     case "record":
       return { cloth: shade === 1 ? mix(c.stone, c.press, 0.88) : c.stone, let: c.card, tag: c.press, tagLet: c.card };
@@ -106,9 +103,11 @@ function spine(piece: Drawn, x: number, thick: number): string {
   const slip = thick >= long.length * 9.6 + 10;
 
   let out = rect(x, top, thick, high, inks.cloth);
+  const gilding = gildingOf(piece);
   if (film && thick > 12) {
-    const foot = LEDGE - (slip ? 36 : 20);
-    for (const [y, h] of [[top + 18, 1.5], [top + 23, 3.5], [foot - 5, 3.5], [foot, 1.5]] as const) out += rect(x, y, thick, h, inks.let);
+    const head = top + gilding.head;
+    const foot = LEDGE - gilding.foot;
+    for (const [y, h] of [[head, 1.5], [head + 5, 3.5], [foot - 5, 3.5], [foot, 1.5]] as const) out += rect(x, y, thick, h, inks.let);
   }
   if (slip && inks.tag && !flat) out += rect(x, LEDGE - SLIP, thick, SLIP, inks.tag);
   if (slip) {
@@ -122,25 +121,29 @@ function spine(piece: Drawn, x: number, thick: number): string {
     const set = letter(title, { length: thick - 48, depth: high - 74, min: LEAST });
     if (set) out += path(outlinesOf(set, { x: x + 24, top: top + 24 - set.rise * set.size }), inks.let);
   } else {
-    const foot = film ? 38 : slip ? SLIP : 0;
-    const length = film ? high - 88 : high - 26 - foot;
+    const head = film ? gilding.head : 0;
+    const foot = film ? gilding.foot : slip ? SLIP : 0;
+    const length = high - head - foot - (film ? 36 : 26);
     const set = letter(title, {
       face: film ? "serif" : "spine",
       length,
-      depth: thick - 2 * Math.max(2.5, thick * (film ? 0.15 : 0.11)),
+      depth: thick - JOINT - 2 * Math.max(2.5, thick * (film ? 0.15 : 0.11)),
       lines: thick < 60 ? 1 : 4,
+      centred: true,
       min: LEAST,
     });
     if (set) {
-      // the serif has no width to justify with, so it is centred as a block
+      // centred as a block: the serif has no width to justify with, and a short title only opens so far
+      const { face } = set;
       const run =
-        set.face === "serif" ? Math.max(...set.lines.map((l) => lengthOf(l.text, { face: "serif", size: set.size }))) : length;
-      const middle = film ? top + high / 2 : top + (high - foot) / 2;
-      out += `<g transform="translate(${n(x + thick / 2)} ${n(middle)}) rotate(90)">${path(outlinesOf(set, { x: -run / 2, middle: 0 }), inks.let)}</g>`;
+        face === "system" ? length : Math.max(...set.lines.map((l) => lengthOf(l.text, { face, size: set.size * l.scale, ...(l.wdth ? { wdth: l.wdth } : {}) })));
+      const middle = top + (head + high - foot) / 2;
+      out += `<g transform="translate(${n(x + (thick - JOINT) / 2)} ${n(middle)}) rotate(90)">${path(outlinesOf(set, { x: -run / 2, middle: 0 }), inks.let)}</g>`;
     }
   }
   // the hard edge it turns away at
-  return out + rect(x + thick - Math.min(2, thick * 0.24), top, Math.min(2, thick * 0.24), high, mix(inks.cloth, INKS.press, 0.58));
+  const joint = Math.min(JOINT, thick * 0.24);
+  return out + rect(x + thick - joint, top, joint, high, inks.joint ?? mix(inks.cloth, INKS.press, 0.54));
 }
 
 /** The place kept for the first piece on a shelf with nothing to show, its band on already with the address on it. */
@@ -225,7 +228,7 @@ export function canonCard({ handle, displayName, entries }: Whose): string {
   const one = letter(called, { ...room, lines: 1, min: 70 });
   // two lines of a long name before any of it is left off
   const set = one && !one.cut ? one : letter(called, { ...room, lines: 2 });
-  const deep = set ? (set.lines.length * set.leading - set.rise) * set.size : 0;
+  const deep = set ? depthOf(set) * set.size : 0;
   const said = outlineOf(sum(entries), { face: "serif", size: 38, x: GUTTER, y: Math.min(LEDGE - TALL - 26, top + deep + 44) });
   return card(written(set) + path(said, INKS["ink-soft"]) + shelf(entries));
 }

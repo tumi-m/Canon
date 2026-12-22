@@ -1,18 +1,20 @@
 import type { ReactNode } from "react";
 import { anchorOf, isUnnamed } from "@/lib/keeping";
 import type { Entry, Region } from "@/lib/schema";
-import { formatMinutes, inWords, sayLife, sayTotal } from "@/lib/runtime";
-import { atRest, hoursIn, layOut, MEASURE, NOMINAL, TALL, type Placed } from "@/lib/spine";
+import { inWords, sayLife, sayTotal } from "@/lib/runtime";
+import { atRest, foldedTo, hoursIn, LABEL, layOut, MEASURE, NOMINAL, slipFor, TALL, tieAt, type Placed } from "@/lib/spine";
 import { typeset, widthOf } from "@/lib/lettering";
 import { clothOf } from "./cloth";
 import Cover from "./Cover";
 import Pull from "./Pull";
-import { cut, LyingSpine, StandingSpine, THIN, vars } from "./Spine";
+import { cut, lengthOf, LyingSpine, saysItself, StandingSpine, vars } from "./Spine";
 import Where from "./Where";
 import styles from "./Shelf.module.css";
 
-/** How long a lying spine may be on a phone, in the units --pu is a pixel count of. */
-const PILE_LENGTH = 290;
+/** How long a lying spine may be on a phone, in the units --pu is a pixel count of: from the margin to just short of the ruler. */
+const PILE_LENGTH = 312;
+/** What is written on the wall over one with no room on it: the size, how long a line of it may be, and what each takes down the pile. */
+const NOTE = { size: 14.5, wdth: 80, long: PILE_LENGTH - 46, over: 9, line: 17 };
 
 export type ShelfProps<E extends Entry> = {
   /** its anchor, and what the ids of its parts are made from */
@@ -39,6 +41,8 @@ export type ShelfProps<E extends Entry> = {
   index?: boolean;
   /** units: the size its name is set at, at most, so that the names along one board are all one size */
   named?: number;
+  /** units: how wide the sleeve of the piece that is out is */
+  covers?: number;
   /** the owner's tools for a piece: shown with it, once it is off the shelf */
   tools?: (entry: E) => ReactNode;
   /** something standing in the empty end of the shelf: a dashed slot, a way to add to it */
@@ -72,6 +76,7 @@ export default function Shelf<E extends Entry>({
   life = false,
   index = true,
   named,
+  covers,
   tools,
   vacancy,
   after,
@@ -90,7 +95,7 @@ export default function Shelf<E extends Entry>({
     <section
       className={`${styles.shelf} ${index ? "" : styles.shown}`}
       {...(index ? { "aria-labelledby": `${id}-name` } : { "aria-label": name })}
-      style={vars({ "--down": last?.down ?? 0, "--titles": round(last?.titles ?? 0), "--boards": shelf.rows.length, "--pile": pile, "--share": measure })}
+      style={vars({ "--down": last?.down ?? 0, "--titles": round(last?.titles ?? 0), "--boards": shelf.rows.length, "--pieces": entries.length, "--pile": pile, "--share": measure, "--covers": covers })}
     >
       {index ? (
         <Named id={id} name={name} heading={Heading} {...(named ? { most: named } : {})}>
@@ -110,7 +115,7 @@ export default function Shelf<E extends Entry>({
       <div className={styles.run}>
         <Boards shelf={shelf} />
         <Pull className={`${styles.books} ${entries.length === 1 ? styles.alone : ""}`} data-total={total}>
-          {shelf.pieces.map((piece) => (
+          {shelf.pieces.map((piece, i) => (
             <li
               key={piece.id}
               className={`${styles.piece} ${clothOf(piece)} ${piece.sliver ? styles.sliver : ""}`}
@@ -119,18 +124,24 @@ export default function Shelf<E extends Entry>({
                 "--x": round(piece.x),
                 "--t": round(piece.thick),
                 "--row": piece.row,
+                "--nth": i,
                 "--board": round(shelf.rows[piece.row]?.down ?? 0),
                 "--titles": round(shelf.rows[piece.row]?.titles ?? 0),
                 "--tall": round(piece.tall),
+                "--plain": round(piece.plain),
+                "--lift": round(piece.lift),
+                "--mid": round(tieAt(piece, shelf.rows[piece.row]?.ticks ?? [], covers ? covers - 26 : undefined)),
                 "--m": piece.minutes ?? NOMINAL,
               })}
             >
-              <Stood piece={piece} pile={pile} />
+              <Stood piece={piece} pile={pile} measure={measure} over={noteFor(shelf.pieces[i + 1], pile) ? 0 : i < shelf.pieces.length - 1 ? 20 : 0} />
+              {/* from the gap it left to the sleeve it is in */}
+              <span className={`${styles.tie} ${piece.row < shelf.rows.length - 1 ? styles.far : ""}`} aria-hidden="true" />
               <article id={anchorOf(piece.entry)} data-unnamed={isUnnamed(piece.entry) ? "" : undefined} className={styles.story}>
                 <Cover piece={piece} heading={Title} href={`#${anchorOf(piece.entry)}`} thick={piece.thick} />
                 <div className={styles.under}>
                   <Where work={piece.entry.work} region={region} />
-                  {tools?.(piece.entry)}
+                  {tools ? <div className={styles.tools}>{tools(piece.entry)}</div> : null}
                 </div>
               </article>
             </li>
@@ -142,6 +153,7 @@ export default function Shelf<E extends Entry>({
                 "--x": round((last?.long ?? 0) + 40),
                 "--t": round(measure - (last?.long ?? 0) - 40),
                 "--row": shelf.rows.length - 1,
+                "--nth": entries.length,
                 "--board": round(last?.down ?? 0),
                 "--tall": TALL * 0.86,
               })}
@@ -187,45 +199,77 @@ export function Named({
 
 const round = (n: number) => Math.round(n * 100) / 100;
 
+/** The title of a piece with no room for it on its spine, lying down: written on the wall over it, all of it, in as many lines as that takes. */
+function noteFor(piece: Placed | undefined, pile: number): string[] | null {
+  if (!piece || saysItself(piece, (piece.minutes ?? NOMINAL) * pile, PILE_LENGTH * lengthOf(piece))) return null;
+  return foldedTo(typeset(piece.entry.work.title), NOTE.long / NOTE.size, NOTE.wdth);
+}
+
 /**
  * A piece's place on the shelf, and the piece in it. Drawn twice, standing
  * and lying down; the css shows the one the window has room for. A mouse or a
  * finger can take a piece off by this; a keyboard and a screen reader use the
  * title in the index, which goes to the same place and has a name.
  */
-function Stood({ piece, pile }: { piece: Placed; pile: number }) {
+function Stood({
+  piece,
+  pile,
+  measure,
+  over,
+}: {
+  piece: Placed;
+  pile: number;
+  measure: number;
+  /** pile units of the ruler there are after it, before the ruler is broken */
+  over: number;
+}) {
+  const { label } = piece;
   const span = piece.minutes ?? NOMINAL;
-  const thin = span * pile < THIN;
+  const note = noteFor(piece, pile);
+  const slip = slipFor(piece);
+  // what the ruler says when it is pointed at goes in its own length of the ruler, or if that is too short, beside it
+  const wide = slip.length * 7.6 + 10;
+  const says = piece.thick >= wide ? "" : piece.x + piece.thick + wide < measure ? styles.beside : styles.behind;
   return (
     <a
       href={`#${anchorOf(piece.entry)}`}
-      className={`${styles.slot} ${thin ? styles.thin : ""} ${piece.minutes === null ? styles.untimed : ""}`}
+      className={`${styles.slot} ${note ? styles.noted : ""} ${piece.minutes === null ? styles.untimed : ""}`}
       tabIndex={-1}
       aria-hidden="true"
       title={piece.entry.work.title}
-      style={vars({ "--before": round(piece.reach[0]), "--beyond": round(piece.reach[1]) })}
+      style={vars({
+        "--before": round(piece.reach[0]),
+        "--beyond": round(piece.reach[1]),
+        "--note": note ? NOTE.over + note.length * NOTE.line : 0,
+      })}
     >
       <span className={styles.standing}>
         <StandingSpine piece={piece} />
       </span>
+      {/* the title is part of what can be pressed. this stays where it is while the title goes up with its piece, or it would slip out from under the pointer */}
+      {label ? (
+        <span
+          className={`${styles.flag} ${label.side === "left" ? styles.back : ""}`}
+          style={vars({ "--at": round(label.at), "--long": round(label.long), "--high": LABEL.high + (label.lines.length - 1) * LABEL.leading })}
+        />
+      ) : null}
       <span className={styles.lying}>
-        <LyingSpine piece={piece} thick={span * pile} length={PILE_LENGTH} />
+        <LyingSpine piece={piece} thick={span * pile} long={PILE_LENGTH * lengthOf(piece)} why />
       </span>
-      {thin ? (
+      {note ? (
         <span className={styles.note}>
-          <span data-t={typeset(piece.entry.work.title)} />
-          <span data-t={piece.minutes === null ? "?" : formatMinutes(piece.minutes)} />
+          <span style={cut(NOTE)}>
+            {note.map((line) => (
+              <span key={line} data-t={line} />
+            ))}
+          </span>
+          <span data-t={slip} />
         </span>
       ) : null}
-      {hoursIn(piece, pile).map((hour) => (
-        <span
-          key={hour.label}
-          // a thin piece has a line of the wall over it, for its title, and the hour can go there too
-          className={`${styles.hour} ${thin || hour.side === "over" ? styles.over : ""}`}
-          data-t={thin || hour.side ? hour.label : ""}
-          style={vars({ "--at": round(hour.at) })}
-        />
+      {hoursIn(piece, pile, over).map((hour) => (
+        <span key={hour.label} className={styles.hour} data-t={hour.said ? hour.label : ""} style={vars({ "--at": round(hour.at) })} />
       ))}
+      <span className={`${styles.mark} ${says}`} data-t={slip} />
     </a>
   );
 }
@@ -236,30 +280,32 @@ function Boards({ shelf }: { shelf: ReturnType<typeof layOut> }) {
     <div className={styles.boards} aria-hidden="true">
       {shelf.rows.map((row, i) => {
         const end = i === shelf.rows.length - 1;
+        const untimed = shelf.pieces.filter((p) => p.row === i && p.minutes === null);
         const total = sayTotal(shelf.total);
-        const words = total.length * 10 + 14;
-        // the figures stay one size as the shelf is drawn smaller, so they want more of it than they take here
-        const label = (tick: { x: number; label: string }) => (tick.x + tick.label.length * 11 + 8 < clear ? tick.label : "");
-        // the total goes after the last piece, or if the shelf is full, under it, and any hour it would run into goes unsaid
+        const words = total.length * 7.5 + 12;
+        // the total goes after the last piece, or if the shelf is full, under the end of it
         const outside = shelf.measure - row.long >= words;
-        const clear = end ? row.long - (outside ? 0 : words) : Infinity;
+        const clear = end && shelf.total ? row.long - (outside ? 0 : words) : shelf.measure + 8;
         return (
           <div key={i} className={styles.board} style={vars({ "--row": i, "--board": round(row.down), "--titles": round(row.titles) })}>
-            {row.ticks
-              .filter((tick) => tick.x < clear)
-              .map((tick) => (
+            {/* every division is there, always. it is only a figure that is left off, where the total would run into it, or it into the margin */}
+            {row.ticks.map((tick) => {
+              const ends = tick.x + tick.label.length * 7.5 + 14;
+              const said = tick.label && ends < clear && !untimed.some((p) => p.x + p.thick > tick.x && p.x < ends);
+              // the figures stay one size as the shelf is drawn smaller, down to six tenths of what it is here
+              const tight = end && tick.x + (ends - tick.x) * 1.7 > row.long - (outside ? 0 : words * 1.7);
+              return (
                 <span
-                  key={tick.label}
-                  className={styles.tick}
-                  data-t={label(tick)}
+                  key={tick.x}
+                  className={`${styles.tick} ${said ? (tight ? styles.tight : "") : tick.label && tick.x < clear ? styles.unsaid : styles.small}`}
+                  data-t={said ? tick.label : ""}
                   style={vars({ "--x": round(tick.x) })}
                 />
-              ))}
-            {shelf.pieces
-              .filter((p) => p.row === i && p.minutes === null)
-              .map((p) => (
-                <span key={p.id} className={styles.unmeasured} style={vars({ "--x": round(p.x), "--t": round(p.thick) })} />
-              ))}
+              );
+            })}
+            {untimed.map((p) => (
+              <span key={p.id} className={styles.unmeasured} style={vars({ "--x": round(p.x), "--t": round(p.thick) })} />
+            ))}
             {end && shelf.total ? (
               <span
                 className={`${styles.end} ${outside ? styles.outside : ""}`}

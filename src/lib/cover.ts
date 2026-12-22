@@ -1,5 +1,5 @@
 import { motifFor, type Motif } from "./figure";
-import { isCovered, letter, linesIn, typeset, type Lettering } from "./lettering";
+import { depthOf, isCovered, letter, linesIn, typeset, type Lettering } from "./lettering";
 import type { Drawn } from "./spine";
 
 /*
@@ -35,6 +35,7 @@ export type Dress = {
     /** null when it will not fit as lettering: it is set as text then, and wraps */
     readonly set: Lettering | null;
     readonly size: number;
+    /** what each line takes, one with another: they are not all of a size, and the picture starts where so many of these end */
     readonly leading: number;
     readonly rise: number;
   };
@@ -74,7 +75,7 @@ export function dress(piece: Drawn, { high, photo }: { high: number; photo: bool
     : null;
   const whole = set && !set.cut && set.lines.map((l) => l.text).join(" ") === said.replace(/\s+/g, " ").trim() ? set : null;
   const smaller = said.length <= 60 ? 6.4 : said.length <= 120 ? 5.2 : 4.4;
-  const title = over + (whole ? (whole.lines.length * whole.leading - whole.rise) * whole.size : linesIn(said, inside / smaller, "spine") * smaller * 1.02);
+  const title = over + (whole ? depthOf(whole) * whole.size : linesIn(said, inside / smaller, "spine") * smaller * 1.02);
 
   // the picture is not cut down for a long why: the why comes down a size
   const room = high - foot - title - least;
@@ -84,7 +85,7 @@ export function dress(piece: Drawn, { high, photo }: { high: number; photo: bool
     side,
     inside,
     foot,
-    title: { said, set: whole, size: whole?.size ?? smaller, leading: whole?.leading ?? 1.02, rise: whole?.rise ?? 0.08 },
+    title: { said, set: whole, size: whole?.size ?? smaller, leading: whole ? (depthOf(whole) + whole.rise) / whole.lines.length : 1.02, rise: whole?.rise ?? 0.08 },
     why: size,
     least,
     field: Math.max(least, Math.round(high - foot - title - deep(size))),

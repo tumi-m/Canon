@@ -40,12 +40,16 @@
   --stone: #4d6759;
   --night: #14201b;
   --night-worn: #2a3b32;
+  /* bookcloth, not the dark: the two part company when the lamp comes on */
+  --black: #14201b;
   --press: #14201b;
   --press-soft: #3d4f45;
   --red: #c2261b;
   --red-deep: #a31b14;
-  --red-sun: #c52a1e;
   --red-soft: #efc9bd;
+
+  /* under every board is the page, with what is said about what is on it: paper by day, and the part of the wall the lamp does not reach */
+  --page: #f1ead8;
 
   /* the band, by what the piece did to you: changed me is --red */
   --band-great: #fcf6e7;
@@ -102,12 +106,14 @@
     --line: #6d8574;
     --focus: #6fe8a9;
 
+    --page: #101c16;
     --card: #f3e4c3;
     --card-worn: #dccba4;
     --wrap: #b8925d;
     --stone: #516c5b;
     --night: #0b120e;
     --night-worn: #1d2a23;
+    --black: #2b3f35;
     --red: #c4271b;
     --band-great: #fbeccb;
     --band-solid: #c3cfb4;

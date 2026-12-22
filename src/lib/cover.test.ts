@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { getCanon } from "./canon";
 import { balanced, dress, ROUND, WHY_LEADING } from "./cover";
+import { seats } from "./lettering";
 import type { Entry } from "./schema";
 import { draw } from "./spine";
 
@@ -36,6 +37,16 @@ describe("dress", () => {
           expect(cut.why, said).toBeGreaterThanOrEqual(5.5);
           expect(cut.title.set?.cut ?? false, said).toBe(false);
         }
+  });
+
+  it("says where a title ends, whatever sizes its lines are: the room starts the picture there", () => {
+    for (const entry of entries) {
+      const { title } = dress(draw(entry), { high: 125, photo: true });
+      if (!title.set) continue;
+      const { at, high } = seats(title.set);
+      expect(title.set.lines.length * title.leading, entry.work.title).toBeCloseTo(high, 6);
+      expect(high).toBeGreaterThan(at.at(-1)!);
+    }
   });
 
   it("fits everything on for the canon it was drawn for", () => {
