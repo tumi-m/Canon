@@ -1,4 +1,12 @@
 import * as THREE from "three";
+import { balanced, dress, ROUND, WHY_LEADING } from "@/lib/cover";
+import { figure } from "@/lib/figure";
+import { INK, isCovered, typeset } from "@/lib/lettering";
+import { lengthOf, outlineOf, outlinesOf } from "@/lib/outline";
+import { formatMinutes } from "@/lib/runtime";
+import { KIND_LABEL, WEIGHT_LABEL } from "@/lib/schema";
+import type { Drawn } from "@/lib/spine";
+import { boardOf, clothOf } from "../cloth";
 
 /**
  * Things with writing or a picture on them, drawn at runtime.
@@ -149,57 +157,213 @@ export function stillTexture(image: HTMLImageElement): THREE.Texture {
   return printed(ctx);
 }
 
+/* ---------- the front of a case ----------
+   The same sleeve as on the page and in your hands, printed: lib/cover.ts
+   says where everything goes and cloth.module.css what it is printed in. The
+   band is a strip of paper with the case inside it, so the room is told where
+   on the front it goes and builds it. */
+
+const DYES = ["front", "front-let", "second", "dark", "light", "band", "band-let", "edge"] as const;
+export type Dyes = Readonly<Record<(typeof DYES)[number], string>>;
+
+/** What css makes of a colour, as numbers from 0 to 255: it answers in one of two ways. */
+const numbersIn = (css: string): [number, number, number] => {
+  const [r = 0, g = 0, b = 0] = (css.match(/[\d.]+/g) ?? []).map(Number);
+  return css.startsWith("color(") ? [r * 255, g * 255, b * 255] : [r, g, b];
+};
+const rgb = ([r, g, b]: readonly [number, number, number]) => `rgb(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)})`;
+
+/** The stylesheet's own answer, so that a case is never a different red from its spine. */
+function dyesOf(piece: Drawn): Dyes {
+  const swatch = document.createElement("i");
+  swatch.className = `${clothOf(piece)} ${boardOf(piece) ?? ""}`;
+  document.body.append(swatch);
+  const read = getComputedStyle(swatch);
+  const dyes = DYES.map((name) => {
+    swatch.style.color = `var(--${name})`;
+    return [name, rgb(numbersIn(read.color))];
+  });
+  swatch.remove();
+  return Object.fromEntries(dyes) as Dyes;
+}
+
+/** Their picture, in the sleeve's own two inks, as dots: what .photo does in Cover.module.css. */
+function halftone(image: HTMLImageElement, w: number, h: number, dot: number, dark: string, light: string): HTMLCanvasElement {
+  const ctx = surface(w, h);
+  ctx.imageSmoothingQuality = "high";
+  // youtube's small ones are 4:3, with an eighth of black over and under the picture
+  const barred = Math.abs(image.width / image.height - 4 / 3) < 0.02;
+  const wide = Math.max(w, (h * 16) / 9);
+  const lost = ((wide * 9) / 16 - h) * 0.12;
+  if (barred) ctx.drawImage(image, (w - wide) / 2, (wide * -3) / 32 - lost, wide, (wide * 3) / 4);
+  else ctx.drawImage(image, (w - wide) / 2, -lost, wide, (wide * 9) / 16);
+  const print = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
+  const { data, width, height } = print;
+  const [a, b] = [numbersIn(dark), numbersIn(light)];
+  const reach = dot * 0.481;
+  const spot = (x: number, y: number) =>
+    Math.min(1, Math.hypot((((x % dot) + dot) % dot) - dot / 2, (((y % dot) + dot) % dot) - dot / 2) / reach);
+  for (let y = 0, i = 0; y < height; y++)
+    for (let x = 0; x < width; x++, i += 4) {
+      const grey = (data[i]! * 0.2126 + data[i + 1]! * 0.7152 + data[i + 2]! * 0.0722) / 255;
+      const tone = ((grey - 0.5) * 1.2 + 0.5) * 1.06;
+      const screen = spot(x, y) * spot(x + dot / 2, y + dot / 2);
+      // softer than on the page: up there it is looked at square on, and here at every angle
+      const ink = Math.min(1, Math.max(0, ((tone + screen) / 2 - 0.5) * 4.4 + 0.5));
+      for (let c = 0; c < 3; c++) data[i + c] = a[c]! + (b[c]! - a[c]!) * ink;
+    }
+  ctx.putImageData(print, 0, 0);
+  return ctx.canvas;
+}
+
+/** Off a shelf and on to it a few hundred times: the board shows through along the edges and at the corners. */
+function handled(ctx: CanvasRenderingContext2D, w: number, h: number, colour: string, seed: number) {
+  const r = rand(seed);
+  ctx.save();
+  ctx.fillStyle = colour;
+  ctx.strokeStyle = colour;
+  ctx.lineCap = "round";
+  for (let i = 0; i < 120; i++) {
+    const [across, near] = [i % 4 < 2, i % 2 === 0];
+    const [long, deep] = [across ? w : h, across ? h : w];
+    const at = r() * long;
+    const run = 1 + r() ** 3 * 22;
+    const from = r() ** 2 * 1.8;
+    const side = near ? from : deep - from;
+    ctx.globalAlpha = 0.06 + r() * 0.2;
+    ctx.lineWidth = 0.5 + r() * 0.9;
+    ctx.beginPath();
+    ctx.moveTo(across ? at : side, across ? side : at);
+    ctx.lineTo(across ? at + run : side + r() - 0.5, across ? side + r() - 0.5 : at + run);
+    ctx.stroke();
+  }
+  for (const [x, y] of [[0, 0], [w, 0], [0, h], [w, h]] as const) {
+    ctx.globalAlpha = 0.25 + r() * 0.35;
+    ctx.beginPath();
+    ctx.arc(x, y, 2 + r() * 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+export type Printed = {
+  readonly dyes: Dyes;
+  /** where the band goes round it, as shares of the way down */
+  readonly band: { readonly from: number; readonly to: number };
+  paint(image?: HTMLImageElement): THREE.Texture;
+};
+
 /**
- * The front of a case: the artwork tipped on to cloth, the title under it, and
- * where it plays and how long it takes along the foot. Until the artwork
- * arrives, or if there is none, the title has the whole cover.
+ * `high` is how tall the case is in hundredths of its width, and `fine` how
+ * many pixels to print it with: 1 is enough from across the room, not in the
+ * hand. Until the artwork arrives, or if there is none, its figure is the
+ * cover.
  */
-export function coverTexture(opts: {
-  title: string;
-  runtime: string;
-  provider: string;
-  weight: 1 | 2 | 3;
-  image?: HTMLImageElement | undefined;
-  /** how many pixels to draw it with: 1 is enough from across the room, not in the hand */
-  fine?: number;
-}): THREE.Texture {
-  const { title, runtime, provider, weight, image, fine } = opts;
-  const [w, h] = [400, 512];
-  const ctx = surface(w, h, fine);
-  const cloth = clothFor(weight);
-  ctx.fillStyle = cloth.field;
-  ctx.fillRect(0, 0, w, h);
-  const top = image ? 292 : 0;
-  if (image) plate(ctx, image, 0, 0, w, top);
-  else {
-    // blocked in the cloth: a double rule, the way a plain binding is
-    ctx.strokeStyle = cloth.quiet;
-    ctx.lineWidth = 3;
-    ctx.strokeRect(20, 20, w - 40, h - 92);
-    ctx.lineWidth = 1;
-    ctx.strokeRect(27, 27, w - 54, h - 106);
-  }
-  const room = { x: image ? 22 : 44, w: image ? w - 44 : w - 88, y: top + 18, h: (image ? 454 : 408) - top - 26 };
-  ctx.textBaseline = "alphabetic";
-  let size = image ? 52 : 64;
-  let lines: string[] = [];
-  for (; size > 20; size -= 2) {
-    ctx.font = type("spine", 750, size);
-    lines = wrapped(ctx, title, room.w);
-    if (lines.length * size * 0.98 <= room.h && lines.every((l) => ctx.measureText(l).width <= room.w)) break;
-  }
-  ctx.fillStyle = cloth.ink;
-  const y0 = image ? room.y : 40;
-  lines.forEach((l, i) => ctx.fillText(l, room.x, y0 + size * (0.8 + i * 0.98)));
-  // the foot
-  ctx.fillStyle = cloth.quiet;
-  ctx.fillRect(22, h - 50, w - 44, 1.5);
-  ctx.font = type("mono", 500, 17);
-  ctx.fillText(provider.toLowerCase().slice(0, 22), 22, h - 22);
-  ctx.textAlign = "right";
-  ctx.fillText(runtime, w - 22, h - 22);
-  tooth(ctx, 9, 7);
-  return printed(ctx);
+export function printCover(piece: Drawn, { high, photo, draft, fine = 1 }: { high: number; photo: boolean; draft: boolean; fine?: number }): Printed {
+  const { entry, film, minutes, weight, seed } = piece;
+  const dyes = dyesOf(piece);
+  const cut = dress(piece, { high, photo });
+  const { side, inside, title } = cut;
+  const [w, h] = [400, 4 * high];
+
+  const why = typeset(entry.why);
+  const serif = isCovered(why);
+  const pen = surface(8, 8);
+  pen.font = type("serif", 690, cut.why);
+  const lines = balanced(
+    why,
+    (line) => (serif ? lengthOf(line, { face: "serif", size: cut.why }) : pen.measureText(line).width),
+    inside,
+  );
+  const bandTo = high - (film ? 14.4 : 10);
+  const bandFrom = bandTo - (lines.length * cut.why * WHY_LEADING + ROUND);
+  const artFrom = (film ? 15 : 11) + (title.set ? (title.set.lines.length * title.leading - title.rise) * title.size : 0);
+
+  return {
+    dyes,
+    band: { from: bandFrom / high, to: bandTo / high },
+    paint(image) {
+      const ctx = surface(w, h, fine);
+      // everything from here on is in hundredths of the width
+      ctx.scale(4, 4);
+      ctx.fillStyle = dyes.front;
+      ctx.fillRect(0, 0, 100, high);
+
+      // the title, as the page letters it
+      ctx.fillStyle = dyes["front-let"];
+      const over = film ? 10.4 : 6.4;
+      let art = artFrom;
+      if (title.set) ctx.fill(new Path2D(outlinesOf(title.set, { x: side, top: over - title.rise * title.size })));
+      else {
+        ctx.font = type("spine", 760, title.size);
+        const set = wrapped(ctx, title.said, inside);
+        set.forEach((line, i) => ctx.fillText(line, side, over + title.size * (0.8 + i * title.leading), inside));
+        art += set.length * title.size * title.leading;
+      }
+
+      // the picture
+      const deep = bandFrom - art;
+      if (image && deep > 1) {
+        const px = 4 * fine;
+        ctx.drawImage(halftone(image, 100 * px, Math.ceil(deep * px), 1.5 * px, dyes.dark, dyes.light), 0, art, 100, deep);
+      } else if (deep > 8) {
+        const { marks } = figure(piece, cut.motif, { width: inside, height: deep - 6 });
+        ctx.save();
+        ctx.translate(side, art);
+        for (const mark of marks) {
+          ctx.fillStyle = mark.ink ? dyes.second : dyes["front-let"];
+          ctx.fill(new Path2D(mark.d), "evenodd");
+        }
+        ctx.restore();
+      }
+
+      // the foot: how long it is and what it is, and what it did
+      ctx.fillStyle = dyes["front-let"];
+      ctx.font = type("mono", 500, 3);
+      const foot = bandTo + (film ? 5.4 : 6);
+      ctx.fillText(`${minutes === null ? "nobody has timed it" : formatMinutes(minutes)}, ${KIND_LABEL[entry.work.kind]}`, side, foot);
+      ctx.textAlign = "right";
+      // a draft says so on its own cover, so it is never mistaken for the canon
+      ctx.fillText(draft ? "a draft" : WEIGHT_LABEL[weight], 100 - side, foot);
+      ctx.textAlign = "left";
+      if (film) {
+        ctx.strokeStyle = dyes["front-let"];
+        ctx.lineWidth = 0.3;
+        ctx.strokeRect(3.6, 3.6, 92.8, high - 7.2);
+        ctx.lineWidth = 0.7;
+        ctx.strokeRect(5.1, 5.1, 89.8, high - 10.2);
+      }
+      ctx.save();
+      ctx.scale(0.25, 0.25);
+      handled(ctx, w, h, dyes["front-let"], seed);
+      ctx.restore();
+
+      // the band, and the dark it keeps just under it
+      const shade = ctx.createLinearGradient(0, bandTo, 0, bandTo + 1.6);
+      shade.addColorStop(0, "rgba(0, 0, 0, 0.45)");
+      shade.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = shade;
+      ctx.fillRect(0, bandTo, 100, 1.6);
+      ctx.fillStyle = dyes.band;
+      ctx.fillRect(0, bandFrom, 100, bandTo - bandFrom);
+      ctx.fillStyle = dyes["band-let"];
+      const first = bandFrom + 3.8 + cut.why * (WHY_LEADING / 2 + INK.serif.seat);
+      if (serif)
+        ctx.fill(
+          new Path2D(
+            lines
+              .map((line, i) => outlineOf(line, { face: "serif", size: cut.why, x: side, y: first + i * cut.why * WHY_LEADING }))
+              .join(""),
+          ),
+        );
+      else {
+        ctx.font = type("serif", 690, cut.why);
+        lines.forEach((line, i) => ctx.fillText(line, side, first + i * cut.why * WHY_LEADING, inside));
+      }
+      tooth(ctx, 9, seed);
+      return printed(ctx);
+    },
+  };
 }
 
 /** The name on a shelf, and that you can add to it: enamel on steel, the kind screwed to a drawer. */
@@ -254,30 +418,25 @@ export function plaqueTexture(): THREE.Texture {
 }
 
 /**
- * A framed picture: the piece's artwork, landscape, the way a video is — or
- * its title, blocked on the cloth it is bound in, until the artwork arrives.
+ * A framed picture: the piece's artwork as a screen print, in the two inks its
+ * sleeve is printed in — or its title, on the same stock, until the artwork
+ * arrives.
  */
-export function pictureTexture(opts: {
-  title: string;
-  weight: 1 | 2 | 3;
-  aspect: number;
-  image?: HTMLImageElement | undefined;
-  fine?: number;
-}): THREE.Texture {
-  const { title, weight, aspect, image, fine } = opts;
+export function pictureTexture(piece: Drawn, { aspect, image, fine = 1 }: { aspect: number; image?: HTMLImageElement | undefined; fine?: number }): THREE.Texture {
+  const dyes = dyesOf(piece);
   const [w, h] = [Math.round(480 * Math.sqrt(aspect * 1.2)), Math.round(480 / Math.sqrt(aspect / 1.2))];
   const ctx = surface(w, h, fine);
-  if (image) plate(ctx, image, 0, 0, w, h);
+  if (image) ctx.drawImage(halftone(image, w * fine, h * fine, 5 * fine, dyes.dark, dyes.light), 0, 0, w, h);
   else {
-    const cloth = clothFor(weight);
-    ctx.fillStyle = cloth.field;
+    ctx.fillStyle = dyes.front;
     ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = cloth.ink;
+    ctx.fillStyle = dyes["front-let"];
+    const said = typeset(piece.entry.work.title);
     let size = 76;
     let lines: string[] = [];
     for (; size > 24; size -= 2) {
       ctx.font = type("spine", 750, size);
-      lines = wrapped(ctx, title, w - 72);
+      lines = wrapped(ctx, said, w - 72);
       if (lines.length * size < h - 80 && lines.every((l) => ctx.measureText(l).width <= w - 72)) break;
     }
     lines.forEach((l, i) => ctx.fillText(l, 36, 40 + size * (0.8 + i)));

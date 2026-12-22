@@ -769,6 +769,9 @@ export function nearestUnit(units: readonly Unit[], cam: Camera): Unit | undefin
 /** Where you are standing and which way you are looking, in degrees. */
 export type Pose = { x: number; z: number; yaw: number; pitch: number };
 
+/** As far back as you are ever stood to look at something you might want to take. */
+const ARM = 830;
+
 /**
  * Where to stand to take in a whole shelf, and which way to face it.
  *
@@ -796,7 +799,11 @@ export function viewpointFor(
   const tanH = tanV * aspect;
   // room to spare: the hud takes a strip off the top and bottom of the view
   const margin = 1.38;
-  const fit = Math.max(unit.width / 2 / tanH, unit.height / 2 / tanV) * margin;
+  /* But never out of reach of it. A phone held upright would have to stand at
+     the far wall to fit a bookcase in, and there, picking a shelf from the list
+     took you nowhere and left you nothing to take: closer, it is three cases
+     and a thumb to look along the rest. */
+  const fit = Math.min(ARM, Math.max(unit.width / 2 / tanH, unit.height / 2 / tanV) * margin);
   // a crate is shallow and you look down into it; a bookcase is deep
   const back = fit + (unit.furniture === "crate" ? 40 : 75);
   const spot = (out: number) => [unit.fx + Math.sin(theta) * out, unit.fz + Math.cos(theta) * out] as const;

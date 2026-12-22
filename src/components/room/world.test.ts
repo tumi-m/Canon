@@ -203,6 +203,17 @@ describe("viewpointFor", () => {
     expect(from(tall)).toBeGreaterThan(from(wide) * 1.5);
   });
 
+  it("never stands you out of reach of what you came for, however narrow the screen", () => {
+    // the reticle takes hold of things up to 1500 away; these want to be well inside that
+    for (const venue of VENUES) {
+      const there = buildWorld(entries, venue.shelves, venue.furnished, venue.standing);
+      for (const unit of there.units) {
+        const at = viewpointFor(unit, there, 320 / 700);
+        expect(Math.hypot(unit.fx - at.x, unit.fz - at.z), `${venue.id}: ${unit.label}`).toBeLessThan(1250);
+      }
+    }
+  });
+
   it("puts the back bookcase straight ahead of the door", () => {
     const back = world.units[0]!;
     expect(viewpointFor(back, world).yaw).toBeCloseTo(0, 6);

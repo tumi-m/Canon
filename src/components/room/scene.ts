@@ -5,7 +5,9 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { FullScreenQuad, Pass } from "three/examples/jsm/postprocessing/Pass.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { isDraft } from "@/lib/drafts";
 import type { Entry } from "@/lib/schema";
+import { draw as spineOf } from "@/lib/spine";
 import { channelsFrom, MISSING, posterForEntry, thumbnailForEntry } from "@/lib/youtube";
 import { G, GAP, hash, SET, type Accepts, type Unit, type World } from "./world";
 import type { Palette, Venue } from "./venues";
@@ -14,8 +16,9 @@ import {
   signTexture,
   cardTexture,
   clothFor,
-  coverTexture,
   pictureTexture,
+  printCover,
+  type Printed,
   disposeTextures,
   plaqueTexture,
   rugTexture,
@@ -158,6 +161,49 @@ function fronted(
   face.castShadow = false;
   box.add(face);
   return { box, face };
+}
+
+/** Printed stock gives back rather less light than its colour on a screen: a lit cream is cream and not a lamp. */
+const STOCK = new THREE.Color().setScalar(0.72);
+
+/** a colour as the page writes it, painted on every corner of a shape */
+function dyed(geometry: THREE.BufferGeometry, colour: string): THREE.BufferGeometry {
+  const { r, g, b } = new THREE.Color(colour);
+  const count = geometry.getAttribute("position").count;
+  geometry.setAttribute("color", new THREE.BufferAttribute(new Float32Array(Array.from({ length: count * 3 }, (_, i) => [r, g, b][i % 3]!)), 3));
+  return geometry;
+}
+
+/**
+ * A case with its band on. The band is a strip of paper with the case inside
+ * it: it stands a little proud of the front, laps over both sides, and has an
+ * edge that catches the light. Both fronts are cut from the one print.
+ */
+function banded(width: number, height: number, depth: number, { dyes, band }: Printed, sides: THREE.Material, front: THREE.Material): THREE.Mesh {
+  const PAPER = 0.9;
+  const [w, h] = [width - 1.6, height - 1.6];
+  const from = h / 2 - band.from * h;
+  const to = h / 2 - band.to * h;
+  const box = put(
+    mergeGeometries([
+      dyed(slab(width, height, depth, { ease: 1.4 }), dyes.edge),
+      dyed(slab(width + PAPER * 2, from - to, depth + PAPER * 2, { ease: 0.4 }).translate(0, (from + to) / 2, 0), dyes.band),
+    ]),
+    sides,
+  );
+  const strip = new THREE.PlaneGeometry(width + PAPER, from - to - 0.5);
+  const uv = strip.getAttribute("uv");
+  for (let i = 0; i < uv.count; i++) uv.setY(i, uv.getY(i) > 0.5 ? 1 - band.from : 1 - band.to);
+  const face = put(
+    mergeGeometries([
+      new THREE.PlaneGeometry(w, h).translate(0, 0, depth / 2 + 0.2),
+      strip.translate(0, (from + to) / 2, depth / 2 + PAPER + 0.2),
+    ]),
+    front,
+  );
+  face.castShadow = false;
+  box.add(face);
+  return box;
 }
 
 /** How deep the carcass is. A crate is a shallow box you flip through. */
@@ -423,7 +469,6 @@ export function buildStage(
   world: World,
   venue: Venue,
   entries: readonly Entry[],
-  providerFor: (entry: Entry) => string,
   /** prefers-reduced-motion: nothing moves unless you move it */
   still = false,
   /** the scanned furniture and photographed surfaces, if they have arrived */
@@ -618,10 +663,8 @@ export function buildStage(
   const targets: THREE.Object3D[] = [];
   /** cases and framed pictures → the artwork we would like on each, once it arrives */
   const pending: { material: THREE.MeshStandardMaterial; entry: Entry; paint(image?: HTMLImageElement): THREE.Texture }[] = [];
-  // a case's five sides are the cloth it is bound in
-  const binding = ([1, 2, 3] as const).map((weight) =>
-    keep(finished(scans, "linen", { colour: clothFor(weight).field, rough: 1.1 })),
-  );
+  // a case's five sides are the cloth it is bound in, whichever that is
+  const binding = keep(finished(scans, "linen", { colour: "#ffffff", rough: 1.1, extra: { vertexColors: true } }));
 
   /* A cover is printed cloth: the picture is the page's, the weave under it is
      the binding's, at the size a weave is. */
@@ -648,7 +691,7 @@ export function buildStage(
        stands up out of it, like a card pushed in among the records. */
     const crate = unit.furniture === "crate";
     const signW = Math.min(unit.width - 30, crate ? 300 : 480);
-    const signFace = keep(new THREE.MeshPhysicalMaterial({ map: keep(signTexture(unit.label)), roughness: 0.5, clearcoat: 1, clearcoatRoughness: 0.15 }));
+    const signFace = keep(new THREE.MeshPhysicalMaterial({ map: keep(signTexture(unit.label)), color: STOCK, roughness: 0.5, clearcoat: 1, clearcoatRoughness: 0.15 }));
     const { box: sign } = fronted(signW, signW * (150 / 1024), 7, metal, signFace, 0.8);
     const signDepth = depthOf(unit) / 2;
     sign.position.set(0, crate ? unit.height / 2 + 24 : -unit.height / 2 - 56, crate ? signDepth - 6 : signDepth + PLINTH - 4);
@@ -664,23 +707,25 @@ export function buildStage(
     targets.push(sign);
 
     const slot = unit.slot;
-    /* A case fills its slot *and* its gap, so neighbours touch. Anything less
-       leaves a seam you can stand square in front of and aim straight through
-       — the reticle is a real ray, and a real ray goes between two objects
-       that do not meet. Height keeps a few units back for the shelf board. */
+    /* A case all but fills its slot and its gap, less the width of a line of
+       dark between it and the next. What you can aim at fills them both: the
+       reticle is a real ray, and a real ray goes between two things that do
+       not meet. Height keeps a few units back for the shelf board. */
     // a case on the coffee table is its own size, not the size of a grid slot
-    const size = unit.furniture === "table" ? { w: 80, h: 104 } : { w: slot.w + GAP, h: slot.h - 10 };
+    const size = unit.furniture === "table" ? { w: 80, h: 104 } : { w: slot.w + GAP - 3.4, h: slot.h - 10 };
     for (const sleeve of unit.sleeves) {
       const entry = entries[sleeve.entry];
       if (!entry) continue;
-      const paint = (image?: HTMLImageElement) =>
-        coverTexture({ title: entry.work.title, runtime: entry.work.runtime, provider: providerFor(entry), weight: entry.weight, image, fine });
+      const print = printCover(spineOf(entry), {
+        high: (100 * size.h) / size.w,
+        photo: !!thumbnailForEntry(entry),
+        draft: isDraft(entry),
+        fine,
+      });
       const cover = keep(
-        new THREE.MeshStandardMaterial({ map: paint(), roughness: 0.62, normalMap: weaveAt(size.w, size.h), normalScale: new THREE.Vector2(0.7, 0.7) }),
+        new THREE.MeshStandardMaterial({ map: print.paint(), color: STOCK, roughness: 0.62, normalMap: weaveAt(size.w, size.h), normalScale: new THREE.Vector2(0.35, 0.35) }),
       );
-
-      // a case has a front, and five sides that are not the front
-      const { box: mesh } = fronted(size.w, size.h, 22, binding[entry.weight - 1]!, cover);
+      const mesh = banded(size.w, size.h, 22, print, binding, cover);
       // local offsets inside the unit, from the same numbers world.ts reports
       /* Stood in its carcass, not in front of it: a case is 22 deep, so its
          front proudmost face sits just inside the mouth of whatever holds it.
@@ -696,7 +741,13 @@ export function buildStage(
         mesh.rotation.z = turn;
         mesh.userData["lift"] = 16;
       } else {
-        mesh.position.set(sleeve.left + slot.w / 2 - unit.width / 2, up(sleeve.y - unit.fy) - 1, stand);
+        // put back by hand: none of them is quite in line, or quite square
+        const [a, b, c] = [hash(`${sleeve.key} in`), hash(`${sleeve.key} turn`), hash(`${sleeve.key} lean`)].map((n) => (n % 101) / 50 - 1) as [number, number, number];
+        mesh.position.set(sleeve.left + slot.w / 2 - unit.width / 2, up(sleeve.y - unit.fy) - 1, stand + a * 3);
+        mesh.rotation.set(-0.006 + c * 0.01, b * 0.018, c * 0.0035);
+        const reach = new THREE.Mesh(new THREE.PlaneGeometry(slot.w + GAP, slot.h), cover);
+        reach.visible = false;
+        mesh.add(reach);
       }
       mesh.userData["hit"] = {
         kind: "sleeve",
@@ -708,7 +759,7 @@ export function buildStage(
       mesh.userData["rest"] = mesh.position.z;
       group.add(mesh);
       targets.push(mesh);
-      pending.push({ material: cover, entry, paint });
+      pending.push({ material: cover, entry, paint: print.paint });
     }
   }
 
@@ -889,9 +940,9 @@ export function buildStage(
       }
       if (mat) group.add(put(new THREE.PlaneGeometry(w + mat * 2, h + mat * 2), mount, 0, 0, 3.2));
     }
-    const paint = (image?: HTMLImageElement) => pictureTexture({ title: entry.work.title, weight: entry.weight, aspect: w / h, image, fine });
+    const paint = (image?: HTMLImageElement) => pictureTexture(spineOf(entry), { aspect: w / h, image, fine });
     // behind glass
-    const picture = keep(new THREE.MeshPhysicalMaterial({ map: paint(), roughness: 0.7, clearcoat: 0.7, clearcoatRoughness: 0.04 }));
+    const picture = keep(new THREE.MeshPhysicalMaterial({ map: paint(), color: STOCK, roughness: 0.7, clearcoat: 0.7, clearcoatRoughness: 0.04 }));
     const face = put(new THREE.PlaneGeometry(w, h), picture, 0, 0, hung ? 6 : 3.8);
     face.castShadow = false;
     face.userData["hit"] = {

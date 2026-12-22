@@ -230,13 +230,12 @@
 .reach {
   display: flex;
   align-items: flex-end;
-  justify-content: center;
   gap: 16px;
   padding: 0 20px 18px;
 }
 
-/* a card in front of it, in the paper of the band that is round it.
-   set low, clear of the very thing it is naming */
+/* a card for it, in the paper of the band that is round it. in the corner:
+   in the middle it lay on the name of the shelf it was talking about */
 .aimLabel {
   max-width: min(460px, 100%);
   padding: 13px 18px 12px;
@@ -516,21 +515,21 @@
   height: 36%;
   translate: -50% -50%;
 }
-.curtainName,
-.curtainNote {
+.curtainWords {
   position: absolute;
-  inset-inline: 24px;
+  inset: 63% 24px auto;
 }
 .curtainName {
-  top: 63%;
-  font: 780 clamp(30px, 5.4vh + 1vw, 64px) / 1 var(--spine);
+  display: block;
+  font: 780 clamp(30px, 4.6vh + 1.2vw, 64px) / 1 var(--spine);
   font-stretch: 88%;
   letter-spacing: -0.01em;
+  text-wrap: balance;
 }
 .curtainNote {
-  top: calc(64.5% + clamp(30px, 5.4vh + 1vw, 64px));
+  display: block;
   max-width: 44ch;
-  margin-inline: auto;
+  margin: 16px auto 0;
   color: var(--phos-dim);
   font: 400 13px/1.55 var(--mono);
   text-wrap: balance;
@@ -542,8 +541,7 @@
 .curtainLift .curtainDoor {
   animation: nearer 1.25s cubic-bezier(0.62, 0, 0.3, 1) forwards;
 }
-.curtainLift .curtainName,
-.curtainLift .curtainNote {
+.curtainLift .curtainWords {
   animation: gone 0.3s ease-out forwards;
 }
 @keyframes walkIn {

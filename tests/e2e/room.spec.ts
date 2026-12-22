@@ -130,7 +130,9 @@ test.describe("the room", () => {
     await page.keyboard.press("e");
     const card = page.getByRole("dialog");
     await expect(card).toBeVisible();
-    await expect(card.getByText(/via JustWatch/)).toBeVisible();
+    // its why, on the band, and where to find it: neither is on the back of anything
+    await expect(card.locator("[data-part=why]")).toBeVisible();
+    await expect(card.getByRole("link", { name: /\S/ }).first()).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(card).toHaveCount(0);
   });
@@ -189,7 +191,7 @@ test.describe("walking to a place on the list", () => {
     // it used to stand you between the sofa and the table, held by both
     await openRoom(page);
     await page.getByRole("button", { name: /^the set/ }).click();
-    await expect(page.locator("[class*=aimLabel]")).toContainText("SIT DOWN AND WATCH", { timeout: 20_000 });
+    await expect(page.locator("[class*=aimLabel]")).toContainText("sit down and watch", { timeout: 20_000 });
     await page.keyboard.down("s");
     await page.keyboard.down("d");
     await expect(page.locator("[class*=now]")).not.toHaveText("the set", { timeout: 20_000 });
@@ -237,9 +239,9 @@ test.describe("the mouse", () => {
     await expect(page.locator("[class*=now]")).toHaveText("the ones that changed me", { timeout: 20_000 });
     const view = page.viewportSize()!;
     await page.mouse.move(view.width / 2, view.height / 2);
-    await expect(page.locator("[class*=aimLabel]")).toContainText("CLICK · TAKE IT OFF THE SHELF");
+    await expect(page.locator("[class*=aimLabel]")).toContainText("click take it off the shelf");
     await page.mouse.click(view.width / 2, view.height / 2);
-    await expect(page.getByRole("dialog").getByText(/via JustWatch/)).toBeVisible();
+    await expect(page.getByRole("dialog").locator("[data-part=why]")).toBeVisible();
   });
 
   test("a drag turns your head, and takes nothing", async ({ page }) => {
@@ -356,7 +358,7 @@ test.describe("watching and leaving", () => {
     await openRoom(page);
     const exit = page.getByRole("button", { name: "let yourself out" });
     await expect(exit).toBeFocused();
-    await expect(exit).toContainText("ESC");
+    await expect(exit).toContainText("esc");
     await exit.click();
     await expect(page.locator("[data-canon-room]")).toHaveCount(0);
   });
@@ -375,18 +377,18 @@ test.describe("ray tracing", () => {
     await page.keyboard.press("p");
     await expect(toggle).toHaveAttribute("aria-pressed", "true");
 
-    const print = page.locator("[class*=print]").first();
+    const print = page.locator("[data-canon-room] [class*=print]").first();
     await expect(print).toContainText("developing", { timeout: 120_000 });
     // the first step puts the raster frame back, and the print away
     await page.keyboard.down("w");
-    await expect(page.locator("[class*=print]")).toHaveCount(0, { timeout: 120_000 });
+    await expect(page.locator("[data-canon-room] [class*=print]")).toHaveCount(0, { timeout: 120_000 });
     await page.keyboard.up("w");
 
     // and switched off, standing still is only standing still
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-pressed", "false");
     await page.waitForTimeout(3000);
-    await expect(page.locator("[class*=print]")).toHaveCount(0);
+    await expect(page.locator("[data-canon-room] [class*=print]")).toHaveCount(0);
   });
 });
 
@@ -442,14 +444,33 @@ test.describe("on a touch screen", () => {
     expect(await underThumb()).toEqual([true, true, true]);
   });
 
-  test("a tap takes one thing, and what it opens stays as it was", async ({ page }) => {
+  test("a tap takes one thing, and what it opens stays open", async ({ page }) => {
     // the finger coming up opened the card, and the click after it turned the card over
     await openRoom(page);
-    await page.getByRole("button", { name: "the ones that changed me" }).click();
+    // on a phone the places are a list to choose from
+    await page.getByLabel("walk to").selectOption("the ones that changed me");
     await expect(page.locator("[class*=aimLabel]")).toBeVisible({ timeout: 20_000 });
     const view = page.viewportSize()!;
     await page.touchscreen.tap(view.width / 2, view.height / 2);
+    const card = page.getByRole("dialog");
+    await expect(card).toBeVisible();
+    // the tap that opened it is spent: it does not go on to put it back
+    await page.waitForTimeout(600);
+    await expect(card).toBeVisible();
+    await card.getByRole("button", { name: "put it back" }).tap();
+    await expect(card).toHaveCount(0);
+  });
+
+  test("the caption is a button, clear of the pad", async ({ page }) => {
+    // one thumb walks and the other takes: neither may land on what is the other's
+    await openRoom(page);
+    await page.getByLabel("walk to").selectOption("the ones that changed me");
+    const caption = page.locator("[class*=aimLabel]");
+    await expect(caption).toBeVisible({ timeout: 20_000 });
+    const [pad, label] = [await page.locator("[class*=stick]").boundingBox(), await caption.boundingBox()];
+    expect(label!.x).toBeGreaterThan(pad!.x + pad!.width);
+    expect(label!.x + label!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+    await caption.tap();
     await expect(page.getByRole("dialog")).toBeVisible();
-    await expect(page.locator("[class*=flipped]")).toHaveCount(0);
   });
 });

@@ -4,7 +4,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from "react-dom";
 import * as THREE from "three";
 import type { Entry, Region, Weight } from "@/lib/schema";
-import { offersFor } from "@/lib/availability";
 import { typeset } from "@/lib/lettering";
 import { draw, spanOf } from "@/lib/spine";
 import { channelLabel, channelsFrom, MISSING, posterFor, surf, thumbnailFor } from "@/lib/youtube";
@@ -280,13 +279,6 @@ function RoomScene({
     [channels],
   );
 
-  const providerFor = useCallback(
-    (entry: Entry) =>
-      // a draft says so on its own cover, so it is never mistaken for the canon
-      isDraft(entry) ? "draft · this device" : (offersFor(entry.work, region)?.[0]?.provider.name ?? "—"),
-    [region],
-  );
-
   const activate = useCallback(
     (hit: Hit | null) => {
       if (!hit) return;
@@ -371,7 +363,7 @@ function RoomScene({
     const mount = (scans: Scans, bounce: Float32Array | null, software: boolean): (() => void) => {
       let stage: Stage;
       try {
-        stage = buildStage(canvas, world, place, entries, providerFor, reduced.current, scans, bounce, software || touch.current);
+        stage = buildStage(canvas, world, place, entries, reduced.current, scans, bounce, software || touch.current);
       } catch {
         // the context was refused. the list is always there.
         setGl("failed");
@@ -755,7 +747,7 @@ function RoomScene({
       L.aim = null;
       setAimLabel(null);
     };
-  }, [world, place, entries, providerFor, attempt]);
+  }, [world, place, entries, attempt]);
 
   /* The big screen pauses the room; nothing you were holding stays held.
      Paused only when there is a screen to look at: a canon with nothing
@@ -1168,13 +1160,13 @@ function RoomScene({
             }}
           >
             <Door venue={place.id} className={styles.curtainDoor} />
-            <span className={styles.curtainName}>
-              {displayName}&apos;s {place.noun}
-            </span>
-            <span className={styles.curtainNote}>
-              {coarse
-                ? "the pad walks you about. drag the room to look round it, and tap what you want."
-                : "w a s d to walk, drag to look round, click what you want."}
+            <span className={styles.curtainWords}>
+              <span className={styles.curtainName}>{typeset(`${displayName}'s ${place.noun}`)}</span>
+              <span className={styles.curtainNote}>
+                {coarse
+                  ? "the pad walks you about. drag the room to look round it, and tap what you want."
+                  : "w a s d to walk, drag to look round, click what you want."}
+              </span>
             </span>
           </div>
         )}
