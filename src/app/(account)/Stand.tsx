@@ -26,7 +26,7 @@ export default function Stand({
       <div className={styles.beside}>
         <Name>{title}</Name>
         <div className={styles.about}>{about}</div>
-        <div className={styles.shelved}>{shelf ?? <span className={styles.place} aria-hidden="true" />}</div>
+        <div className={styles.shelved}>{shelf ?? <p className={styles.place}>yours goes here.</p>}</div>
       </div>
       <div className={styles.sleeve}>{children}</div>
     </div>

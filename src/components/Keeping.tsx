@@ -6,14 +6,12 @@ import { useEffect, useMemo, useOptimistic, useRef, useState, useTransition, typ
 import { edit, keep, moveIn, open as openTo, remove, reorder, type Outcome } from "@/app/[handle]/actions";
 import { dropDrafts, newLinkSchema, type Draft } from "@/lib/drafts";
 import { after, anchorOf, arriving, asKept, isPending, linkFrom, moved, movedIn, placeOf, returned, sayMoved, type Held } from "@/lib/keeping";
-import { addressIn } from "@/lib/links";
 import { inWords } from "@/lib/runtime";
-import { linkSchema } from "@/lib/schema";
 import type { Kept, Link } from "@/lib/shelf";
-import { AddLinkForm, keepDraft } from "./AddLink";
+import { AddLinkForm, keepDraft, usePasted } from "./AddLink";
 import type { Landing } from "./OwnShelf";
+import Slip, { type News } from "./Slip";
 import { KeepingContext, type Begun, type Keeping as Keep, type Refused } from "./useKeeping";
-import controls from "./controls.module.css";
 import styles from "./Keeping.module.css";
 
 /* It draws the shelves in the browser, so that a change shows the moment it is
@@ -34,18 +32,6 @@ async function answer<T>(asking: Promise<Outcome<T>>): Promise<Answer<T>> {
     return { ok: false, problem: offline ? "you seem to be offline." : DID_NOT, why: "lost" };
   }
 }
-
-type News = {
-  /** a new one every time, even if it says the same as the last */
-  key: number;
-  tone: "said" | "problem";
-  words: string;
-  /** what to do about it */
-  act?: { label: string; run: () => void };
-  signIn?: boolean;
-  /** the piece whose change did not save: once that is settled there is nothing left to say */
-  about?: string;
-};
 
 /**
  * The owner's side of a canon.
@@ -114,7 +100,7 @@ export default function Keeping({
       words: `${what} ${no.problem}`.trim(),
       ...(act ? { act } : {}),
       ...(about ? { about } : {}),
-      signIn: no.why === "signed out",
+      signIn: no.why === "signed out" ? `/signin?next=/${handle}` : undefined,
     });
   const begin = (from: Begun = {}) => setForm({ ...from, key: next() });
 
@@ -338,31 +324,16 @@ export default function Keeping({
     return () => window.removeEventListener("beforeunload", wait);
   }, [saving]);
 
-  /* The page says "paste a link", so pasting one anywhere on it does what it says. */
-  const beginNow = useRef(begin);
-  beginNow.current = begin;
-  useEffect(() => {
-    const onPaste = (e: ClipboardEvent) => {
-      const at = e.target instanceof Element ? e.target : null;
-      if (at?.closest("input, textarea, select, dialog, [contenteditable]") || document.querySelector("dialog[open], [data-canon-room]")) return;
-      const text = e.clipboardData?.getData("text") ?? "";
-      const url = addressIn(text);
-      // any link, and not only one that can be kept: the form says what is wrong with it. turned away here, pasting it did nothing and said nothing
-      if (/https?:\/\//i.test(text) && linkSchema.safeParse(url).success) beginNow.current({ link: { url } });
-    };
-    document.addEventListener("paste", onPaste);
-    return () => document.removeEventListener("paste", onPaste);
-  }, []);
+  usePasted(begin);
 
   const slip = orphan ? (
     <Slip
       key={orphan[0]}
       news={{ key: 0, tone: "problem", words: orphan[1].to.why ? `${orphan[1].problem} what you wrote was: “${orphan[1].to.why}”` : orphan[1].problem }}
-      handle={handle}
       onDone={() => forgive(orphan[0])}
     />
   ) : news ? (
-    <Slip key={news.key} news={news} handle={handle} onDone={() => setNews((now) => (now === news ? null : now))} />
+    <Slip key={news.key} news={news} onDone={() => setNews((now) => (now === news ? null : now))} />
   ) : null;
 
   return (
@@ -401,59 +372,4 @@ function isAway(besides: string): boolean {
   if (document.querySelector("dialog[open], [data-canon-room]")) return true;
   const box = document.activeElement?.closest("#canon-view :is(input, textarea, select)");
   return !!box && !document.getElementById(besides)?.contains(box);
-}
-
-/** Long enough to read it and change your mind. */
-const LINGERS = 9_000;
-
-/** What just happened, on a slip of paper, with the way back from it. */
-function Slip({ news, handle, onDone }: { news: News; handle: string; onDone: () => void }) {
-  const slip = useRef<HTMLDivElement>(null);
-  const act = useRef<HTMLButtonElement>(null);
-  const done = useRef(onDone);
-  done.current = onDone;
-
-  useEffect(() => {
-    // what was pressed may have gone with the piece it was about, and then the keyboard is nowhere
-    if (document.activeElement === document.body) act.current?.focus({ preventScroll: true });
-    if (news.tone === "problem") return;
-    let timer = window.setTimeout(function away() {
-      // not from under somebody's hand
-      if (slip.current?.matches(":hover, :has(:focus-visible)")) timer = window.setTimeout(away, 2_000);
-      else done.current();
-    }, LINGERS);
-    return () => window.clearTimeout(timer);
-  }, [news]);
-
-  return (
-    <div ref={slip} className={`${styles.slip} ${news.tone === "problem" ? styles.trouble : ""}`} role={news.tone === "problem" ? "alert" : undefined}>
-      <p>{news.words}</p>
-      <div className={styles.acts}>
-        {news.signIn ? (
-          // in another tab, so that whatever is on this page is still here afterwards
-          <a href={`/signin?next=/${handle}`} target="_blank" rel="noopener">
-            sign in, in a new tab
-          </a>
-        ) : null}
-        {news.act ? (
-          <button
-            ref={act}
-            type="button"
-            className={controls.plain}
-            onClick={() => {
-              done.current();
-              news.act?.run();
-            }}
-          >
-            {news.act.label}
-          </button>
-        ) : null}
-        {news.tone === "problem" ? (
-          <button type="button" className={controls.plain} onClick={() => done.current()}>
-            all right
-          </button>
-        ) : null}
-      </div>
-    </div>
-  );
 }

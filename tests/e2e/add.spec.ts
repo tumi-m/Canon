@@ -2,10 +2,10 @@ import { expect, test, type Page } from "@playwright/test";
 
 const fill = async (page: Page, title: string) => {
   const form = page.getByRole("dialog", { name: "add something to the shelves" });
-  await form.getByLabel("the link").fill("https://www.youtube.com/watch?v=THjekE5p2aw");
+  await form.getByLabel("paste a link,").fill("https://www.youtube.com/watch?v=THjekE5p2aw");
   await form.getByLabel("what it is called").fill(title);
   // "w", "a", "s" and "d" are walking keys in the room: typing them must stay typing
-  await form.getByLabel(/why it is here/).fill("was swept away, and stayed there all week.");
+  await form.getByLabel("and say why.").fill("was swept away, and stayed there all week.");
   return form;
 };
 
@@ -36,7 +36,7 @@ test.describe("adding to a canon", () => {
     await page.goto("/tumelo");
     await expect(page.getByRole("region", { name: /on this device/ })).toContainText("only this browser keeps it.");
     await page.getByRole("button", { name: "+ add a link" }).click();
-    const link = page.getByRole("dialog", { name: "add something to the shelves" }).getByLabel("the link");
+    const link = page.getByRole("dialog", { name: "add something to the shelves" }).getByLabel("paste a link,");
     await link.fill("https://docs.example.com/private/token-abc123");
     await link.blur();
     // a video can be asked about whoever is asking, and by the time it has been, the other one would have
@@ -64,14 +64,46 @@ test.describe("adding to a canon", () => {
     await expect(adds).toBeFocused();
   });
 
+  test("says nothing for somebody about what a piece did to them", async ({ page }) => {
+    await page.goto("/tumelo");
+    await page.getByRole("button", { name: "+ add a link" }).click();
+    const form = await fill(page, "only solid");
+    const papers = form.getByRole("radio");
+    await expect(papers).toHaveCount(3);
+    for (const paper of await papers.all()) await expect(paper).not.toBeChecked();
+    await expect(form.getByText("if you do not say, it is solid.")).toBeVisible();
+    // the band is plain card until one is chosen, and red only for the one that is
+    const band = form.getByLabel("and say why.").locator("xpath=ancestor::*[contains(@class, 'strip')][1]");
+    const colour = () => band.locator("> span").first().evaluate((el) => getComputedStyle(el).backgroundImage);
+    const red = await page.evaluate(() => {
+      const probe = document.body.appendChild(document.createElement("i"));
+      probe.style.color = "var(--red)";
+      const said = getComputedStyle(probe).color;
+      probe.remove();
+      return said;
+    });
+    expect(await colour()).not.toContain(red);
+    await form.getByRole("radio", { name: "changed me" }).check();
+    expect(await colour()).toContain(red);
+    await form.getByRole("radio", { name: "great" }).check();
+    expect(await colour()).not.toContain(red);
+
+    await form.getByRole("button", { name: "never mind" }).click();
+    await page.reload();
+    await page.getByRole("button", { name: "+ add a link" }).click();
+    await (await fill(page, "only solid")).getByRole("button", { name: "put it on the shelf" }).click();
+    const kept = await page.evaluate(() => JSON.parse(localStorage.getItem("canon:drafts:tumelo") ?? "[]"));
+    expect(kept).toMatchObject([{ weight: 1, highlighted: false }]);
+  });
+
   test("refuses a link that is not a web link, and says why", async ({ page }) => {
     await page.goto("/tumelo");
     await page.getByRole("button", { name: "+ add a link" }).click();
     const form = page.getByRole("dialog", { name: "add something to the shelves" });
-    await form.getByLabel("the link").fill("javascript:alert(1)");
+    await form.getByLabel("paste a link,").fill("javascript:alert(1)");
     await form.getByRole("button", { name: "put it on the shelf" }).click();
     await expect(form.getByRole("alert").first()).toBeVisible();
-    await expect(form.getByLabel("the link")).toHaveAttribute("aria-invalid", "true");
+    await expect(form.getByLabel("paste a link,")).toHaveAttribute("aria-invalid", "true");
     await page.keyboard.press("Escape");
     await expect(form).toHaveCount(0);
   });

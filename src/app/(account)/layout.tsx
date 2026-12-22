@@ -10,9 +10,7 @@ export default function AccountLayout({ children }: { children: React.ReactNode 
     <div className={styles.page}>
       <Masthead />
       <main className={styles.wall}>{children}</main>
-      <div className={styles.board} aria-hidden="true">
-        <span className={styles.nought}>0h</span>
-      </div>
+      <div className={styles.board} aria-hidden="true" />
       <Footer />
     </div>
   );

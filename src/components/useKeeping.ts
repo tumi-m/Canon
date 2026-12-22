@@ -14,6 +14,8 @@ export type Refused = { readonly was: Kept; readonly to: Changed; readonly probl
 /** What the owner of the canon on the page can do to it. */
 export type Keeping = {
   readonly handle: string;
+  /** it is kept in this browser and nowhere else: the shelf somebody starts on the front page */
+  readonly here?: boolean;
   /** the shelf as it will be once everything asked for has been done */
   readonly entries: readonly Kept[];
   /** may anybody with the link see it? */

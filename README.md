@@ -45,7 +45,9 @@ alongside.
 ## What is built
 
 - **`/`** — the front: a real canon standing on a shelf, what a band and a
-  sleeve are, the room, and a place kept for yours.
+  sleeve are, the room, and at the end of it a shelf of your own that works
+  with no account. Paste a link, say why, and it stands there as thick as it
+  is long, kept in this browser until you have a canon for it to move into.
 - **`/[handle]`** — a canon, drawn to scale. Every piece is a spine as thick as
   it is long, standing on a board with a ruler on it, so six minutes is a
   sliver and six hours is a brick. Pull one out and its sleeve comes with it:
@@ -288,10 +290,16 @@ session:
 
 ### Adding to it
 
-Three ways in, one form. On your own canon, **+ add a link**, or paste an
-address anywhere on the page. In the room, every shelf has a name board with
-*+ add something here* on it and a noticeboard stands by the door; look at
-either and press `E`, and the form opens on that shelf.
+Three ways in, one form. On your own canon, or the shelf at the end of the
+front page, **+ add a link**, or paste an address anywhere on the page. In the
+room, every shelf has a name board with *+ add something here* on it and a
+noticeboard stands by the door; look at either and press `E`, and the form
+opens on that shelf.
+
+The form starts with nothing said for you: the band is plain card until you
+pick a paper, a piece nobody says anything about is *solid*, and the band
+turns red when you say that it changed you. Beside it the spine is drawn as
+you write, at its own thickness.
 
 The form is validated with `newLinkSchema` in the browser and again on the
 server: web links only, a why capped at the same 200 characters the database
@@ -301,9 +309,10 @@ enforces.
 database. On anyone else's, or with accounts switched off, it is a *draft*
 kept in this browser only: it is on the shelves in the room and in a list on
 the page, says that it is a draft in both, and nobody else sees it. When you
-start a canon, it offers to move them in, whosever page they were added on. A
-draft of something you keep already, with other words, stays a draft and says
-so.
+start a canon, it offers to move them in, whosever page they were added on. The
+shelf on the front page is the same drafts under a name no handle can have, so
+it moves in with the rest. A draft of something you keep already, with other
+words, stays a draft and says so.
 
 ### The television
 
@@ -517,6 +526,9 @@ page follows from that sentence.
 - *Red means "changed me", and nothing else.* Not a link, not an error, not a
   focus ring. It is one red, and two books side by side are told apart by the
   joint between them and by never being quite of a height.
+- *One colour is one thing.* Amber is lamplight and means the room; every other
+  action is a block of ink with cream lettering, and in the dark a block of
+  cream with ink; mint is the one mark for "this is the one chosen".
 - *Lettered, not labelled.* Titles are set to fill their spines in
   [Anybody](https://fonts.google.com/specimen/Anybody), a face that goes from
   very narrow to very wide, fitted on the server so nothing moves when the
@@ -554,6 +566,7 @@ go red when the migration is deliberately broken.
 `npm run test:e2e` runs the app twice: the copy you built, with accounts off,
 and one it builds itself with accounts on. With accounts off: reading a canon,
 the shelf and the list, per-region providers and where they came from, drafts,
+a shelf started on the front page,
 the room from the door to the way out. With accounts on, against `tests/stack`
 — PostgREST over a real Postgres holding the real migration, with sessions
 signed by the test — starting a canon, adding, rewriting, reordering, taking

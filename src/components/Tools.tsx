@@ -96,7 +96,7 @@ export default function Tools({ entry, grip = false }: { entry: Kept; grip?: boo
       >
         change it
       </button>
-      {place && place.of > 1 ? (
+      {place && place.of > 1 && !keeping.here ? (
         <>
           {step(-1, "earlier")}
           {step(1, "later")}
@@ -147,6 +147,7 @@ function Editor({
   // they closed it on this once already. what did not save is a different matter, and says so itself
   const [again, setAgain] = useState(!refused && !isNothing(from));
   const box = useRef<HTMLFormElement>(null);
+  const here = useKeeping()?.here ?? false;
   const write = () => box.current?.querySelector("textarea")?.focus();
   const changed = (said: Pick<Said, "why">) => changedFrom(was, { ...shelf, ...said });
 
@@ -230,7 +231,7 @@ function Editor({
           , and then save it here.
         </p>
       ) : null}
-      <WhichPaper value={shelf} onChange={setShelf} />
+      <WhichPaper value={shelf} onChange={setShelf} oneShelf={here} />
       <div className={styles.acts}>
         <button type="submit" className={controls.press}>
           save it

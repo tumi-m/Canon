@@ -1,15 +1,19 @@
 .shelf {
   /* how thick the first piece might be */
   --place: 27.6vw;
-  /* where the band's first letter starts, inside the dashes */
-  --inset: calc(var(--place) * 0.07 - 2px);
+  /* the one line everything in the dashes hangs on, on the paper and off it */
+  --inset: clamp(18px, 1.9vw, 34px);
 }
 .stands {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--place);
+  grid-template-columns: var(--place) minmax(0, 1fr);
   gap: 48px;
   align-items: end;
   padding: 0 var(--gut);
+}
+/* the ruler starts at the left, and so does the first piece. what is said about it stands after it */
+.beside {
+  order: 1;
 }
 .place {
   /* as tall as what stands on the shelf on the front page */
@@ -17,28 +21,32 @@
   height: auto;
   gap: 0;
   padding: 0;
-  scroll-margin-top: 80px;
 }
 .says {
-  padding: 18px 0 18px var(--inset);
+  container-type: inline-size;
+  padding: 18px var(--inset);
   font: 400 clamp(20px, 1.7vw, 32px) / 1.2 var(--serif);
   overflow-wrap: anywhere;
 }
-.band {
-  /* there is no edge to turn yet */
-  --side: 0px;
-  --front: var(--paper);
-  --in: 7cqw;
-  --why: 11.4;
-  container-type: inline-size;
-  /* over the dashes, and 3px past them */
-  margin: 0 -2px;
+/* cream stock whatever the hour, lying over the dashes, which are 2px, and 3px past them */
+.card {
+  --ink: var(--press);
+  --on-ink: var(--card);
+  --focus: var(--press);
+  color-scheme: light;
+  --past: 5px;
+  margin: 0 calc(-1 * var(--past));
+  /* what it sticks out by is given back inside, and what is written on it is on the line of what is not */
+  padding: clamp(16px, 1.6vw, 26px) calc(var(--inset) + var(--past)) clamp(20px, 1.8vw, 30px);
+  background: var(--band-great);
+  color: var(--press);
+  box-shadow: 0 2px 0 color-mix(in srgb, var(--card) 45%, var(--press));
 }
-.action {
-  min-height: clamp(76px, 6vw, 110px);
-  /* as far off the board as it is off the side */
-  padding: 22px 0 var(--inset) var(--inset);
-  white-space: nowrap;
+.under {
+  min-height: 48px;
+  padding: 14px var(--inset) 18px;
+  font: 400 17px/1.35 var(--serif);
+  text-wrap: pretty;
 }
 
 .board {
@@ -52,7 +60,6 @@
 .board span {
   display: block;
   height: 20px;
-  margin-left: calc(100% - var(--place));
   padding: 10px 0 0 6px;
   border-left: 1px solid;
 }
@@ -60,22 +67,21 @@
   content: "0h";
 }
 
-@media (max-width: 699px) {
+/* the words and the place are over each other before the place is too narrow to write in */
+@media (max-width: 860px) {
   .shelf {
-    --place: calc(80vw - 2 * var(--gut));
+    --place: min(100%, 460px);
   }
   .stands {
     grid-template-columns: minmax(0, var(--place));
-    gap: 44px;
+    gap: 36px;
     /* what is beside it is over it now, and has the whole width */
     & > .beside {
+      order: 0;
       width: calc(100vw - 2 * var(--gut));
     }
   }
   .place {
     min-height: 300px;
-  }
-  .board span {
-    margin: 0;
   }
 }

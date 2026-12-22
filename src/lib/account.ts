@@ -18,7 +18,7 @@ export type Provider = z.infer<typeof providerSchema>;
  * Handles that would collide with a page of the site or a folder of its files,
  * that would speak for the site, or that a seed canon is already being shown at.
  */
-const RESERVED = new Set([
+export const RESERVED: ReadonlySet<string> = new Set([
   "_app", "_document", "_error", "_next",
   "about", "account", "admin", "api", "app", "auth", "brands", "callback", "canon", "help", "home",
   "login", "logout", "me", "new", "room", "settings", "signin", "signout", "signup", "support",
@@ -104,3 +104,12 @@ export function regionFrom(country: string | null | undefined): string {
   const region = (country ?? "").toLowerCase();
   return isKnownRegion(region) ? region : "us";
 }
+
+/**
+ * Where that leads once somebody has signed in. An account has no address of
+ * its own until one has been claimed, so that comes first; and if claiming one
+ * is what they were on their way to do, with a name already picked, it is the
+ * page they asked for and not another one in front of it.
+ */
+export const onward = (next: string, claimed: boolean): string =>
+  claimed || /^\/welcome(\?|$)/.test(next) ? next : `/welcome?next=${encodeURIComponent(next)}`;

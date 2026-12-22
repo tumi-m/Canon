@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import type { EmailOtpType } from "@supabase/supabase-js";
-import { safeNext } from "@/lib/account";
+import { onward, safeNext } from "@/lib/account";
 import { serverSupabase } from "@/lib/supabase/server";
 
 /**
@@ -50,5 +50,5 @@ export async function GET(request: NextRequest) {
   if (!user) return to(`/signin?error=link&next=${encodeURIComponent(next)}`);
   const { data: profile, error } = await supabase.from("profiles").select("handle").eq("id", user.id).maybeSingle();
   if (error) throw new Error(`could not read the profile for ${user.id}: ${error.message}`);
-  return to(profile ? next : `/welcome?next=${encodeURIComponent(next)}`);
+  return to(onward(next, !!profile));
 }

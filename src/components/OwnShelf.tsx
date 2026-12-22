@@ -1,24 +1,31 @@
 "use client";
 
 import { Component, useLayoutEffect, useRef, type PointerEvent, type ReactNode, type RefObject } from "react";
-import { anchorOf } from "@/lib/keeping";
+import { anchorOf, startingScale } from "@/lib/keeping";
 import type { Region } from "@/lib/schema";
 import type { Kept } from "@/lib/shelf";
+import { listScaleFor, pileScaleFor } from "@/lib/spine";
 import CanonList from "./CanonList";
+import { PasteHere } from "./AddLink";
 import EmptyShelf from "./EmptyShelf";
 import Lines from "./Lines";
 import { takeOut } from "./Pull";
+import Shelf from "./Shelf";
 import Shelves from "./Shelves";
+import { vars } from "./Spine";
 import Tools from "./Tools";
 import { useDrag } from "./useDrag";
 import { useKeeping } from "./useKeeping";
 import controls from "./controls.module.css";
 import styles from "./Keeping.module.css";
+import cases from "./Shelves.module.css";
 
 /** A piece to be shown to whoever is looking: just put on, or somewhere other than where it was. */
 export type Landing = { readonly work: string; readonly arrives: boolean };
 
 const still = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** Up on the board, rather than lying in a pile. The same width it changes at in the css. */
+const standing = () => window.matchMedia("(min-width: 861px)").matches;
 const EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 
 /**
@@ -75,11 +82,10 @@ export default function OwnShelf({
       <div className={styles.first}>
         <EmptyShelf
           says="yours starts empty."
-          band="what goes on it first?"
-          action={
-            <button type="button" className={controls.go} onClick={() => begin()}>
+          card={
+            <PasteHere asks="what goes on it first?" onBegin={begin}>
               <span className={controls.plus}>+</span> add a link
-            </button>
+            </PasteHere>
           }
         >
           <div className={styles.beside}>
@@ -107,6 +113,61 @@ export default function OwnShelf({
   );
 }
 
+/**
+ * A shelf somebody is starting on the front page: everything on it on one
+ * board, whichever paper each is in, with the next place beside the last.
+ */
+export function OwnBoard({ region, landing, children }: { region: Region; landing: Landing | null; /** beside the piece that is out */ children: ReactNode }) {
+  const keeping = useKeeping();
+  const box = useRef<HTMLDivElement>(null);
+  const held = useRef<HTMLElement | null>(null);
+  const landed = useRef<Landing | null>(null);
+  const entries = keeping?.entries ?? [];
+
+  useLayoutEffect(() => {
+    if (!landing || landed.current === landing) return;
+    const piece = document.getElementById(landing.work);
+    if (!piece) return;
+    landed.current = landing;
+    land(piece, landing.arrives, true);
+  });
+
+  if (!keeping || !entries.length) return null;
+  const { scale, room } = startingScale(entries);
+  const next = (
+    <button type="button" data-next="" className={`${controls.vacant} ${styles.place} ${room ? styles.next : styles.laid}`} onClick={() => keeping.begin()}>
+      <span className={styles.ask}>what goes next?</span>
+      <span className={styles.how}>paste a link, and say why.</span>
+    </button>
+  );
+  return (
+    <div className={`${cases.case} ${styles.started}`} style={vars({ "--laid": entries.length + (room ? 1 : 0) })}>
+      <div className={cases.sized}>
+        <Slide box={box} wall={false} order={entries.map((e) => e.work.id).join(" ")} held={held}>
+          <Shelf
+            id="yours-shelf"
+            name="your shelf"
+            entries={entries}
+            region={region}
+            scale={scale}
+            // lying down, one long thing on its own is still no wall
+            pile={Math.min(pileScaleFor([entries]), listScaleFor(entries))}
+            index={false}
+            tools={(entry) => <Tools entry={entry} />}
+            {...(room ? { vacancy: next } : {})}
+            after={
+              <div className={styles.said}>
+                {children}
+                {room ? null : next}
+              </div>
+            }
+          />
+        </Slide>
+      </div>
+    </div>
+  );
+}
+
 /** Make the page's address a link to this piece, unless it is still being saved and has none that would mean anything to anybody. */
 function address(piece: HTMLElement) {
   if (!piece.hasAttribute("data-unnamed")) point(`#${piece.id}`);
@@ -117,7 +178,7 @@ function point(hash: string) {
 }
 
 /** Take a piece out where it now is, and let it be seen to arrive there. */
-function land(piece: HTMLElement, arrives: boolean) {
+function land(piece: HTMLElement, arrives: boolean, whole = false) {
   // on the wall it is the one that is out, whether or not there is an address for it yet
   if (piece.closest("ol")?.querySelector(":scope > li > a")) {
     takeOut(piece);
@@ -132,8 +193,13 @@ function land(piece: HTMLElement, arrives: boolean) {
   // under the form there is nobody looking
   if (document.querySelector("dialog[open]")) return;
   const at = shown.getBoundingClientRect();
-  if (at.top < 0 || at.bottom > window.innerHeight) shown.scrollIntoView({ block: "center", behavior: still() ? "instant" : "smooth" });
-  if (document.activeElement === document.body) piece.querySelector<HTMLElement>("h3 a, h4 a")?.focus({ preventScroll: true });
+  const end = whole ? Math.max(at.bottom, piece.getBoundingClientRect().bottom) : at.bottom;
+  if (at.top < 0 || end > window.innerHeight) {
+    // somebody's first is seen with the hours under it and its sleeve out, and not only as a spine at the edge of the window
+    const from = whole && standing() ? piece.closest("ol")! : shown;
+    from.scrollIntoView({ block: whole ? "start" : "center", behavior: still() ? "instant" : "smooth" });
+  }
+  if (document.activeElement === document.body) piece.querySelector<HTMLElement>(":is(h2, h3, h4) a")?.focus({ preventScroll: true });
   if (arrives && !still()) {
     shown.animate([{ transform: "translateY(-90px)", opacity: 0 }, { opacity: 1, offset: 0.4 }, { transform: "none" }], { duration: 420, easing: EASE });
   }
@@ -153,7 +219,7 @@ class Slide extends Component<{
   wall: boolean;
   order: string;
   held: RefObject<HTMLElement | null>;
-  onPointerDown: (press: PointerEvent<HTMLElement>) => void;
+  onPointerDown?: (press: PointerEvent<HTMLElement>) => void;
   children: ReactNode;
 }> {
   private places() {

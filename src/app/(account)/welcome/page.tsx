@@ -4,6 +4,7 @@ import controls from "@/components/controls.module.css";
 import { safeNext, suggestHandle } from "@/lib/account";
 import { currentAccount } from "@/lib/profiles";
 import { accountsEnabled } from "@/lib/supabase/env";
+import Coming from "../Coming";
 import { Said, Submit } from "../Form";
 import Stand from "../Stand";
 import styles from "../account.module.css";
@@ -25,7 +26,7 @@ export default async function Welcome({ searchParams }: { searchParams: Promise<
   if (!accountsEnabled()) redirect("/signin");
 
   const account = await currentAccount();
-  if (!account) redirect("/signin?next=/welcome");
+  if (!account) redirect(`/signin?next=${encodeURIComponent(handle ? `/welcome?handle=${encodeURIComponent(handle)}` : "/welcome")}`);
   if (account.profile) redirect("/account");
 
   // a first guess from what the provider told us; the person has the last word
@@ -45,6 +46,7 @@ export default async function Welcome({ searchParams }: { searchParams: Promise<
     <Stand
       title="claim your canon"
       about={<p>pick the name that goes at the top of it, and the address people will find it at.</p>}
+      shelf={<Coming />}
     >
       <form action={claimHandle} className={styles.form}>
         <input type="hidden" name="next" value={next} />
@@ -100,7 +102,7 @@ export default async function Welcome({ searchParams }: { searchParams: Promise<
         </div>
 
         <div className={styles.part}>
-          <Submit className={controls.go} busy="making it…">
+          <Submit className={`${controls.press} ${controls.main}`} busy="making it…">
             make my canon
           </Submit>
         </div>

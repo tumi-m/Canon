@@ -30,8 +30,11 @@ async function authorizeRequest(page: Page, button: string) {
 test.describe("with accounts switched on", () => {
   test("the front and every canon offer a way in", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByRole("link", { name: "sign in" })).toBeVisible();
-    await expect(page.getByRole("link", { name: /start your canon/ })).toHaveAttribute("href", "/signin");
+    await expect(page.getByRole("banner").getByRole("link", { name: "sign in" })).toBeVisible();
+    // the shelf at the end of the page works without one, and says what one is for
+    await expect(page.locator("#yours")).toContainText("it stays in this browser for now. sign in to keep it.");
+    await page.locator("#yours").getByRole("link", { name: "sign in" }).click();
+    await expect(page.locator('input[name="next"]').first()).toHaveValue("/account?go=canon");
     await page.goto("/tumelo");
     await expect(page.getByRole("link", { name: "sign in" })).toBeVisible();
   });
@@ -87,6 +90,17 @@ test.describe("with accounts switched on", () => {
     await expect(page.locator('input[name="next"]').first()).toHaveValue("/account");
     await page.goto("/welcome");
     await expect(page).toHaveURL(/\/signin\?next=(%2F|\/)welcome$/);
+  });
+
+  test("a name that was typed in the address bar goes all the way to being claimed", async ({ page }) => {
+    await page.goto("/mara_k");
+    await expect(page.locator("main")).toContainText("it could be yours.");
+    await page.getByRole("link", { name: "take it" }).click();
+    await expect(page.getByRole("heading", { name: "sign in" })).toBeVisible();
+    await expect(page.locator('input[name="next"]').first()).toHaveValue("/welcome?handle=mara_k");
+    // and is not lost if they are asked to sign in from there
+    await page.goto("/welcome?handle=mara_k");
+    await expect(page.locator('input[name="next"]').first()).toHaveValue("/welcome?handle=mara_k");
   });
 
   test("a link that has expired, or a sign-in that was cancelled, is said plainly", async ({ page }) => {

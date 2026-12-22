@@ -17,9 +17,12 @@ import {
   sayMoved,
   type Change,
   type Held,
+  startingScale,
+  NEXT,
 } from "./keeping";
 import type { Weight } from "./schema";
 import type { Kept } from "./shelf";
+import { layOut, MEASURE } from "./spine";
 
 const piece = (id: string, weight: Weight = 2): Kept => ({
   id: `entry-${id}`,
@@ -217,5 +220,36 @@ describe("a piece somebody else put in the catalogue first", () => {
     expect(asKept(film, kept({ title: "a film", runtime: "9h", kind: "film" }))).toContain("here: 9h long and not 1h 35m. that cannot");
     expect(asKept(film, kept({ title: "a film", runtime: "—", kind: "film" }))).toContain("here: with no length, so your 1h 35m is not on it. that cannot");
     expect(asKept(film, kept({ title: "other", runtime: "9h", kind: "tv" }))).toContain("here: called “other”, 9h long and not 1h 35m, down as a series. that cannot");
+  });
+});
+
+describe("a shelf somebody is starting", () => {
+  const of = (...lengths: string[]) => lengths.map((runtime, i) => ({ ...piece(`p${i}`), work: { ...piece(`p${i}`).work, runtime } }));
+  const last = (entries: readonly Kept[]) => layOut(entries, { scale: startingScale(entries).scale }).rows.at(-1)!.long;
+
+  it("is a book and not a wall with one thing on it, however long that is, and has room beside it for the next", () => {
+    for (const length of ["2m", "6m", "1h 47m", "9h", "40h", "—"]) {
+      const one = of(length);
+      expect(startingScale(one).room, length).toBe(true);
+      expect(last(one), length).toBeLessThanOrEqual(MEASURE - NEXT);
+      expect(last(one), length).toBeGreaterThan(20);
+    }
+    expect(last(of("1h 47m"))).toBeLessThanOrEqual(300);
+  });
+
+  it("stays on one board for as long as it can, and keeps the place after the last", () => {
+    for (let many = 2; many <= 12; many += 1) {
+      const some = of(...Array.from({ length: many }, (_, i) => `${20 + i * 15}m`));
+      const { scale, room } = startingScale(some);
+      expect(layOut(some, { scale }).rows.length, `${many}`).toBe(1);
+      expect(room).toBe(true);
+    }
+  });
+
+  it("draws two hundred things, and one that is longer than any board", () => {
+    const many = of(...Array.from({ length: 200 }, (_, i) => `${3 + ((i * 37) % 140)}m`));
+    expect(layOut(many, { scale: startingScale(many).scale }).rows.length).toBeLessThanOrEqual(6);
+    const endless = startingScale(of("500h"));
+    expect(500 * 60 * endless.scale).toBeLessThanOrEqual(MEASURE);
   });
 });

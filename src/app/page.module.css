@@ -34,12 +34,13 @@ header nav.masthead {
   position: relative;
   /* over the lamp, which hangs on the shelf */
   z-index: 1;
-  /* five and a half ems to the measure: see HEADLINE */
-  --size: min(calc((60vw - var(--gut)) / 5.55), 17vh);
+  /* nearly six ems to the measure: see HEADLINE */
+  --size: min(calc((60vw - var(--gut)) / 5.8), 17vh);
   display: grid;
   /* the second starts where the lettering of the last spine does */
   grid-template-columns: 73.5vw minmax(0, 1fr);
-  padding: calc(24px + var(--size) * 0.03) var(--gut) calc(var(--size) * 0.12) 0;
+  /* clear of the board over it by 48px, from the tops of the letters */
+  padding: calc(48px + var(--size) * 0.085) var(--gut) calc(var(--size) * 0.2) 0;
   pointer-events: none;
 }
 .words > * {
@@ -51,9 +52,19 @@ header nav.masthead {
 }
 .lede {
   /* its first line is level with the bodies of the letters beside it */
-  padding-top: calc(var(--size) * 0.2);
-  font: 400 clamp(17px, 1.36vw, 26px) / 1.4 var(--serif);
+  padding-top: calc(var(--size) * 0.12);
+  font: 400 clamp(17px, 1.34vw, 24px) / 1.4 var(--serif);
   text-wrap: pretty;
+}
+/* under the headline, on the wall over the first of the books */
+.begin {
+  grid-area: 2 / 1;
+  place-self: start;
+  margin: calc(var(--size) * 0.12) 0 0 var(--gut);
+}
+.lede {
+  grid-row: 1 / span 2;
+  grid-column: 2;
 }
 .lede p + p {
   margin-top: 0.75em;
@@ -73,7 +84,6 @@ header nav.masthead {
    face says the one, and the person's says the other. */
 
 .explain {
-  container-type: inline-size;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -82,18 +92,41 @@ header nav.masthead {
   /* where to watch it hangs below the piece; this stops where the piece does */
   padding-bottom: 47px;
 }
-.explain > div > p {
+.half {
+  container-type: inline-size;
+}
+.half > p {
   max-width: 34em;
   margin-top: 0.7em;
-  text-wrap: pretty;
+  text-wrap: balance;
   font: 400 clamp(19px, 1.5vw, 26px) / 1.4 var(--serif);
 }
-.explain > div:first-child {
-  /* the top of its letters, not of its line */
-  margin-top: calc(100cqw / 7.9 * -0.08);
+/* the tops of its letters are level with the top of the sleeve, and not the top of its line */
+.half h2:not(.yours) {
+  margin-top: 0.085em;
+}
+/* and the other half starts where the band does, however many lines somebody wrote on it. a browser that cannot be told
+   that has the two of them at either end of the piece */
+@media (min-width: 861px) {
+  @supports (top: anchor(--theirs top)) {
+    .page [data-part="band"] {
+      anchor-name: --theirs;
+    }
+    .explain {
+      anchor-name: --said;
+      min-height: 30vw;
+    }
+    .second {
+      position: absolute;
+      top: anchor(--theirs top);
+      left: anchor(--said left);
+      right: anchor(--said right);
+    }
+  }
 }
 .yours {
   font: 690 12.4cqw / 0.9 var(--serif);
+  margin-top: 0.02em;
   letter-spacing: -0.022em;
   margin-left: -0.02em;
 }
@@ -144,27 +177,6 @@ header nav.masthead {
   text-wrap: pretty;
 }
 
-/* ---------- and yours ---------- */
-
-.after {
-  padding-top: clamp(72px, 8vw, 128px);
-}
-.left {
-  padding-bottom: 0.42em;
-  font: 690 clamp(38px, 5.6vw, 100px) / 0.98 var(--serif);
-  letter-spacing: -0.022em;
-}
-.left span {
-  display: block;
-  text-wrap: balance;
-}
-.state {
-  max-width: 44em;
-  padding: 30px var(--gut) 64px;
-  color: var(--ink-soft);
-  font: 400 18px/1.5 var(--serif);
-}
-
 /* ---------- narrower ----------
    The shelf is lying down. What is said about it is beside it while there is
    room, which is all the way down to a phone. */
@@ -173,7 +185,7 @@ header nav.masthead {
   .words {
     --size: calc((100vw - 2 * var(--gut)) / 4.9);
     grid-template-columns: minmax(0, 1fr);
-    padding: 22px var(--gut) 30px;
+    padding: calc(40px + var(--size) * 0.085) var(--gut) 30px;
   }
   .headline {
     padding: 0;
@@ -182,6 +194,14 @@ header nav.masthead {
     padding-top: 22px;
     max-width: 34em;
     font-size: 19px;
+  }
+  .lede,
+  .begin {
+    grid-area: auto;
+  }
+  .begin {
+    margin: 22px 0 0;
+    font-size: clamp(17px, 5vw, 20px);
   }
   .explain {
     height: auto;
@@ -198,21 +218,16 @@ header nav.masthead {
 }
 
 @media (max-width: 699px) {
+  /* the one that is out to begin with is what the next two headlines are about, and is under the pile, over them.
+     any other opens where it lies, as on every shelf. the shelf puts what is out in its own place, in a rule this has to be over */
+  .theirs li[data-rest] article {
+    order: 1 !important;
+  }
   .explain {
     padding-top: 6px;
   }
   .room {
     grid-template-columns: minmax(0, 1fr);
     padding: 52px var(--gut) 28px;
-  }
-  .after {
-    padding-top: 56px;
-  }
-  .left {
-    padding: 0;
-    font-size: clamp(34px, 10.4vw, 72px);
-  }
-  .state {
-    padding-block: 26px 48px;
   }
 }

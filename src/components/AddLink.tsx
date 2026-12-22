@@ -1,5 +1,7 @@
 "use client";
 
+import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { details } from "@/app/[handle]/actions";
 import {
@@ -9,6 +11,7 @@ import {
   entryFromLink,
   everyDraft,
   kindFromUrl,
+  kindOf,
   loadDrafts,
   newLinkSchema,
   saveDrafts,
@@ -18,15 +21,22 @@ import {
 } from "@/lib/drafts";
 import { isOn } from "@/lib/keeping";
 import { addressIn } from "@/lib/links";
-import { KIND_LABEL, kindSchema, type Kind } from "@/lib/schema";
+import { formatMinutes, toMinutes } from "@/lib/runtime";
+import { KIND_LABEL, kindSchema, linkSchema, type Entry, type Kind } from "@/lib/schema";
 import { accountsEnabled } from "@/lib/supabase/env";
 import { videoIdFrom } from "@/lib/youtube";
 import { hasSession } from "./AccountLink";
-import { shelfNameOf, Strip, WhichPaper, WhyField } from "./Paper";
+import { shelfNameOf, Strip, UNSAID, WhichPaper, WhyField } from "./Paper";
 import { DEFAULT_SHELF_NAMES } from "./room/world";
-import { useKeeping } from "./useKeeping";
+import { useKeeping, type Begun } from "./useKeeping";
 import controls from "./controls.module.css";
 import styles from "./AddLink.module.css";
+
+/* Drawing a spine takes the measurements of a typeface. Nobody needs those to
+   read a page, so they come with the first form that is opened. It has to say
+   what is there meanwhile, even if that is nothing: without that, whatever is
+   round the form waits as well, and round one of them is the room. */
+const Making = dynamic(() => import("./Making"), { loading: () => null });
 
 /**
  * The drafts for one canon, or with no handle for all of them, kept in step
@@ -62,6 +72,24 @@ export function keepDraft(handle: string, link: ReturnType<typeof newLinkSchema.
   return saveDrafts(handle, [...loadDrafts(handle), entryFromLink(link, id)]);
 }
 
+/** The page says "paste a link", so pasting one anywhere on it does what it says. */
+export function usePasted(begin: (from: Begun) => void) {
+  const now = useRef(begin);
+  now.current = begin;
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const at = e.target instanceof Element ? e.target : null;
+      if (at?.closest("input, textarea, select, dialog, [contenteditable]") || document.querySelector("dialog[open], [data-canon-room]")) return;
+      const text = e.clipboardData?.getData("text") ?? "";
+      const url = addressIn(text);
+      // any link, and not only one that can be kept: the form says what is wrong with it. turned away here, pasting it did nothing and said nothing
+      if (/https?:\/\//i.test(text) && linkSchema.safeParse(url).success) now.current({ link: { url } });
+    };
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  }, []);
+}
+
 type Field = "url" | "title" | "why" | "runtime" | "form";
 
 /** What had been written when the form was closed without saving it, and which of it they wrote themselves. */
@@ -85,15 +113,15 @@ const KINDS = kindSchema.options.filter((kind) => kind !== "youtube");
  * Paste a link and it is asked what it is called; what it answers goes in
  * wherever nothing has been typed yet, and never over anything that has. The
  * rest is validated with the same schema the server uses, so what is refused
- * there is refused here first.
+ * there is refused here first. Beside it stands the spine it is making.
  *
  * The same form does for a canon that is yours, where `onSave` puts the piece
- * on your shelf, and for one that is not, where it keeps a draft on this
- * device. Which of them it is, it finds out for itself.
+ * on your shelf, and for one that is not, or the one on the front page, where
+ * it is kept on this device. Which of them it is, it finds out for itself.
  */
 export function AddLinkForm({
   tone = "paper",
-  accepts = { weight: 3, highlighted: false },
+  accepts = null,
   shelfNames = DEFAULT_SHELF_NAMES,
   onSave,
   onClose,
@@ -103,8 +131,8 @@ export function AddLinkForm({
 }: {
   /** "room" draws it for the dark, over the 3d room */
   tone?: "paper" | "room";
-  /** the shelf it starts on — the one whose sign you were looking at */
-  accepts?: Accepts;
+  /** the shelf it starts on, if you were looking at the sign of one. otherwise none is chosen until you choose */
+  accepts?: Accepts | null;
   shelfNames?: readonly string[];
   /** returns false if it could not be kept */
   onSave: (link: ReturnType<typeof newLinkSchema.parse>) => boolean;
@@ -118,6 +146,7 @@ export function AddLinkForm({
 }) {
   const id = useId();
   const keeping = useKeeping();
+  const here = keeping?.here ?? false;
   // something to put in it comes before something that was left in it
   const [left, setLeft] = useState(() => (from ? null : (unfinished.at(-1) ?? null)));
   /** which of those is the one in this form, and so not waiting any more */
@@ -128,7 +157,7 @@ export function AddLinkForm({
   const [why, setWhy] = useState(written?.why ?? "");
   const [runtime, setRuntime] = useState(written?.runtime ?? "");
   const [kind, setKind] = useState<Kind | null>(written?.kind ?? null);
-  const [shelf, setShelf] = useState<Accepts>(
+  const [shelf, setShelf] = useState<Accepts | null>(
     written?.weight ? { weight: written.weight, highlighted: written.highlighted ?? false } : accepts,
   );
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>(() => {
@@ -151,6 +180,15 @@ export function AddLinkForm({
   const linked = newLinkSchema.shape.url.safeParse(address).success;
   const video = videoIdFrom(address);
   const there = linked && keeping ? isOn(keeping.entries, address) : undefined;
+  /** what will be on the shelf, as far as it has been said */
+  const making: Entry | null = linked
+    ? {
+        work: { id: "making", kind: kindOf({ url: address, kind: kind ?? undefined }), title: title.trim(), url: address, runtime: runtime.trim() || "—" },
+        why: why.trim(),
+        ...(shelf ?? UNSAID),
+      }
+    : null;
+  const timed = toMinutes(runtime);
 
   const ask = async (text: string) => {
     window.clearTimeout(soon.current);
@@ -211,15 +249,17 @@ export function AddLinkForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /** when the last one was put on the shelf. the second press of a double click is not another piece, and it used to be kept as one */
+  const landed = useRef(-Infinity);
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (performance.now() - landed.current < 600) return;
     const another = ((e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value === "another";
     const parsed = newLinkSchema.safeParse({
       url: address,
       title,
       why,
-      weight: shelf.weight,
-      highlighted: shelf.highlighted,
+      ...(shelf ?? UNSAID),
       runtime: runtime.trim() || undefined,
       kind: kind ?? undefined,
     });
@@ -239,11 +279,12 @@ export function AddLinkForm({
       setErrors({ form: "this browser would not keep it. private browsing, perhaps?" });
       return;
     }
+    landed.current = performance.now();
     // it is somewhere else now, so there is nothing here to lose
     empty();
     if (!another) return onClose();
     setPut(parsed.data.title);
-    form.current?.parentElement?.scrollTo({ top: 0 });
+    form.current?.closest("dialog, [role=dialog]")?.scrollTo({ top: 0 });
   };
 
   /** A blank sleeve again. */
@@ -257,6 +298,8 @@ export function AddLinkForm({
     setWhy("");
     setRuntime("");
     setKind(null);
+    // what the last one did to them says nothing about the next
+    setShelf(accepts);
     setFound(null);
     setErrors({});
     first.current?.focus();
@@ -276,30 +319,21 @@ export function AddLinkForm({
     ) : null;
 
   return (
-    <Sheet tone={tone} onClose={onClose}>
+    <Sheet tone={tone} onClose={onClose} beside={<Making entry={making} />}>
       <form ref={form} className={styles.sleeve} onSubmit={submit} noValidate>
         {news}
         <div className={styles.part}>
-          <div className={styles.head}>
-            <h2 className={styles.heading}>paste a link,</h2>
-            <button type="button" className={controls.plain} onClick={onClose}>
-              never mind
-            </button>
-          </div>
-
-          {left ? (
-            <p className={styles.note}>
-              this is what you had written.{" "}
-              <button type="button" className={controls.plain} onClick={empty}>
-                start again
-              </button>
-            </p>
-          ) : null}
-
           <div className={styles.line}>
-            <label className={controls.label} htmlFor={`${id}-url`}>
-              the link
-            </label>
+            <div className={styles.head}>
+              <h2>
+                <label className={styles.heading} htmlFor={`${id}-url`}>
+                  paste a link,
+                </label>
+              </h2>
+              <button type="button" className={controls.plain} onClick={onClose}>
+                never mind
+              </button>
+            </div>
             <input
               ref={first}
               {...field("url")}
@@ -330,47 +364,80 @@ export function AddLinkForm({
               onBlur={() => void ask(url)}
             />
             {wrong("url")}
-            <p className={styles.found} role="status">
-              {put
-                ? `“${put}” is on the shelf. what is next?`
-                : there
-                  ? `that one is already on your shelf: “${there.work.title}”.`
-                  : found
-                    ? `found it: ${found}`
-                    : asking
-                      ? "asking what it is called…"
-                      : null}
-              {video ? <span>a youtube video. it will play on the set in the room.</span> : null}
-            </p>
+            <div className={styles.under}>
+              {/* what is wrong with it has been said over this, and once is enough */}
+              <p role="status">
+                {errors.url ? null : put ? (
+                  `“${put}” is on the shelf. what is next?`
+                ) : there ? (
+                  `that one is already on your shelf: “${there.work.title}”.`
+                ) : found ? (
+                  // it is in the box under this as well, unless they had called it something else
+                  <>found it{found === title ? <span className="sr-only">: {found}</span> : `: ${found}`}.</>
+                ) : asking ? (
+                  "asking what it is called…"
+                ) : video ? (
+                  "a youtube video."
+                ) : linked ? null : (
+                  <span className={styles.quiet}>anything with an address will do.</span>
+                )}
+              </p>
+              {linked && !video ? (
+                <label className={styles.kind}>
+                  <span aria-hidden="true">it is</span>
+                  <select
+                    aria-label="what it is"
+                    value={kind ?? kindFromUrl(address)}
+                    onChange={(e) => {
+                      setKind(kindSchema.parse(e.target.value));
+                      theirs.current.kind = true;
+                    }}
+                  >
+                    {KINDS.map((k) => (
+                      <option key={k} value={k}>
+                        {k === "other" ? "something else" : KIND_LABEL[k]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+            </div>
           </div>
 
-          <div className={styles.line}>
-            <label className={controls.label} htmlFor={`${id}-title`}>
-              what it is called
-            </label>
-            <input
-              {...field("title")}
-              value={title}
-              maxLength={200}
-              autoComplete="off"
-              dir="auto"
-              onChange={(e) => {
-                setTitle(e.target.value);
-                theirs.current.title = e.target.value !== "";
-                setErrors((was) => ({ ...was, title: undefined }));
-              }}
-            />
-            {wrong("title")}
-          </div>
+          {left ? (
+            <p className={styles.note}>
+              this is what you had written.{" "}
+              <button type="button" className={controls.plain} onClick={empty}>
+                start again
+              </button>
+            </p>
+          ) : null}
 
           <div className={styles.pair}>
             <div className={styles.line}>
+              <label className={controls.label} htmlFor={`${id}-title`}>
+                what it is called
+              </label>
+              <input
+                {...field("title")}
+                value={title}
+                maxLength={200}
+                autoComplete="off"
+                dir="auto"
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  theirs.current.title = e.target.value !== "";
+                  setErrors((was) => ({ ...was, title: undefined }));
+                }}
+              />
+            </div>
+            <div className={styles.line}>
               <label className={controls.label} htmlFor={`${id}-runtime`}>
-                how long <span className={styles.optional}>if you know</span>
+                how long
               </label>
               <input
                 {...field("runtime")}
-                placeholder="1hr 47m"
+                placeholder="1h 47m"
                 value={runtime}
                 maxLength={20}
                 autoComplete="off"
@@ -381,38 +448,29 @@ export function AddLinkForm({
                 }}
               />
             </div>
-            {linked && !video ? (
-              <div className={styles.line}>
-                <label className={controls.label} htmlFor={`${id}-kind`}>
-                  what it is
-                </label>
-                <select
-                  id={`${id}-kind`}
-                  className={controls.field}
-                  value={kind ?? kindFromUrl(address)}
-                  onChange={(e) => {
-                    setKind(kindSchema.parse(e.target.value));
-                    theirs.current.kind = true;
-                  }}
-                >
-                  {KINDS.map((k) => (
-                    <option key={k} value={k}>
-                      {k === "other" ? "something else" : KIND_LABEL[k]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ) : null}
+            {/* nothing that is not known is promised, and what is wanted is asked for: youtube does not say how long a video is */}
+            <p className={styles.quiet}>
+              {timed
+                ? `${formatMinutes(timed)}, and exactly that thick.`
+                : runtime.trim()
+                  ? "say it like 12m, or 1h 47m."
+                  : video
+                    ? "youtube keeps the length to itself. do you know it? that is how thick it gets."
+                    : "do you know how long it is? that is how thick it gets."}
+            </p>
+            {wrong("title")}
+            {wrong("runtime")}
           </div>
-          {wrong("runtime")}
+          {making ? (
+            <div className={styles.laid}>
+              <Making entry={making} lying />
+            </div>
+          ) : null}
         </div>
 
-        <Strip weight={shelf.weight} className={styles.band}>
-          <p className={styles.say} aria-hidden="true">
-            and say why.
-          </p>
+        <Strip weight={shelf?.weight ?? null} className={styles.band}>
           <WhyField
-            label="why it is here"
+            label={<span className={styles.say}>and say why.</span>}
             value={why}
             problem={errors.why}
             onChange={(next) => {
@@ -423,24 +481,19 @@ export function AddLinkForm({
         </Strip>
 
         <div className={styles.part}>
-          <WhichPaper value={shelf} onChange={setShelf} names={shelfNames} inRoom={tone === "room"} />
+          <WhichPaper value={shelf} onChange={setShelf} names={shelfNames} inRoom={tone === "room"} oneShelf={here} />
           {wrong("form")}
           <div className={styles.actions}>
-            <button type="submit" className={controls.go}>
+            <button type="submit" className={`${controls.press} ${controls.main}`}>
               put it on the shelf
             </button>
             {keeping ? (
-              <button type="submit" value="another" className={controls.press}>
+              <button type="submit" value="another" className={controls.plain}>
                 and add another
               </button>
             ) : null}
           </div>
-          {keeping ? null : (
-            <p className={styles.note}>
-              this is a draft. it stays in this browser{accountsEnabled() ? "" : " until sign-in exists"}, marked as one, and
-              nobody else can see it.
-            </p>
-          )}
+          {keeping && !here ? null : <p className={styles.note}>it stays in this browser for now, and nobody else can see it.</p>}
         </div>
       </form>
     </Sheet>
@@ -453,8 +506,20 @@ export function AddLinkForm({
  * room does that for itself, and has the keyboard walking about besides:
  * nothing typed in here is for it.
  */
-function Sheet({ tone, onClose, children }: { tone: "paper" | "room"; onClose: () => void; children: ReactNode }) {
+function Sheet({
+  tone,
+  onClose,
+  beside,
+  children,
+}: {
+  tone: "paper" | "room";
+  onClose: () => void;
+  /** on the table next to it, where there is a table */
+  beside: ReactNode;
+  children: ReactNode;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const table = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
 
@@ -465,7 +530,35 @@ function Sheet({ tone, onClose, children }: { tone: "paper" | "room"; onClose: (
     return () => el?.close();
   }, []);
 
+  /* A keyboard on the glass covers the bottom of the page without making it any
+     shorter, and the end of the form was under it, where nothing could be
+     scrolled to. So it is as tall as what can be seen. */
+  useLayoutEffect(() => {
+    const seen = window.visualViewport;
+    const sheet = table.current?.parentElement;
+    if (!seen || !sheet) return;
+    const fit = () => {
+      // two fingers apart is somebody looking closer, and not a keyboard
+      if (seen.scale > 1.01) return;
+      sheet.style.height = seen.height < window.innerHeight - 1 ? `${seen.height}px` : "";
+      sheet.style.top = seen.offsetTop > 1 ? `${seen.offsetTop}px` : "";
+    };
+    fit();
+    seen.addEventListener("resize", fit);
+    seen.addEventListener("scroll", fit);
+    return () => {
+      seen.removeEventListener("resize", fit);
+      seen.removeEventListener("scroll", fit);
+    };
+  }, []);
+
   const named = "add something to the shelves";
+  const laid = (
+    <div ref={table} className={styles.table}>
+      {children}
+      <div className={styles.beside}>{beside}</div>
+    </div>
+  );
   if (tone === "room")
     return (
       <div
@@ -479,7 +572,7 @@ function Sheet({ tone, onClose, children }: { tone: "paper" | "room"; onClose: (
           if (e.key === "Escape") onClose();
         }}
       >
-        {children}
+        {laid}
       </div>
     );
   return (
@@ -492,8 +585,54 @@ function Sheet({ tone, onClose, children }: { tone: "paper" | "room"; onClose: (
         close.current();
       }}
     >
-      {children}
+      {laid}
     </dialog>
+  );
+}
+
+/**
+ * The first line of the form, left out on the place that is kept for a piece:
+ * paste a link here, and the rest of the form opens with it in. A paste is
+ * all it takes, and the button is for somebody who typed it.
+ */
+export function PasteHere({ asks, children, onBegin }: { asks: string; /** on the button */ children: ReactNode; onBegin: (from?: Begun) => void }) {
+  const id = useId();
+  const [url, setUrl] = useState("");
+  const begin = (text: string) => {
+    const link = addressIn(text);
+    onBegin(link ? { link: { url: link } } : undefined);
+    setUrl("");
+  };
+  return (
+    <form
+      className={styles.paste}
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        begin(url);
+      }}
+    >
+      <label htmlFor={id}>{asks}</label>
+      <input
+        id={id}
+        className={controls.field}
+        type="url"
+        inputMode="url"
+        autoComplete="off"
+        placeholder="paste a link"
+        value={url}
+        onChange={(e) => setUrl(e.target.value)}
+        onPaste={(e) => {
+          const text = e.clipboardData.getData("text");
+          if (e.currentTarget.value || !/https?:\/\//i.test(text)) return;
+          e.preventDefault();
+          begin(text);
+        }}
+      />
+      <button type="submit" className={`${controls.press} ${controls.main}`}>
+        {children}
+      </button>
+    </form>
   );
 }
 
@@ -563,7 +702,10 @@ export function DraftShelf({ handle, shut = false }: { handle: string; shut?: bo
           {drafts.length ? (
             <h2 className={styles.panelTitle}>on this device</h2>
           ) : (
-            <p>something of your own to add? it goes on the shelves in the room, and only this browser keeps it.</p>
+            <p>
+              something of your own to add? it goes on the shelves in the room, and only this browser keeps it. or{" "}
+              <Link href="/#yours">start a shelf of your own</Link>.
+            </p>
           )}
           {/* one button, whether or not there are drafts: the form gives the keyboard back to whatever opened it, and
               the first draft used to put another in its place */}

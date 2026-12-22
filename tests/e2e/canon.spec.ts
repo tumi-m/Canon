@@ -25,14 +25,28 @@ test.describe("a canon", () => {
   test("404s on a handle nobody has claimed", async ({ page }) => {
     const res = await page.goto("/nobody");
     expect(res?.status()).toBe(404);
-    await expect(page.getByText("nobody has claimed that handle yet.")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "nobody lives here yet." })).toBeVisible();
+    // the name that was typed, as it would be if it were theirs, and what can be done about it here
+    await page.goto("/Mara_K");
+    await expect(page.locator("main")).toContainText("/mara_k");
+    await expect(page.locator("main").getByRole("link", { name: "start a shelf" })).toHaveAttribute("href", "/#yours");
+  });
+
+  test("does not say back an address that could not be a canon's", async ({ page }) => {
+    for (const path of ["/films/best-of", "/admin", "/%3Cb%3Ehello%3C%2Fb%3E", "/no"]) {
+      expect((await page.goto(path))?.status()).toBe(404);
+      await expect(page.getByRole("heading", { level: 1, name: "nobody lives here yet." })).toBeVisible();
+      await expect(page.locator("main")).toContainText("nothing is kept at this address.");
+      await expect(page.locator("main")).not.toContainText(/best-of|admin|hello|\/no\b/);
+      await expect(page.locator("main").getByRole("link", { name: "start a shelf" })).toBeVisible();
+    }
   });
 
   test("gives an address as a path, and claims nothing it does not know or do", async ({ page }) => {
     // nobody has said which domain this will be at, and people would have handed out the one that was printed
     await page.goto("/nobody_yet");
     await expect(page.locator("main")).toContainText("/nobody_yet");
-    await expect(page.locator("main")).toContainText("canons live at /<handle>. there is one at /tumelo");
+    await expect(page.locator("main")).toContainText("every canon has an address. tumelo’s is /tumelo.");
     expect(await page.content()).not.toContain("canon.so");
     await page.goto("/");
     await expect(page.getByRole("link", { name: "/tumelo", exact: true })).toBeVisible();
@@ -40,7 +54,10 @@ test.describe("a canon", () => {
     expect(html).not.toContain("canon.so");
     // it is the owner's region that is shown, and what is in it was written in by hand
     expect(html).not.toMatch(/where you are/);
-    await expect(page.locator("main")).toContainText("where to watch things is an example for now, not looked up");
+    // which is said on the piece it is true of, and not in a paragraph at the end about all of them
+    await page.locator('main a[href="#miya"]').first().evaluate((spine: HTMLAnchorElement) => spine.click());
+    await expect(page.locator("main article").filter({ hasText: "an example, not looked up" }).filter({ visible: true }).first()).toBeVisible();
+    expect(html).not.toMatch(/early build/);
   });
 
   test("keeps the room's files for a day, and no page", async ({ request }) => {

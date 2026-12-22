@@ -46,6 +46,8 @@ const signIn = (context: BrowserContext, { cookie }: Somebody, baseURL: string |
 const form = (page: Page) => page.getByRole("dialog", { name: "add something to the shelves" });
 const shelf = (page: Page, name: RegExp) => page.getByRole("region", { name });
 const CHANGED = /the ones that changed me/;
+/** where a piece goes if nobody says which paper it is in */
+const UNSAID = /odds and ends/;
 /** what the page has to say about what just happened. next.js keeps an announcer with the same role */
 const problem = (page: Page) => page.locator("[role=alert]:not(next-route-announcer *)");
 /** a piece in the list */
@@ -57,11 +59,15 @@ const titles = (page: Page, name = CHANGED) =>
 const saved = (page: Page) => expect(page.locator("#canon-view")).not.toHaveAttribute("data-saving");
 
 async function write(page: Page, title: string, why = `because of ${title}.`, more: { length?: string } = {}) {
-  await form(page).getByLabel("the link").fill(`https://example.invalid/${title.replaceAll(" ", "-")}`);
+  await form(page).getByLabel("paste a link,").fill(`https://example.invalid/${title.replaceAll(" ", "-")}`);
   await form(page).getByLabel("what it is called").fill(title);
   if (more.length) await form(page).getByLabel("how long").fill(more.length);
-  await form(page).getByLabel("why it is here").fill(why);
+  await form(page).getByLabel("and say why.").fill(why);
+  await changedMe(page);
 }
+
+/** Most of what is put on here goes on the first shelf, and nothing does that unless somebody says so. */
+const changedMe = (page: Page) => form(page).getByRole("radio", { name: "changed me" }).check();
 
 /**
  * What is written on the page that is not all in the window, by where its
@@ -151,20 +157,22 @@ test.describe("somebody's own canon", () => {
     await expect(page.getByRole("heading", { name: "paste a link, and say why." })).toBeVisible();
     await page.getByRole("button", { name: "+ add a link" }).click();
 
-    await form(page).getByLabel("the link").fill(VIDEO);
+    await form(page).getByLabel("paste a link,").fill(VIDEO);
     await expect(form(page).getByText(`found it: ${CALLED}`)).toBeVisible();
     await expect(form(page).getByLabel("what it is called")).toHaveValue(CALLED);
-    await form(page).getByLabel("why it is here").fill("somebody surviving their own art.");
+    await form(page).getByLabel("and say why.").fill("somebody surviving their own art.");
     await form(page).getByRole("button", { name: "put it on the shelf" }).click();
     await expect(form(page)).toHaveCount(0);
-    await expect(shelf(page, CHANGED).getByRole("link", { name: CALLED })).toBeVisible();
+    // nobody said it changed them, so nothing here says that they did
+    await expect(shelf(page, UNSAID).getByRole("link", { name: CALLED })).toBeVisible();
+    await expect(shelf(page, CHANGED)).toHaveCount(0);
     await saved(page);
 
     await page.reload();
-    await expect(shelf(page, CHANGED).getByRole("link", { name: CALLED })).toBeVisible();
-    await expect(shelf(page, CHANGED).getByText("somebody surviving their own art.")).toBeVisible();
+    await expect(shelf(page, UNSAID).getByRole("link", { name: CALLED })).toBeVisible();
+    await expect(shelf(page, UNSAID).getByText("somebody surviving their own art.")).toBeVisible();
     // the sender's name was left off it
-    await expect(shelf(page, CHANGED).getByRole("link", { name: "youtube" })).toHaveAttribute("href", "https://www.youtube.com/watch?v=THjekE5p2aw");
+    await expect(shelf(page, UNSAID).getByRole("link", { name: "youtube" })).toHaveAttribute("href", "https://www.youtube.com/watch?v=THjekE5p2aw");
   });
 
   test("a link pasted anywhere on the page opens the form with it in", async ({ page }) => {
@@ -181,9 +189,9 @@ test.describe("somebody's own canon", () => {
       if (!(await form(page).count())) await paste();
       await expect(form(page)).toBeVisible({ timeout: 1_000 });
     }).toPass();
-    await expect(form(page).getByLabel("the link")).toHaveValue(VIDEO);
+    await expect(form(page).getByLabel("paste a link,")).toHaveValue(VIDEO);
     await expect(form(page).getByLabel("what it is called")).toHaveValue(CALLED);
-    await expect(form(page).getByLabel("why it is here")).toBeFocused();
+    await expect(form(page).getByLabel("and say why.")).toBeFocused();
   });
 
   test("one that is too long to keep opens it as well, with what is wrong with it", async ({ page }) => {
@@ -198,12 +206,12 @@ test.describe("somebody's own canon", () => {
         }, long);
       await expect(form(page)).toBeVisible({ timeout: 1_000 });
     }).toPass({ timeout: 20_000 });
-    await expect(form(page).getByLabel("the link")).toHaveValue(long);
+    await expect(form(page).getByLabel("paste a link,")).toHaveValue(long);
     await expect(form(page).getByRole("alert")).toHaveText("that address is too long to keep.");
-    await expect(form(page).getByLabel("the link")).toBeFocused();
-    await expect(form(page).getByLabel("the link")).toHaveAccessibleDescription("that address is too long to keep.");
+    await expect(form(page).getByLabel("paste a link,")).toBeFocused();
+    await expect(form(page).getByLabel("paste a link,")).toHaveAccessibleDescription("that address is too long to keep.");
     // another address in its place, and there is nothing wrong any more
-    await form(page).getByLabel("the link").fill("https://example.invalid/shorter");
+    await form(page).getByLabel("paste a link,").fill("https://example.invalid/shorter");
     await expect(form(page).getByRole("alert")).toHaveCount(0);
   });
 
@@ -211,14 +219,14 @@ test.describe("somebody's own canon", () => {
     await page.goto(`/${me.handle}`);
     await page.getByRole("button", { name: "+ add a link" }).click();
     await form(page).getByLabel("what it is called").fill("second sky");
-    await form(page).getByLabel("the link").fill(VIDEO);
+    await form(page).getByLabel("paste a link,").fill(VIDEO);
     await expect(form(page).getByText(`found it: ${CALLED}`)).toBeVisible();
     await expect(form(page).getByLabel("what it is called")).toHaveValue("second sky");
 
     await form(page).getByRole("button", { name: "put it on the shelf" }).click();
     await expect(form(page).getByRole("alert")).toHaveText("say why it is here. that is the point of a canon.");
-    await expect(form(page).getByLabel("why it is here")).toBeFocused();
-    await expect(form(page).getByLabel("the link")).toHaveValue(VIDEO);
+    await expect(form(page).getByLabel("and say why.")).toBeFocused();
+    await expect(form(page).getByLabel("paste a link,")).toHaveValue(VIDEO);
   });
 
   test("closing the form is not throwing it away", async ({ page }) => {
@@ -230,12 +238,12 @@ test.describe("somebody's own canon", () => {
 
     await page.getByRole("button", { name: "+ add a link" }).click();
     await expect(form(page).getByLabel("what it is called")).toHaveValue("half said");
-    await expect(form(page).getByLabel("why it is here")).toHaveValue("a line that took all evening.");
+    await expect(form(page).getByLabel("and say why.")).toHaveValue("a line that took all evening.");
     await form(page).getByRole("button", { name: "put it on the shelf" }).click();
     await saved(page);
     // and once it is somewhere else, the form is blank again
     await page.getByRole("button", { name: "+ add a link" }).click();
-    await expect(form(page).getByLabel("why it is here")).toHaveValue("");
+    await expect(form(page).getByLabel("and say why.")).toHaveValue("");
     await page.keyboard.press("Escape");
 
     // the same goes for changing one
@@ -855,7 +863,7 @@ test.describe("somebody's own canon", () => {
     for (const [i, title] of ["שלום עולם!", "مرحبا، يا عالم!"].entries()) {
       // one wide enough to have its why on it, and one too thin for its title, which stands beside it
       await write(page, title, title, { length: i ? "3m" : "9h" });
-      await form(page).getByLabel("the link").fill(`https://example.invalid/rtl-${i}`);
+      await form(page).getByLabel("paste a link,").fill(`https://example.invalid/rtl-${i}`);
       await form(page).getByRole("button", { name: i ? "put it on the shelf" : "and add another" }).click();
       await saved(page);
     }
@@ -981,6 +989,46 @@ test.describe("somebody's own canon", () => {
     await expect(device).toContainText("something of your own to add?");
   });
 
+  test("a shelf started on the front page, with no account, goes on to the canon claimed for it", async ({ page, context, baseURL }) => {
+    const mine = page.locator("#yours");
+    await context.clearCookies();
+    await page.goto("/");
+    await mine.getByRole("button", { name: "+ add a link" }).click();
+    await write(page, "the first thing", undefined, { length: "1h" });
+    await form(page).getByRole("button", { name: "put it on the shelf" }).click();
+    await mine.getByRole("button", { name: /what goes next/ }).click();
+    await write(page, "the next thing", undefined, { length: "2h" });
+    await form(page).getByRole("button", { name: "put it on the shelf" }).click();
+    await expect(page.getByRole("heading", { name: "yours has two things on it." })).toBeVisible();
+    await mine.getByRole("link", { name: "sign in to keep it" }).click();
+    // the way in says what is coming, and where it goes on to is the canon there is not one of yet
+    await expect(page.getByText("these are in this browser, and can come with you.")).toBeVisible();
+    const next = await page.locator('input[name="next"]').first().inputValue();
+    expect(next).toBe("/account?go=canon");
+
+    await signIn(context, somebody({ claimed: false }), baseURL);
+    await page.goto(next);
+    await expect(page).toHaveURL(/\/welcome/);
+    const handle = `e2e_${Math.random().toString(36).slice(2, 10)}`;
+    await page.getByLabel("your handle").fill(handle);
+    await page.getByLabel(/your name/).fill("somebody new");
+    await page.getByRole("button", { name: "make my canon" }).click();
+    await expect(page).toHaveURL(new RegExp(`/${handle}$`));
+    const device = shelf(page, /on this device/);
+    await expect(device.getByText("draft", { exact: true })).toHaveCount(2);
+    await device.getByRole("button", { name: "move them in" }).click();
+    await saved(page);
+    await expect(device).toHaveCount(0);
+    await visit(page, `/${handle}?view=list`);
+    await expect.poll(() => titles(page)).toEqual(["the first thing", "the next thing"]);
+
+    // and the front page keeps nothing of them, and leads to where they went
+    await page.goto("/");
+    await expect(mine.getByRole("link", { name: "go to yours" })).toBeVisible();
+    await mine.getByRole("link", { name: "go to yours" }).click();
+    await expect(page).toHaveURL(new RegExp(`/${handle}$`));
+  });
+
   test("a draft of something already on the shelf is kept if it says something else", async ({ page, context }) => {
     await visit(page, `/${me.handle}`);
     await putOn(page, "one");
@@ -1024,7 +1072,7 @@ test.describe("somebody's own canon", () => {
     const secret = "https://docs.example.invalid/private/token-abc123";
     const paste = async (link: string) => {
       await page.getByRole("button", { name: "+ add a link" }).click();
-      await form(page).getByLabel("the link").fill(link);
+      await form(page).getByLabel("paste a link,").fill(link);
       await form(page).getByLabel("what it is called").focus();
     };
     // signed in, it is asked what it is called
@@ -1037,7 +1085,7 @@ test.describe("somebody's own canon", () => {
     await page.goto("/tumelo");
     await paste(secret);
     // a video is asked about for anybody, and by the time that has been the other would have
-    await form(page).getByLabel("the link").fill(VIDEO);
+    await form(page).getByLabel("paste a link,").fill(VIDEO);
     await expect(form(page).getByText(`found it: ${CALLED}`)).toBeVisible();
     expect(sent.join()).not.toContain("token-abc123");
   });
@@ -1053,7 +1101,7 @@ test.describe("somebody's own canon", () => {
     await write(page, "next", "a line that took all evening.");
     await page.getByRole("button", { name: "open it again" }).click();
     const called = form(page).getByLabel("what it is called");
-    const why = form(page).getByLabel("why it is here");
+    const why = form(page).getByLabel("and say why.");
     await expect(called).toHaveValue("dup");
     await page.keyboard.press("Escape");
 

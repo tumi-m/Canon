@@ -2,9 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import controls from "@/components/controls.module.css";
-import { safeNext } from "@/lib/account";
+import { onward, safeNext } from "@/lib/account";
 import { currentAccount } from "@/lib/profiles";
 import { accountsEnabled } from "@/lib/supabase/env";
+import Coming from "../Coming";
 import { Said, Submit } from "../Form";
 import Stand from "../Stand";
 import styles from "../account.module.css";
@@ -33,7 +34,7 @@ export default async function SignIn({ searchParams }: { searchParams: Promise<S
   if (!accountsEnabled()) return <NotSwitchedOn />;
 
   const account = await currentAccount();
-  if (account) redirect(account.profile ? next : `/welcome?next=${encodeURIComponent(next)}`);
+  if (account) redirect(onward(next, !!account.profile));
 
   const problem = error ? (
     <Said role="alert" id="problem" className={styles.slip}>
@@ -47,10 +48,11 @@ export default async function SignIn({ searchParams }: { searchParams: Promise<S
       title="sign in"
       about={
         <>
-          <p>the content that made you, kept somewhere that is yours.</p>
-          <p>new here? signing in is how you start one.</p>
+          <p>it gives your shelf an address, so that it is there wherever you are.</p>
+          <p>new here? this is how you start one, too.</p>
         </>
       }
+      shelf={<Coming />}
     >
       {aboutEmail ? null : problem}
 
@@ -120,16 +122,17 @@ function NotSwitchedOn() {
   return (
     <Stand
       title="not switched on yet"
-      about={<p>this copy of canon has no accounts behind it.</p>}
+      about={<p>there are no accounts here yet, so there is nothing to sign in to.</p>}
+      shelf={<Coming stays />}
     >
       <div className={styles.blank} />
       <div className={styles.band}>
-        <p className={styles.said}>there is nothing here to sign in to.</p>
-        <p>every canon still works, and so does the room. anything you add is kept as a draft, on this device.</p>
+        <p className={styles.said}>you can start a shelf without one.</p>
+        <p>paste a link, say why, and it stands on it as thick as it is long. it stays in this browser, and nobody else can see it.</p>
       </div>
       <p className={styles.part}>
-        <Link href="/" className={controls.press}>
-          back to the front
+        <Link href="/#yours" className={`${controls.press} ${controls.main}`}>
+          start a shelf
         </Link>
       </p>
     </Stand>

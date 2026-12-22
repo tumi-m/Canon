@@ -17,18 +17,18 @@ import { videoIdFrom } from "./youtube";
 
 /** Two ways not to be read: no telling what it says, or far more than anything takes. */
 const unread = (written: string) =>
-  /^(\d{3,}\s*h|\d{5})/i.test(written) ? `${LONGEST / 60} hours is the most anything here can take.` : "say it like 1hr 47m, or leave it blank.";
+  /^(\d{3,}\s*h|\d{5})/i.test(written) ? `${LONGEST / 60} hours is the most anything here can take.` : "say it like 1h 47m, or leave it blank.";
 
 /** What the form collects, and what the server action takes. */
 export const newLinkSchema = z.object({
   /** the limit is here and not on every link: a draft from before there was one can still be read, and told what is wrong */
   url: linkSchema.refine((url) => !isTooLong(url), "that address is too long to keep."),
-  title: z.string().trim().min(1, "give it a title").max(200, "keep the title under 200 characters"),
+  title: z.string().trim().min(1, "give it a title.").max(200, "keep the title under 200 characters."),
   why: z
     .string()
     .trim()
     .min(1, "say why it is here. that is the point of a canon.")
-    .max(WHY_MAX, `keep the why to ${WHY_MAX} characters`),
+    .max(WHY_MAX, `keep the why to ${WHY_MAX} characters.`),
   weight: weightSchema,
   /** "played to death": the pieces somebody keeps going back to */
   highlighted: z.boolean().default(false),
@@ -36,7 +36,7 @@ export const newLinkSchema = z.object({
   runtime: z
     .string()
     .trim()
-    .max(20, "keep the runtime short, like 1hr 47m")
+    .max(20, "keep the length short, like 1h 47m.")
     .refine((r) => !r || toMinutes(r) > 0, { error: (issue) => unread(String(issue.input)) })
     .optional(),
   /** what they say it is, where the address does not settle it */
@@ -116,6 +116,14 @@ const key = (handle: string) => `${DRAFTS_UNDER}${handle}`;
 /** fired on this page whenever the drafts change, so every view can follow */
 export const DRAFTS_EVENT = "canon:drafts";
 
+/**
+ * Where the shelf somebody starts on the front page is kept, before there is
+ * an account to keep it in. It stands where a handle does, and could never be
+ * one, so it is nobody's canon; and it is under the same roof as the rest, so
+ * a canon made later is offered it with everything else on the device.
+ */
+export const HERE = "your own";
+
 /** A draft, and whose canon it was added on, which is where it has to be cleared from. */
 export type Draft = Entry & { readonly on: string };
 
@@ -160,6 +168,17 @@ export function dropDrafts(gone: readonly Draft[]): void {
     const ids = new Set(gone.flatMap((draft) => (draft.on === on ? draft.work.id : [])));
     saveDrafts(on, loadDrafts(on).filter((draft) => !ids.has(draft.work.id)));
   }
+}
+
+/** Say something else about one, where it stands. False if this browser would not keep it. */
+export function changeDraft(draft: Draft, to: Partial<Pick<Entry, "why" | "weight" | "highlighted">>): boolean {
+  return saveDrafts(draft.on, loadDrafts(draft.on).map((d) => (d.work.id === draft.work.id ? { ...d, ...to } : d)));
+}
+
+/** One that was taken away, back in the place it had. */
+export function returnDraft(draft: Draft, at: number): boolean {
+  const rest = loadDrafts(draft.on).filter((d) => d.work.id !== draft.work.id);
+  return saveDrafts(draft.on, [...rest.slice(0, at), draft, ...rest.slice(at)]);
 }
 
 export type Accepts = { weight: Weight; highlighted: boolean };

@@ -1,6 +1,6 @@
 /* Things you press and things you write in. Square corners, flat stock. */
 
-/* the way in: lamplight, and there is one of these to a page.
+/* the way into the room: lamplight, and nothing else is.
    padded so that it is the letters that are in the middle, not the line they are on */
 .go {
   display: inline-block;
@@ -17,22 +17,31 @@
   background: var(--gilt);
 }
 
-/* anything else worth a button */
+/* everything else that does something: a block of ink. by lamplight ink is cream, and so is the block */
 .press {
   display: inline-block;
   min-height: 44px;
-  padding: 15px 17px 10px;
-  background: var(--night);
-  color: var(--card);
-  /* so it has an edge when the wall is nearly as dark as it is */
-  border: 1px solid var(--line);
+  padding: 15px 17px 11px;
+  background: var(--ink);
+  color: var(--on-ink);
   font: 720 16px/1.05 var(--spine);
   font-stretch: 92%;
+  text-align: left;
   text-decoration: none;
   cursor: pointer;
 }
 .press:hover {
-  color: var(--phos);
+  background: color-mix(in srgb, var(--ink) 84%, var(--on-ink));
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.2em;
+}
+/* the one thing a page or a form is for */
+.main {
+  padding: 20px 22px 16px;
+  font-size: 20px;
+  font-weight: 740;
+  font-stretch: 95%;
 }
 
 /* and what is barely one: words, underlined */
@@ -87,7 +96,7 @@ select.field {
 }
 .field[aria-invalid="true"] {
   border-color: var(--press);
-  box-shadow: inset 6px 0 0 var(--amber);
+  box-shadow: inset 6px 0 0 var(--press);
   padding-left: 18px;
 }
 
@@ -100,17 +109,37 @@ select.field {
 }
 .field[aria-invalid="true"]:autofill {
   box-shadow:
-    inset 6px 0 0 var(--amber),
+    inset 6px 0 0 var(--press),
     inset 0 0 0 99px var(--card);
 }
 
-/* what went wrong, in words. amber and a rule; red has another job */
+/* what went wrong, in words: a printer's slip, white and ruled. red has another job, and so has amber */
 .problem {
-  padding: 8px 12px 9px;
-  background: var(--amber);
+  padding: 7px 12px 8px;
+  background: var(--band-great);
   color: var(--press);
-  border-left: 6px solid var(--press);
-  font: 550 16px/1.35 var(--serif);
+  border: 2px solid var(--press);
+  border-left-width: 8px;
+  font: 600 16px/1.35 var(--serif);
+}
+
+/* the one that is chosen, out of any that could have been: a light on in a dark window. mint, everywhere */
+.chosen {
+  flex: none;
+  appearance: none;
+  width: 14px;
+  height: 18px;
+  border: 2px solid currentColor;
+  cursor: pointer;
+}
+.chosen:checked {
+  border: 4px solid var(--press);
+  background: var(--phos);
+}
+@media (forced-colors: active) {
+  .chosen {
+    appearance: auto;
+  }
 }
 
 /* a place kept for something that is not here yet. stands on the ledge, so it has no bottom edge */

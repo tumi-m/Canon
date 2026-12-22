@@ -19,6 +19,10 @@ test.describe("with accounts not switched on", () => {
     await page.goto("/signin");
     await expect(page.getByRole("heading", { name: "not switched on yet" })).toBeVisible();
     await expect(page.getByRole("button", { name: /Continue with/ })).toHaveCount(0);
+    // and says what there is instead, which works
+    await page.getByRole("link", { name: "start a shelf" }).click();
+    await expect(page).toHaveURL(/\/#yours$/);
+    await expect(page.locator("#yours").getByRole("textbox", { name: "what goes on it first?" })).toBeVisible();
   });
 
   test("the account pages, and the way back from a provider, all lead to that page", async ({ page }) => {

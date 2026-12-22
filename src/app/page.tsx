@@ -4,16 +4,15 @@ import { WEIGHT_LABEL, type Weight } from "@/lib/schema";
 import { accountsEnabled } from "@/lib/supabase/env";
 import { paperOf } from "@/components/cloth";
 import { Band } from "@/components/Cover";
-import EmptyShelf from "@/components/EmptyShelf";
 import Lines from "@/components/Lines";
 import Masthead, { Footer } from "@/components/Masthead";
 import RoomLauncher from "@/components/RoomLauncher";
 import { Strip } from "@/components/Shelves";
-import controls from "@/components/controls.module.css";
+import Yours, { Begin, Started } from "@/components/Yours";
 import styles from "./page.module.css";
 
 /** How many ems of the headline go to its measure: beside the shelf's titles, and on a phone, where it has the page to itself. */
-const HEADLINE = { em: 5.55, narrow: 4.9 };
+const HEADLINE = { em: 5.8, narrow: 4.9 };
 
 export default function Home() {
   const accounts = accountsEnabled();
@@ -32,17 +31,19 @@ export default function Home() {
           <Lines as="h1" of={LINE} {...HEADLINE} className={styles.headline} />
           <div className={styles.lede}>
             <p>
-              the films, videos, records and essays that actually changed you, each with a line on why, and where to
-              watch it. not a feed.
+              the films, videos, records and books that actually changed you, each with a line on why, and where to find
+              it. not a feed.
             </p>
             <p>
-              this shelf is <Link href={`/${canon.handle}`}>{canon.displayName}’s</Link>. <a href="#yours">yours</a>{" "}
-              starts empty.
+              this shelf is <Link href={`/${canon.handle}`}>{canon.displayName}’s</Link>. <Started />
             </p>
           </div>
+          <Begin accounts={accounts} className={styles.begin} />
         </div>
 
-        <Strip entries={canon.entries} region={canon.region} name={`${canon.displayName}’s canon`} rest={OUT} after={<Sleeve />} />
+        <div className={styles.theirs}>
+          <Strip entries={canon.entries} region={canon.region} name={`${canon.displayName}’s canon`} rest={OUT} after={<Sleeve />} />
+        </div>
 
         <section className={styles.room} data-on="night" aria-labelledby="room">
           <div className={styles.enter}>
@@ -59,31 +60,7 @@ export default function Home() {
           />
         </section>
 
-        <section className={styles.after} aria-labelledby="after">
-          <EmptyShelf
-            id="yours"
-            says="yours starts empty."
-            band="what goes on it first?"
-            action={
-              accounts ? (
-                <Link href="/signin" className={controls.press}>
-                  start your canon
-                </Link>
-              ) : null
-            }
-          >
-            <h2 id="after" className={styles.left}>
-              <span>shown to the people you invite, </span>
-              <span>and left to the ones who come after.</span>
-            </h2>
-          </EmptyShelf>
-        </section>
-
-        <p className={styles.state}>
-          {accounts
-            ? "early build. sign in, claim an address and put things on it. inviting people, and leaving it to them, comes next. until then a shelf is open to anyone with the link, or only to you. either way its titles and links go in a catalogue every canon shares, so put nothing secret in those."
-            : "early build. the shelves and the room work. where to watch things is an example for now, not looked up. accounts are not switched on for this copy yet, so nobody can start one here."}
-        </p>
+        <Yours region={canon.region} accounts={accounts} />
       </main>
       <Footer />
     </>
@@ -94,13 +71,11 @@ export default function Home() {
 function Sleeve() {
   return (
     <div className={styles.explain}>
-      <div>
+      <div className={styles.half}>
         <Lines as="h2" of={["the sleeve is theirs."]} em={7.9} />
-        <p>
-          the title and the picture come with it, and so does the thickness. six minutes is a sliver. six hours is a brick.
-        </p>
+        <p>its title, its picture, and as thick as it is long. six minutes is a sliver. six hours is a brick.</p>
       </div>
-      <div>
+      <div className={`${styles.half} ${styles.second}`}>
         <h2 className={styles.yours}>the band is yours.</h2>
         <p>one line on why, on one of three papers. anything that changed you is bound in red.</p>
         <ul className={styles.papers}>

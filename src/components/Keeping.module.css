@@ -31,9 +31,11 @@
 .slip {
   --paper-of: var(--band-great);
 }
-/* what went wrong is on amber, and in words. red has another job */
+/* what went wrong is ruled all round, and in words. red has another job, and so has amber */
 .trouble {
-  --paper-of: var(--amber);
+  box-shadow:
+    inset 0 0 0 2px var(--press),
+    0 3px 0 var(--night);
 }
 .slip > p {
   flex: 1 1 auto;
@@ -87,7 +89,7 @@ dialog .slip {
   vertical-align: -0.1em;
 }
 .lit {
-  background: var(--amber);
+  background: var(--ink);
 }
 
 /* ---------- places kept ---------- */
@@ -114,11 +116,73 @@ dialog .slip {
 /* in the list it lies down like everything else there */
 .laid {
   max-width: 620px;
+  height: auto;
   min-height: 0;
   border-bottom: 2px dashed var(--line);
 }
 .laid:hover {
   border-bottom-color: var(--ink);
+}
+
+@media (min-width: 861px) {
+  /* and on a shelf somebody is starting it is no thicker than the first place was */
+  .next {
+    max-width: calc(366 * var(--u));
+  }
+  /* the board runs off both sides, and what stands on it starts where everything else on the page does */
+  .started > * {
+    --gut: 0px;
+  }
+}
+/* where the window stops when something new stands on it: with the line over it in the picture, or a little air */
+.started ol {
+  scroll-margin-top: clamp(130px, 11vw, 210px);
+}
+@media (max-width: 860px) {
+  .started ol > li > a {
+    scroll-margin-top: 40px;
+  }
+}
+.said {
+  display: grid;
+  gap: clamp(28px, 3vw, 48px);
+}
+/* lying down it is the pile on the front page over again: beside what is out of it on a tablet, and no larger than a phone's in between */
+@media (min-width: 700px) and (max-width: 860px) {
+  .started.started > * {
+    --pu: calc(46cqw / 340);
+  }
+  .started li:has(> .next) {
+    grid-column: 1;
+  }
+  /* the pile stands on the board, and the wall over it is what gives when one thing on its own is not as tall as the
+     sleeve beside it. what is said about it all goes under both */
+  .started.started {
+    ol {
+      grid-template-rows: minmax(0, 1fr) repeat(var(--laid), auto);
+    }
+    /* the wall. left empty, a piece would be hung on it */
+    ol::before {
+      content: "";
+      grid-area: 1 / 1;
+    }
+    article {
+      grid-row: 1 / span calc(var(--laid) + 1);
+      padding-bottom: 32px;
+    }
+    ol::after {
+      grid-row: calc(var(--laid) + 2);
+    }
+    li:has(> .said) {
+      grid-area: calc(var(--laid) + 3) / 1 / auto / -1;
+      padding-top: 32px;
+    }
+  }
+}
+@media (max-width: 699px) {
+  .started.started > * {
+    --pu: calc(min(100cqw, 460px) / 352);
+  }
 }
 
 /* a new shelf: the place kept for the first one, and what to do about it beside it */

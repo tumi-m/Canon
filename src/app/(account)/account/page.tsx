@@ -1,17 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { clothOf } from "@/components/cloth";
 import controls from "@/components/controls.module.css";
-import { shelvesOf } from "@/components/Shelves";
-import { StandingSpine, vars } from "@/components/Spine";
 import { REGIONS } from "@/lib/availability";
 import { accountCanon, currentAccount } from "@/lib/profiles";
-import { sayTotal } from "@/lib/runtime";
-import type { Entry } from "@/lib/schema";
-import { draw, layOut, scaleFor, spanOf, TALL } from "@/lib/spine";
 import { accountsEnabled } from "@/lib/supabase/env";
 import { Said, Submit } from "../Form";
+import Kept from "../Kept";
 import Stand from "../Stand";
 import styles from "../account.module.css";
 import { signOut, updateProfile } from "./actions";
@@ -20,15 +15,18 @@ export const metadata: Metadata = { title: "your account — canon." };
 
 const PROVIDER_NAME: Record<string, string> = { google: "Google", apple: "Apple", email: "an email link" };
 
-type Search = { saved?: string; error?: string };
+type Search = { saved?: string; error?: string; go?: string };
 
 export default async function AccountPage({ searchParams }: { searchParams: Promise<Search> }) {
-  const { saved, error } = await searchParams;
+  const { saved, error, go } = await searchParams;
   if (!accountsEnabled()) redirect("/signin");
   const account = await currentAccount();
-  if (!account) redirect("/signin?next=/account");
+  // only the server knows what address theirs is at, so a link to "yours" from anywhere else comes by way of here
+  const home = go === "canon";
+  if (!account) redirect(`/signin?next=${home ? encodeURIComponent("/account?go=canon") : "/account"}`);
   const { user, profile } = account;
   if (!profile) redirect("/welcome");
+  if (home) redirect(`/${profile.handle}`);
 
   const providers = ((user.app_metadata.providers as string[] | undefined) ?? [user.app_metadata.provider as string])
     .filter(Boolean)
@@ -105,65 +103,16 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
             <legend className={controls.label}>where you watch from</legend>
             {Object.entries(REGIONS).map(([code, name]) => (
               <label key={code}>
-                <input type="radio" name="region" value={code} defaultChecked={code === profile.region} required />
+                <input type="radio" className={controls.chosen} name="region" value={code} defaultChecked={code === profile.region} required />
                 {name}
               </label>
             ))}
           </fieldset>
-          <Submit className={controls.go} busy="saving…" again={error !== undefined}>
+          <Submit className={`${controls.press} ${controls.main}`} busy="saving…" again={error !== undefined}>
             save
           </Submit>
         </div>
       </form>
     </Stand>
-  );
-}
-
-/** Units across the column. A shelf unit is a good deal smaller here than it is at home. */
-const ACROSS = 1000;
-
-/** All of it, shelf after shelf, on the one board: the spines and the ruler of the canon itself, only smaller. */
-function Kept({ entries }: { entries: readonly Entry[] }) {
-  const inOrder = shelvesOf(entries).flatMap((shelf) => shelf.entries);
-  const span = inOrder.reduce((sum, entry) => sum + spanOf(draw(entry)), 0);
-  const scale = Math.min(scaleFor([inOrder], ACROSS), ACROSS / span);
-  const { pieces, rows, total, untimed } = layOut(inOrder, { scale, measure: ACROSS });
-  const { long, ticks } = rows[0] ?? { long: 0, ticks: [] };
-  const said = sayTotal(total);
-  // after the last of them if there is board left, and if not, under it
-  const words = said.length * 13 + 20;
-  const outside = ACROSS - long >= words;
-  const clear = outside ? long : long - words;
-  return (
-    <div
-      className={styles.kept}
-      role="img"
-      aria-label={`${pieces.length === 1 ? "one piece" : `${pieces.length} pieces`} on your shelf, ${sayTotal(total, untimed)}`}
-    >
-      {pieces.map((piece) => (
-        <span
-          key={piece.id}
-          className={`${styles.spine} ${clothOf(piece)}`}
-          style={vars({ "--x": piece.x, "--t": piece.thick, "--tall": piece.height * TALL })}
-        >
-          {/* there is no wall over it for a title to stand on */}
-          <StandingSpine piece={{ ...piece, tall: piece.height * TALL, label: null }} />
-        </span>
-      ))}
-      <span className={styles.ruler}>
-        {ticks
-          .filter((tick) => tick.x < clear)
-          .map((tick) => (
-            <span key={tick.label} className={styles.tick} style={vars({ "--x": tick.x })}>
-              {tick.x + tick.label.length * 13 + 16 < clear ? tick.label : ""}
-            </span>
-          ))}
-        {total ? (
-          <span className={`${styles.tick} ${styles.end} ${outside ? "" : styles.inside}`} style={vars({ "--x": long })}>
-            {said}
-          </span>
-        ) : null}
-      </span>
-    </div>
   );
 }

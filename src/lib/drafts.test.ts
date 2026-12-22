@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { dropDrafts, entryFromLink, everyDraft, isDraft, kindFromUrl, loadDrafts, newLinkSchema, parseStored, saveDrafts } from "./drafts";
+import { claimHandleSchema } from "./account";
+import { changeDraft, dropDrafts, entryFromLink, everyDraft, HERE, isDraft, kindFromUrl, loadDrafts, newLinkSchema, parseStored, returnDraft, saveDrafts } from "./drafts";
 import { WHY_MAX } from "./schema";
 
 const good = {
@@ -40,6 +41,7 @@ describe("newLinkSchema", () => {
   it("takes a length it can read, or none", () => {
     for (const runtime of [undefined, "", "1hr 47m", "1h30", "500h"]) expect(newLinkSchema.safeParse({ ...good, runtime }).success, runtime).toBe(true);
     for (const runtime of ["90", "ages", "2h ish", "9999h", "99999999999999999h"]) expect(newLinkSchema.safeParse({ ...good, runtime }).success, runtime).toBe(false);
+    expect(newLinkSchema.safeParse({ ...good, runtime: "ages" }).error?.issues[0]?.message).toBe("say it like 1h 47m, or leave it blank.");
     expect(newLinkSchema.safeParse({ ...good, runtime: "9999h" }).error?.issues[0]?.message).toBe("500 hours is the most anything here can take.");
   });
 
@@ -125,6 +127,32 @@ describe("drafts on this device", () => {
     saveDrafts("ada", [draft("three"), draft("four")]);
     dropDrafts(everyDraft().filter((d) => ["one", "three"].includes(d.work.title)));
     expect(on(everyDraft())).toEqual(["ada/four", "tumelo/two"]);
+  });
+
+  it("on a shelf that is nobody's yet are where nobody's canon could ever be, and are offered to one all the same", () => {
+    expect(claimHandleSchema.safeParse(HERE).success).toBe(false);
+    saveDrafts(HERE, [draft("mine")]);
+    saveDrafts("tumelo", [draft("one")]);
+    expect(on(loadDrafts(HERE))).toEqual(["your own/mine"]);
+    expect(on(everyDraft())).toEqual(["tumelo/one", "your own/mine"]);
+  });
+
+  it("can be said differently where they are, and put back where they were", () => {
+    saveDrafts(HERE, [draft("one"), draft("two"), draft("three")]);
+    const [, two] = loadDrafts(HERE);
+    expect(changeDraft(two!, { why: "it grew on me.", weight: 1, highlighted: false })).toBe(true);
+    expect(loadDrafts(HERE).map((d) => [d.why, d.weight])).toEqual([
+      [good.why, 3],
+      ["it grew on me.", 1],
+      [good.why, 3],
+    ]);
+    const changed = loadDrafts(HERE)[1]!;
+    dropDrafts([changed]);
+    expect(on(loadDrafts(HERE))).toEqual(["your own/one", "your own/three"]);
+    // twice is once: it is pressed on a slip that is still there for a moment afterwards
+    returnDraft(changed, 1);
+    returnDraft(changed, 1);
+    expect(loadDrafts(HERE).map((d) => `${d.work.title}, ${d.why}`)).toEqual([`one, ${good.why}`, "two, it grew on me.", `three, ${good.why}`]);
   });
 
   it("are none at all where the browser keeps nothing", () => {

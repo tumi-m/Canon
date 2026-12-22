@@ -17,6 +17,27 @@
   container-type: inline-size;
   padding-bottom: 28px;
 }
+/* what was typed, where a title would be, and as large as there is room for all of it */
+.typed {
+  display: block;
+  padding: 4px 0 2px;
+  font: 740 min(46px, calc((100cqw - 2 * var(--inset)) / var(--letters) / 0.56)) / 1.1 var(--spine);
+  font-stretch: 88%;
+  white-space: nowrap;
+}
+.card {
+  display: grid;
+  gap: 18px;
+  justify-items: start;
+}
+.card p {
+  font: 690 clamp(28px, 2.5vw, 46px) / 1.04 var(--serif);
+  letter-spacing: -0.014em;
+  text-wrap: balance;
+}
+.card span {
+  display: block;
+}
 .back {
   max-width: 44em;
   padding: 30px var(--gut) 0;

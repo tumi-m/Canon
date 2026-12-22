@@ -6,6 +6,7 @@ import {
   claimSchema,
   emailSchema,
   isReserved,
+  onward,
   profileEditSchema,
   providerSchema,
   regionFrom,
@@ -55,6 +56,20 @@ describe("where a sign-in may send you afterwards", () => {
       "https://canon.so/auth/callback?next=%2Ftumelo%3Fview%3Dlist",
     );
     expect(callbackUrl("https://canon.so", "//evil.example")).toBe("https://canon.so/auth/callback?next=%2Faccount");
+  });
+});
+
+describe("and once they have", () => {
+  it("is by way of claiming an address, for an account that has none", () => {
+    expect(onward("/tumelo", true)).toBe("/tumelo");
+    expect(onward("/account?go=canon", false)).toBe("/welcome?next=%2Faccount%3Fgo%3Dcanon");
+  });
+
+  it("is straight to the one they picked, if they came from it", () => {
+    expect(onward("/welcome?handle=mara", false)).toBe("/welcome?handle=mara");
+    expect(onward("/welcome", false)).toBe("/welcome");
+    // somebody's canon, with a name that starts the same
+    expect(onward("/welcome_home", false)).toBe("/welcome?next=%2Fwelcome_home");
   });
 });
 

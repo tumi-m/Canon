@@ -19,6 +19,9 @@
 
    Red cloth means "changed me". It is not a link, an error, a focus
    ring or a selection.
+   Amber is lamplight, and means the room. Mint is the one that is
+   chosen, or out. Anything else that is pressed is a block of --ink
+   lettered in --on-ink.
    ============================================================ */
 
 :root {
@@ -32,6 +35,8 @@
   --ink-soft: #31443a;
   --line: #4f695b;
   --focus: #14201b;
+  /* what is lettered on a block of --ink */
+  --on-ink: #f1ead8;
 
   /* stock and cloth */
   --card: #f1ead8;
@@ -55,7 +60,7 @@
   --band-great: #fcf6e7;
   --band-solid: #d3decb;
 
-  /* the lamp, and the machine. phosphor is only legible on --night */
+  /* the lamp, which is the way into the room, and the machine. phosphor is only legible on --night */
   --amber: #f0b04a;
   --gilt: #f6cf86;
   --lamp: #e8923a;
@@ -105,6 +110,7 @@
     --ink-soft: #b9c2a8;
     --line: #6d8574;
     --focus: #6fe8a9;
+    --on-ink: #14201b;
 
     --page: #101c16;
     --card: #f3e4c3;
@@ -201,7 +207,7 @@ body {
 }
 
 ::selection {
-  background: var(--amber);
+  background: var(--phos);
   color: var(--press);
 }
 

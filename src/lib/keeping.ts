@@ -3,6 +3,7 @@ import { canonicalUrl } from "./links";
 import { formatMinutes, inWords, toMinutes } from "./runtime";
 import { KIND_LABEL, type Entry, type Weight } from "./schema";
 import type { Kept, Link } from "./shelf";
+import { layOut, MEASURE, scaleFor, spanOf } from "./spine";
 import { videoIdFrom } from "./youtube";
 
 /**
@@ -108,6 +109,29 @@ export const linkFrom = ({ work, why, weight, highlighted }: Entry): NewLink => 
   weight,
   highlighted,
 });
+
+/** Units to the minute for a shelf somebody is starting, largest first; what one piece may take of it; and the place kept after the last. */
+const STARTING = [12, 8, 5, 3.4, 2.4, 1.7, 1.2, 0.8, 0.5, 0.35, 0.25] as const;
+const FIRST = 300;
+export const NEXT = 340;
+
+/**
+ * How large to draw a shelf that is being started, all of it on one board
+ * whatever each piece did to anybody. The first thing on it is a book and not
+ * a wall, there is room for another beside the last, and only when it no
+ * longer goes on one board does it go on to the next. `room` is false when
+ * somebody has filled it to the end.
+ */
+export function startingScale(entries: readonly Entry[]): { readonly scale: number; readonly room: boolean } {
+  const longest = Math.max(1, ...entries.map((e) => spanOf({ minutes: toMinutes(e.work.runtime) || null })));
+  const most = Math.max(1, Math.min(6, Math.ceil(entries.length / 12)));
+  const fits = (scale: number) => {
+    const { rows } = layOut(entries, { scale });
+    return rows.length <= most && MEASURE - (rows.at(-1)?.long ?? 0) >= NEXT;
+  };
+  const scale = STARTING.find((s) => longest * s <= FIRST && fits(s)) ?? STARTING.find((s) => longest * s <= MEASURE - NEXT && fits(s));
+  return scale ? { scale, room: true } : { scale: scaleFor([entries]), room: false };
+}
 
 /** Where a piece is among the ones on its own shelf. */
 export function placeOf(entries: readonly Entry[], work: string): { at: number; of: number } | null {

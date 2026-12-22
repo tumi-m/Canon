@@ -9,15 +9,42 @@
   --ink: var(--band-let);
   --ink-soft: var(--band-let);
   --focus: var(--band-let);
-  margin: 0 calc(-1 * var(--over)) 0 calc(-1 * var(--side, 0px) - var(--over));
-  padding: 18px calc(var(--in) + var(--over)) 22px calc(var(--in) + var(--side, 0px) + var(--over));
+  --turned: calc(var(--side, 0px) + var(--over));
+  position: relative;
+  isolation: isolate;
+  margin: 0 calc(-1 * var(--over)) 0 calc(-1 * var(--turned));
+  padding: 22px calc(var(--in) + var(--over)) 24px calc(var(--in) + var(--turned));
   color: var(--band-let);
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--band) 74%, var(--press)) calc(var(--side, 0px) + var(--over)),
-    var(--band) 0
-  );
-  box-shadow: 0 2px 0 color-mix(in srgb, var(--card) 45%, var(--press));
+  /* under whichever it is, the same strip with nothing printed on it */
+  background: linear-gradient(90deg, color-mix(in srgb, var(--card) 70%, var(--press)) var(--turned), var(--card) 0);
+  box-shadow:
+    0 -1px 0 color-mix(in srgb, var(--card) 72%, var(--press)),
+    0 2px 0 color-mix(in srgb, var(--card) 45%, var(--press));
+  transition: color 0.2s 0.06s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .strip {
+    transition: none;
+  }
+}
+.unsaid {
+  --band: var(--card);
+  --band-let: var(--press);
+}
+.paperOver {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--band) 74%, var(--press)) var(--turned), var(--band) 0);
+}
+/* round it goes, from the spine */
+.wraps {
+  animation: wrap 0.34s var(--ease) both;
+}
+@keyframes wrap {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
 }
 
 .over {
@@ -32,7 +59,7 @@
 .why {
   display: block;
   width: 100%;
-  margin-top: 8px;
+  margin-top: 10px;
   padding: 10px 12px 12px;
   field-sizing: content;
   min-height: calc(3lh + 26px);
@@ -50,7 +77,7 @@
   font-weight: 450;
 }
 .why[aria-invalid="true"] {
-  box-shadow: inset 6px 0 0 var(--amber);
+  box-shadow: inset 6px 0 0 currentColor;
   padding-left: 18px;
 }
 .why + :global([role="alert"]) {
@@ -85,21 +112,6 @@
 .paper > span {
   padding-top: 3px;
 }
-/* the one it is going on has its window lit, as everywhere else */
-.paper input {
-  flex: none;
-  appearance: none;
-  width: 12px;
-  height: 16px;
-  border: 2px solid currentColor;
-  cursor: pointer;
-}
-.paper input:checked {
-  background: var(--amber);
-}
-.paper:has(:checked) {
-  box-shadow: 0 4px 0 var(--ink);
-}
 .paper:has(:focus-visible) {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
@@ -122,7 +134,7 @@
   gap: 10px;
   cursor: pointer;
 }
-.tick input {
+.box {
   flex: none;
   appearance: none;
   width: 18px;
@@ -131,7 +143,7 @@
   border: 2px solid currentColor;
   cursor: pointer;
 }
-.tick input:checked::before {
+.box:checked::before {
   content: "";
   display: block;
   height: 100%;
@@ -155,8 +167,15 @@
   }
 }
 @media (forced-colors: active) {
-  .paper input,
-  .tick input {
+  .box {
     appearance: auto;
+  }
+}
+/* all three on one line, on the narrowest phone there is */
+@media (max-width: 380px) {
+  .paper {
+    gap: 7px;
+    padding-inline: 9px;
+    font-size: 16px;
   }
 }

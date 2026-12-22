@@ -38,8 +38,7 @@
   border: 1.5px solid currentColor;
 }
 .on .window {
-  border-color: var(--amber);
-  background: var(--amber);
+  background: currentColor;
 }
 
 @media (max-width: 1360px) {
