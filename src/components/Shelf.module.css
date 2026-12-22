@@ -486,6 +486,11 @@
       }
     }
   }
+  /* the total makes way for the length of a piece that would be written across it */
+  .run:has(.piece[data-over] [data-part="title"] a:is(:hover, :focus-visible)) .end,
+  .run:has(.piece[data-over] > .slot:hover) .end {
+    visibility: hidden;
+  }
   /* too short a length of ruler to write in: beside it, over whatever hour is there */
   .beside,
   .behind {

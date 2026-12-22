@@ -753,19 +753,19 @@ test.describe("somebody's own canon", () => {
 
     let settle = await change("what one is for.");
     await page.getByRole("button", { name: "+ add a link" }).click();
-    await form(page).getByLabel("why it is here").focus();
+    await form(page).getByLabel("and say why.").focus();
     await page.keyboard.type("half a sentence");
     settle("lose it");
     await expect(form(page).locator(lost)).toBeVisible();
     await page.keyboard.type(", and the rest of it");
-    await expect(form(page).getByLabel("why it is here")).toHaveValue("half a sentence, and the rest of it");
+    await expect(form(page).getByLabel("and say why.")).toHaveValue("half a sentence, and the rest of it");
     await form(page).getByRole("button", { name: "show me" }).click();
     await expect(form(page)).toHaveCount(0);
     await expect(why).toBeFocused();
     await expect(why).toHaveValue("what one is for.");
     // what was in the form is there when it is opened again
     await page.getByRole("button", { name: "+ add a link" }).click();
-    await expect(form(page).getByLabel("why it is here")).toHaveValue("half a sentence, and the rest of it");
+    await expect(form(page).getByLabel("and say why.")).toHaveValue("half a sentence, and the rest of it");
     await page.keyboard.press("Escape");
     await page.unrouteAll();
     await page.getByRole("button", { name: "save it" }).click();

@@ -84,6 +84,12 @@ export default function Shelf<E extends Entry>({
   const shelf = layOut(entries, { scale, measure, high, bare });
   const out = rest ?? atRest(entries)?.work.id;
   const last = shelf.rows.at(-1);
+  const sum = sumOf(shelf);
+  // half a total, sticking out from under the length of the piece pointed at, was another total
+  const overSum = (piece: Placed) => {
+    const { from, to } = saidAt(piece, measure);
+    return piece.row === shelf.rows.length - 1 && from < sum.at[1] && to > sum.at[0];
+  };
   const total = sayTotal(shelf.total, shelf.untimed);
   const evenings = life ? sayLife(shelf.total, shelf.untimed) : null;
   // room for something at least this wide after the last piece, or it goes underneath instead
@@ -120,6 +126,7 @@ export default function Shelf<E extends Entry>({
               key={piece.id}
               className={`${styles.piece} ${clothOf(piece)} ${piece.sliver ? styles.sliver : ""}`}
               data-rest={piece.id === out ? "" : undefined}
+              data-over={overSum(piece) ? "" : undefined}
               style={vars({
                 "--x": round(piece.x),
                 "--t": round(piece.thick),
@@ -227,9 +234,8 @@ function Stood({
   const span = piece.minutes ?? NOMINAL;
   const note = noteFor(piece, pile);
   const slip = slipFor(piece);
-  // what the ruler says when it is pointed at goes in its own length of the ruler, or if that is too short, beside it
-  const wide = slip.length * 7.6 + 10;
-  const says = piece.thick >= wide ? "" : piece.x + piece.thick + wide < measure ? styles.beside : styles.behind;
+  const { side } = saidAt(piece, measure);
+  const says = side ? styles[side] : "";
   return (
     <a
       href={`#${anchorOf(piece.entry)}`}
@@ -274,17 +280,30 @@ function Stood({
   );
 }
 
+/** Where on the ruler its length is said when it is pointed at: in its own length of it, or if that is too short, beside it. */
+function saidAt(piece: Placed, measure: number): { side?: "beside" | "behind"; from: number; to: number } {
+  const [from, to] = [piece.x, piece.x + piece.thick];
+  const wide = slipFor(piece).length * 7.6 + 10;
+  if (piece.thick >= wide) return { from, to };
+  return to + wide < measure ? { side: "beside", from, to: to + wide } : { side: "behind", from: from - wide, to };
+}
+
+/** Where the total is written: after the last piece, or if the shelf is full, under the end of it. */
+function sumOf(shelf: ReturnType<typeof layOut>) {
+  const long = shelf.rows[shelf.rows.length - 1]?.long ?? 0;
+  const words = sayTotal(shelf.total).length * 7.5 + 12;
+  const outside = shelf.measure - long >= words;
+  return { words, outside, at: outside ? ([long, long + words] as const) : ([long - words, long] as const) };
+}
+
 /** The boards the pieces stand on, each with its ruler: hours, and under anything nobody timed, hatching. */
 function Boards({ shelf }: { shelf: ReturnType<typeof layOut> }) {
+  const { words, outside } = sumOf(shelf);
   return (
     <div className={styles.boards} aria-hidden="true">
       {shelf.rows.map((row, i) => {
         const end = i === shelf.rows.length - 1;
         const untimed = shelf.pieces.filter((p) => p.row === i && p.minutes === null);
-        const total = sayTotal(shelf.total);
-        const words = total.length * 7.5 + 12;
-        // the total goes after the last piece, or if the shelf is full, under the end of it
-        const outside = shelf.measure - row.long >= words;
         const clear = end && shelf.total ? row.long - (outside ? 0 : words) : shelf.measure + 8;
         return (
           <div key={i} className={styles.board} style={vars({ "--row": i, "--board": round(row.down), "--titles": round(row.titles) })}>
@@ -309,7 +328,7 @@ function Boards({ shelf }: { shelf: ReturnType<typeof layOut> }) {
             {end && shelf.total ? (
               <span
                 className={`${styles.end} ${outside ? styles.outside : ""}`}
-                data-t={total}
+                data-t={sayTotal(shelf.total)}
                 style={vars({ "--x": round(row.long) })}
               />
             ) : null}

@@ -111,6 +111,24 @@ test.describe("a shelf of your own, on the front page", () => {
     await expect(yours(page).getByRole("textbox", { name: "what goes on it first?" })).toBeVisible();
   });
 
+  test("a double click puts it there once, and the next one can follow as fast as it can be written", async ({ page }) => {
+    await page.goto("/");
+    await yours(page).getByRole("button", { name: "+ add a link" }).click();
+    const write = async (title: string) => {
+      await form(page).getByLabel("paste a link,").fill(`https://example.invalid/${title}`);
+      await form(page).getByLabel("what it is called").fill(title);
+      await form(page).getByLabel("and say why.").fill(`because of ${title}.`);
+    };
+    await write("one");
+    await form(page).getByRole("button", { name: "and add another" }).dblclick();
+    await expect(form(page).getByText("“one” is on the shelf. what is next?")).toBeVisible();
+    await expect(form(page).locator("[aria-invalid=true]")).toHaveCount(0);
+    await write("two");
+    await form(page).getByRole("button", { name: "put it on the shelf" }).dblclick();
+    await expect(form(page)).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "yours has two things on it." })).toBeVisible();
+  });
+
   test("shows the spine being made, as thick as what is written, and says when nobody has timed it", async ({ page }) => {
     await page.goto("/");
     await yours(page).getByRole("button", { name: "+ add a link" }).click();
@@ -124,9 +142,9 @@ test.describe("a shelf of your own, on the front page", () => {
     await expect.poll(thick).toBeCloseTo(60, 0);
     await form(page).getByLabel("how long").fill("2h 30m");
     await expect.poll(thick).toBeCloseTo(150, 0);
-    // more than there is table for is drawn to a smaller scale, and the ruler under it says so
+    // longer than there is table for: it takes all of it, and it is the hours under it that are drawn closer
     await form(page).getByLabel("how long").fill("10h");
-    await expect.poll(thick).toBeCloseTo(300, 0);
+    await expect.poll(thick).toBeCloseTo(340, 0);
     await expect(making.locator('[class*=Making_end][data-t="10h"]')).toHaveCount(1);
   });
 

@@ -249,11 +249,16 @@ export function AddLinkForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /** when the last one was put on the shelf. the second press of a double click is not another piece, and it used to be kept as one */
-  const landed = useRef(-Infinity);
+  /**
+   * The last one put on the shelf, and when. The second press of a double
+   * click is not another piece, and it used to be kept as one: it finds the
+   * form as it was sent, or just emptied. Anything else in it is somebody quick.
+   */
+  const landed = useRef({ at: -Infinity, url: "", why: "" });
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (performance.now() - landed.current < 600) return;
+    const last = landed.current;
+    if (performance.now() - last.at < 600 && ((!url && !why) || (url === last.url && why === last.why))) return;
     const another = ((e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value === "another";
     const parsed = newLinkSchema.safeParse({
       url: address,
@@ -279,7 +284,7 @@ export function AddLinkForm({
       setErrors({ form: "this browser would not keep it. private browsing, perhaps?" });
       return;
     }
-    landed.current = performance.now();
+    landed.current = { at: performance.now(), url, why };
     // it is somewhere else now, so there is nothing here to lose
     empty();
     if (!another) return onClose();
