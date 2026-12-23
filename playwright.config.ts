@@ -24,7 +24,10 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
   // ci keeps playwright-report/ when something fails, so something has to write it. the traces are in it
-  reporter: process.env.CI ? [["github"], ["html", { open: "never" }]] : "list",
+  // and a line for each test as it ends: a machine stopped at its limit had nothing to say about what it was doing
+  reporter: process.env.CI ? [["list"], ["github"], ["html", { open: "never" }]] : "list",
+  // under ci's own limit, so a run that is stuck ends with a report and not with the machine taken away
+  globalTimeout: process.env.CI ? 75 * 60_000 : 0,
   /* The room is drawn by WebGL, and in CI and in sandboxes that means a
      software rasteriser at a few frames a second — a furnished room with a
      fire, a moon and shadows is seconds per frame there. Every assertion is
