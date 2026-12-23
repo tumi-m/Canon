@@ -1771,8 +1771,9 @@ export function fitCinema({ scene, world, palette: p, scans, keep, timber, metal
       fix(paper, print(w, h, [which * POSTER_PX.w, 0, POSTER_PX.w, POSTER_PX.h], sheet), on(wall, along, y, 6.5));
       fix(brass, framed(w, h, 6, 1, 9, 1.8), on(wall, along, y, 5));
     };
-    hang(WALLS.front, -44, 1);
-    hang(WALLS.front, 124, 2);
+    // half way between two lamps, whose shells are a good deal wider than what holds them up
+    hang(WALLS.front, 1, 1);
+    hang(WALLS.front, 169, 2);
     hang(WALLS.front, 884, 0);
     hang(WALLS.right, -745 - midZ, 3);
     hang(WALLS.left, midZ - 270, 4);

@@ -79,7 +79,7 @@ type Face = keyof typeof FACES;
 const type = (face: Face, weight: number | string, size: number) => `${weight} ${size}px ${FACES[face]()}`;
 
 /** Lines of type set on a screen or a plaque, centred, top to bottom. */
-type Line = { text: string; size: number; colour: string; gap?: number; font?: Face };
+type Line = { text: string; size: number; colour: string; gap?: number; font?: Face; weight?: number };
 
 function setLines(ctx: CanvasRenderingContext2D, lines: readonly Line[], width: number, height: number) {
   const total = lines.reduce((h, l) => h + l.size * 1.25 + (l.gap ?? 0), 0);
@@ -89,7 +89,7 @@ function setLines(ctx: CanvasRenderingContext2D, lines: readonly Line[], width: 
   for (const line of lines) {
     y += line.gap ?? 0;
     ctx.fillStyle = line.colour;
-    ctx.font = type(line.font ?? "mono", line.font === "spine" ? 700 : line.font === "serif" ? 400 : 500, line.size);
+    ctx.font = type(line.font ?? "mono", line.weight ?? (line.font === "spine" ? 700 : line.font === "serif" ? 400 : 500), line.size);
     ctx.fillText(line.text, width / 2, y, width - 60);
     y += line.size * 1.25;
   }
@@ -473,11 +473,15 @@ export function plaqueTexture(): THREE.Texture {
     ctx,
     [
       { text: "the capsule", size: 84, colour: cloth.ink, font: "spine" },
-      { text: "sealed until its date", size: 34, colour: cloth.quiet, gap: 14 },
+      /* Two lines of it, in the ink the name is in: as one line, small and grey,
+         it was gone from four steps off, and then all the card said was "the
+         capsule", which tells nobody anything. */
+      { text: "sealed until", size: 52, weight: 600, colour: cloth.ink, gap: 6 },
+      { text: "its date", size: 52, weight: 600, colour: cloth.ink },
     ],
     w,
     // set high, to leave the foot of it for the seal
-    h - 120,
+    h - 84,
   );
   tooth(ctx, 12, 31);
   return printed(ctx);

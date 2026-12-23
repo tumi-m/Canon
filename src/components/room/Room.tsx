@@ -9,7 +9,7 @@ import { linkSchema, type Entry, type Region, type Weight } from "@/lib/schema";
 import { typeset } from "@/lib/lettering";
 import { channelLabel, channelsFrom, MISSING, posterFor, surf, thumbnailFor } from "@/lib/youtube";
 import { createRoomSound, STRIDE, type RoomSound } from "@/lib/roomSound";
-import { alongWay, buildWorld, clearAt, collide, G, nearestUnit, noRoomFor, routeTo, standAt, viewpointFor, type Face, type Pose, type World } from "./world";
+import { alongWay, behindWall, buildWorld, clearAt, collide, G, nearestUnit, noRoomFor, routeTo, standAt, viewpointFor, type Face, type Pose, type World } from "./world";
 import { buildStage, hitOf, type Screen, type Stage } from "./scene";
 import { createDarkroom, FULL_EXPOSURE, type Darkroom, type DarkroomState } from "./trace";
 import { VENUES, venueById, type VenueId } from "./venues";
@@ -947,7 +947,8 @@ function RoomScene({
           for (const probe of probes) {
             raycaster.setFromCamera(aimed.set(around.x + probe.x, around.y + probe.y), stage.camera);
             const first = raycaster.intersectObjects(stage.targets, true)[0];
-            if (first && first.distance < 1500 && (!best || first.distance < best.distance)) best = first;
+            // whatever a wall is in front of, everything behind it is behind the wall as well
+            if (first && first.distance < 1500 && (!best || first.distance < best.distance) && !behindWall(now.current.world, stage.camera.position, first.point)) best = first;
             if (best && probe === probes[0]) break;
           }
           return best;

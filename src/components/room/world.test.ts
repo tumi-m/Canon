@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Entry } from "@/lib/schema";
-import { alongWay, buildWorld, clearAt, collide, fits, G, hash, isTakenUp, lensFor, lying, LYING, nearestUnit, OUT, PILED, noRoomFor, placeAt, reach, routeTo, sectionsFor, sidle, signOf, standAt, viewpointFor, type Face, type World } from "./world";
+import { alongWay, behindWall, buildWorld, clearAt, collide, fits, G, hash, isTakenUp, lensFor, lying, LYING, nearestUnit, OUT, PILED, noRoomFor, placeAt, reach, routeTo, sectionsFor, sidle, signOf, standAt, viewpointFor, type Face, type World } from "./world";
 import { loadArrangement, NOTHING_MOVED, type Arrangement, type Place, type Stood } from "@/lib/arrange";
 import { getCanon } from "@/lib/canon";
 import { VENUES, venueById } from "./venues";
@@ -310,6 +310,40 @@ describe("viewpointFor", () => {
     }
   });
 
+  /* Key four in the vault stood you in the next room, a step from the round door,
+     looking at the steel of it: the trolley was on the far side of the wall. */
+  it.each(VENUES.map((v) => v.id))("never stands you behind a wall, a rack or a door from what you came for: %s", (id) => {
+    for (const canon of [entries, canonOf(1), canonOf(4), canonOf(9), canonOf(22), canonOf(60)]) {
+      const there = venueWorld(id, canon);
+      const behind: string[] = [];
+      // what the building is made of that you cannot see over, but for what a shelf is let into
+      const solid = there.things.filter((t) => t.built && t.height > G.floorY && (t.from ?? 0) < 100);
+      for (const face of facesOf(there)) {
+        const inside = (t: (typeof solid)[number], x: number, z: number) => {
+          const [sin, cos] = [Math.sin((t.rot * Math.PI) / 180), Math.cos((t.rot * Math.PI) / 180)];
+          const [dx, dz] = [x - t.x, z - t.z];
+          return Math.abs(dx * cos - dz * sin) < t.width / 2 && Math.abs(dx * sin + dz * cos) < t.depth / 2;
+        };
+        const between = solid.filter((t) => t.key !== face.key && !inside(t, face.fx, face.fz) && !/^(books|boxes)-/.test(t.key));
+        for (const aspect of [16 / 9, 1440 / 900, 4 / 3, 3 / 4, 390 / 844]) {
+          const at = viewpointFor(face, there, aspect);
+          const theta = (face.rot * Math.PI) / 180;
+          for (const across of [-0.4, 0, 0.4]) {
+            const to = { x: face.fx + Math.cos(theta) * face.width * across, z: face.fz - Math.sin(theta) * face.width * across };
+            for (let i = 0; i < 200; i++) {
+              const [x, z] = [at.x + ((to.x - at.x) * i) / 200, at.z + ((to.z - at.z) * i) / 200];
+              const met = between.find((t) => inside(t, x, z));
+              if (met) behind.push(`${face.label}, ${canon.length} pieces, at ${aspect.toFixed(2)}: from ${at.x.toFixed(0)} ${at.z.toFixed(0)} there is ${met.label} in front of it`);
+            }
+          }
+        }
+      }
+      expect(behind).toEqual([]);
+      // and the room says so itself: there is nothing in it that it has given up on
+      expect([...there.already], `${canon.length} pieces`).toEqual([]);
+    }
+  });
+
   it("looks down into a crate and level at a shelf", () => {
     for (const unit of world.units) {
       const at = viewpointFor(unit, world);
@@ -392,6 +426,51 @@ describe("viewpointFor", () => {
   it("puts the back bookcase straight ahead of the door", () => {
     const back = world.units[0]!;
     expect(viewpointFor(back, world).yaw).toBeCloseTo(0, 6);
+  });
+});
+
+describe("what the dot is on", () => {
+  const eyeAt = (x: number, z: number) => ({ x, y: 0, z });
+  // where the ray meets it: the front of the case
+  const frontOf = (unit: World["units"][number], s: World["units"][number]["sleeves"][number], out = 60) => {
+    const theta = (unit.rot * Math.PI) / 180;
+    return { x: s.x + Math.sin(theta) * out, y: -s.y, z: s.z + Math.cos(theta) * out };
+  };
+
+  it("does not reach through the steel round the vault's door to the trolley behind it", () => {
+    const vault = venueWorld("vault", entries);
+    const loose = vault.units.find((u) => u.furniture === "crate")!;
+    for (const s of loose.sleeves) expect(behindWall(vault, eyeAt(-162, 15), frontOf(loose, s, 0)), s.key).toBe(true);
+    // nor, from the other side of the first room, through the door itself where it stands open
+    const board = { x: vault.board.fx, y: -vault.board.fy, z: vault.board.fz };
+    expect(behindWall(vault, eyeAt(-210, -10), board)).toBe(true);
+  });
+
+  it("goes through the hole, on a slant as well as straight, and by the sides of it that you cannot walk through", () => {
+    const vault = venueWorld("vault", entries);
+    const chief = vault.units[0]!;
+    for (const from of [eyeAt(vault.start.x, vault.start.z), eyeAt(0, 300), eyeAt(180, 200)]) for (const s of chief.sleeves) expect(behindWall(vault, from, frontOf(chief, s)), `${s.key} from ${from.x}`).toBe(false);
+    // over to the left of the hole at the height of your eyes, where the plan has the wall begin: and at your feet it has begun
+    const beyond = (y: number) => ({ x: -190, y, z: -380 });
+    expect(behindWall(vault, { x: -190, y: 0, z: 100 }, beyond(-10))).toBe(false);
+    expect(behindWall(vault, { x: -190, y: 0, z: 100 }, beyond(-480))).toBe(true);
+  });
+
+  it.each(VENUES.map((v) => v.id))("still reaches everything on a shelf from where you are stood to look at it: %s", (id) => {
+    for (const canon of [entries, canonOf(4), canonOf(22), canonOf(60)]) {
+      const there = venueWorld(id, canon);
+      for (const aspect of [16 / 9, 3 / 4, 390 / 844]) {
+        for (const unit of there.units) {
+          const at = viewpointFor(unit, there, aspect);
+          for (const s of unit.sleeves) expect(behindWall(there, eyeAt(at.x, at.z), frontOf(unit, s, unit.furniture === "shelf" ? 60 : 0)), `${unit.label}: ${s.key}, ${canon.length} pieces`).toBe(false);
+        }
+        for (const face of [there.screen, there.capsule, there.board]) {
+          const at = viewpointFor(face, there, aspect);
+          expect(behindWall(there, eyeAt(at.x, at.z), { x: face.fx, y: -face.fy, z: face.fz }), face.label).toBe(false);
+        }
+        for (const l of there.loci) expect(behindWall(there, eyeAt(there.hearth!.fx + 500, there.hearth!.fz), { x: l.x, y: -l.y, z: l.z }), l.key).toBe(false);
+      }
+    }
   });
 });
 

@@ -28,7 +28,7 @@ const ROOF = -PLAN.ceiling!;
 
 /** The wall between the two rooms, and the hole in it: its middle and how wide it is, at the mouth and at the throat. */
 const WALL = { out: -100, in: -210 } as const;
-const HOLE = { y: -36, r: 250, throat: 236 } as const;
+const HOLE = { y: -PLAN.hole!.y, r: PLAN.hole!.r + 14, throat: PLAN.hole!.r } as const;
 
 type Keep = <T extends { dispose(): void }>(thing: T) => T;
 
@@ -1147,7 +1147,11 @@ export function fitVault({ scene, world, palette, scans, keep }: Site): Fitted {
         candela: 700_000,
         at: new THREE.Vector3(side * LINE.x, LINE.y - 14, z),
         to: new THREE.Vector3(side * LINE.x, FLOOR, z),
-        size: 58,
+        /* Half of what it was. It hangs a hand's breadth over the end of the
+           block, and from a lamp any wider than this some of what is in the way
+           is right under it and some of it is on the floor: there is no one
+           distance to soften an edge by, and it broke into saw teeth. */
+        size: 29,
         angle: 1.47,
         soft: 0.12,
         map: 2048,
@@ -1408,7 +1412,10 @@ export function fitVault({ scene, world, palette, scans, keep }: Site): Fitted {
      Pressed and folded, not joined: two-millimetre sheet with its edges turned
      back, flush doors you put your fingers into, a plate to kick, and a strip
      of light in the hood. The boards are where the cases already are. */
-  const strip = keep(lightSource(palette.light, 5));
+  /* Half as bright as the tubes overhead, which is as white, and with half the
+     glow round it: any more and it lay over the top row like a veil, and black
+     card was grey. */
+  const strip = keep(lightSource(palette.light, 2.5));
   /* The back of a bay is sprayed, not bare. Bare, it was a mirror with nothing
      in front of it but the backs of the cases, and the gap over the lower row
      was a slot cut through to nothing. */
@@ -1430,10 +1437,15 @@ export function fitVault({ scene, world, palette, scans, keep }: Site): Fitted {
     const front = 75;
     const foot = FLOOR + unit.fy;
     const top = h / 2;
-    // two cheeks from the floor to the hood, and the flange each has turned in along its front
+    /* Two cheeks from the floor to the hood, and the flange each has turned in
+       along its front. The flange keeps its shadow to itself: a finger in front
+       of the last case in a row and under a lamp that is nearly over it, what it
+       threw was one square of the lamp's map wide, and broken: a row of dashes
+       down the end of the band, like a fault in the printing. */
+    const turnedIn = new Bench(unit.fx, -unit.fy, unit.fz, (unit.rot * Math.PI) / 180);
     for (const s of [-1, 1]) {
       s0.fix(belted, slab(6, top + 10 - foot, 150, { ease: 1, grain: "z" }), s * (w / 2 + 6), (top + 10 + foot) / 2, 0);
-      s0.fix(belted, slab(19, top + 6 - foot - 9, 5, { ease: 1.4, grain: "x" }), s * (w / 2 + 0.5), (top + 6 + foot + 9) / 2, front + 1);
+      turnedIn.fix(belted, slab(19, top + 6 - foot - 9, 5, { ease: 1.4, grain: "x" }), s * (w / 2 + 0.5), (top + 6 + foot + 9) / 2, front + 1);
       // spot welds down it, ground nearly flush
       for (let y = foot + 60; y < top - 10; y += 58) s0.fix(cabinet, spun([[2.8, 0], [2.4, 0.7], [0, 1]], 12, 0.2), s * (w / 2 + 3), y, front + 3.4, out);
     }
@@ -1505,6 +1517,7 @@ export function fitVault({ scene, world, palette, scans, keep }: Site): Fitted {
     s0.fix(grime, scuffs(w + 14, 34), 0, foot + Math.max(panel - named, 8) + 16, front + 10.6);
     s0.fix(shadow, slab(w + 4, 12, 130, { ease: 1 }), 0, foot + 6, 0);
     s0.hang(scene, [plate, lit, strip, white, grime]);
+    standing.push(...turnedIn.hang(scene, [belted]).children);
     for (const part of s0.group.children as THREE.Mesh[]) (part.material === lit || part.material === strip ? shining : standing).push(part);
     /* What the strip gives the top row, which is close under the ceiling and
        had the least of the tubes. Too near and too small to need a shadow. */
@@ -1675,11 +1688,12 @@ export function fitVault({ scene, world, palette, scans, keep }: Site): Fitted {
     for (const s of [-1, 1]) over.fix(brass, new THREE.CylinderGeometry(7.5, 7.5, 2, 20).rotateZ(out), s * 65, -2, 44);
     over.fix(filament, new THREE.CylinderGeometry(2.6, 2.6, 118, 12).rotateZ(out), 0, -3, 44);
     stays(over.hang(scene, [brass, filament]));
-    for (const x of [-34, 34]) {
-      const glow = new THREE.PointLight(new THREE.Color("#ffcf9a"), 5_200, 460, 2);
-      glow.position.set(x, -8, 46).applyAxisAngle(new THREE.Vector3(0, 1, 0), over.group.rotation.y).add(over.group.position);
-      scene.add(glow);
-    }
+    // turned down at the card. shining every way there is, it lit the wall behind it more than what it was hung there for
+    const reading = new THREE.SpotLight(new THREE.Color("#ffd3a0"), 105_000, 620, 1.12, 0.9, 2);
+    over.group.updateWorldMatrix(true, false);
+    over.group.localToWorld(reading.position.set(0, -12, 54));
+    over.group.localToWorld(reading.target.position.set(0, -36 - board.height * 1.05, 6));
+    scene.add(reading, reading.target);
   }
 
   /* ---------- the way in ---------- */

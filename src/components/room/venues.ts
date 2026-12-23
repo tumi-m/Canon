@@ -228,6 +228,7 @@ export const VENUES: readonly Venue[] = [
         { x: -715, z: -100, rot: 0, half: 335, low: 165, of: "wall-left" },
         { x: 685, z: -100, rot: 0, half: 365, low: 165, of: "wall-right" },
       ],
+      hole: { x: 0, y: 36, r: 236 },
       fixed: [
         // deposit boxes: three walls of the strongroom and both sides of the way out of it, and the old ones by the door
         { key: "boxes-left", label: "a wall of boxes", x: -G.roomX + 24, z: -874, rot: 90, width: 1300, depth: 48, height: 580 },
@@ -343,7 +344,7 @@ export const VENUES: readonly Venue[] = [
         ...[-1290, 24].map((z, i) => ({ key: `lamp-left-${i}`, label: "the lamp", x: -G.roomX + 30, z, rot: 90, width: 100, depth: 60, from: 170, height: 600 })),
         ...[-1020, -470, 596].map((z, i) => ({ key: `lamp-right-${i}`, label: "the lamp", x: G.roomX - 30, z, rot: -90, width: 100, depth: 60, from: 170, height: 600 })),
         ...[160, -330].map((x, i) => ({ key: `lamp-front-${i}`, label: "the lamp", x, z: G.frontZ - 30, rot: 180, width: 100, depth: 60, from: 170, height: 600 })),
-        ...[44, -124, -884].map((x, i) => ({ key: `poster-front-${i}`, label: "a poster", x, z: G.frontZ - 6, rot: 180, width: 142, depth: 12, from: 228, height: 444 })),
+        ...[-1, -169, -884].map((x, i) => ({ key: `poster-front-${i}`, label: "a poster", x, z: G.frontZ - 6, rot: 180, width: 142, depth: 12, from: 228, height: 444 })),
         { key: "poster-right", label: "a poster", x: G.roomX - 6, z: -745, rot: -90, width: 142, depth: 12, from: 228, height: 444 },
         { key: "poster-left", label: "a poster", x: -G.roomX + 6, z: 270, rot: 90, width: 142, depth: 12, from: 228, height: 444 },
       ],

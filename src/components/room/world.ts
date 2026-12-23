@@ -177,6 +177,7 @@ export type TvSet = {
  * capsule. Enough to work out where to stand to see all of it.
  */
 export type Face = Pick<Unit, "fx" | "fy" | "fz" | "rot" | "width" | "height"> & {
+  readonly key?: string;
   readonly furniture?: Furniture;
 } & Partial<Pick<Unit, "slot" | "sleeves">>;
 
@@ -285,7 +286,12 @@ export type Plan = {
   readonly fixed?: readonly (Standing & Pick<Thing, "label" | "height" | "from">)[];
   /** the flat faces of walls that are not the four outside ones, each part of something in `standing` */
   readonly walls?: readonly Wall[];
+  /** a round hole through one of those walls, at its narrowest: wider at your eyes than it is at your feet, which is all that `standing` knows of it */
+  readonly hole?: Hole;
 };
+
+/** Its middle, +y down like the rest, and how far it is from there to the edge. */
+export type Hole = { readonly x: number; readonly y: number; readonly r: number };
 
 /** A flat upright face a picture could hang on: a place on it, the way it faces, and how far it runs either side of that place. */
 export type Wall = Stood & {
@@ -388,6 +394,8 @@ export type World = {
   readonly door?: Home["door"];
   /** the walls that are inside the four outside ones, where there are any */
   readonly walls?: readonly Wall[];
+  /** and the round hole in one of them, if that is how you get through it */
+  readonly hole?: Hole;
   /** everything on the floor and what is built in, where it is now */
   readonly things: readonly Thing[];
   /** the ones of those you can move */
@@ -820,6 +828,7 @@ function asItCame(
     ...(plan.ceiling === undefined ? {} : { ceiling: plan.ceiling }),
     ...(plan.door === undefined ? {} : { door: plan.door }),
     ...(plan.walls === undefined ? {} : { walls: plan.walls }),
+    ...(plan.hole === undefined ? {} : { hole: plan.hole }),
   };
 }
 
@@ -1014,6 +1023,33 @@ export function lensFor(aspect: number): number {
   return Math.max(42, Math.min(72, tall));
 }
 
+type Round = { readonly out: number; readonly round: number };
+/**
+ * The nearest to square on that will do, from as far off as `back` or not much
+ * nearer: a crate has its name standing up over it, and from any nearer that is
+ * off the top. If there is nowhere like that, then from no nearer than takes all
+ * of it in; and if there is nowhere like that either, the furthest off there is.
+ * Asked on every frame of something being carried, so not in small steps.
+ */
+function roundTo(does: (at: Round) => boolean, least: number, back: number): Round | null {
+  let next: Round | null = null;
+  for (const [from, to] of [[back, back - 40], [back - 40, least], [least, OVER]] as const) {
+    // any further round than this and it is the end of it you are looking at
+    for (let turn = 0; turn <= 56; turn += 7) {
+      for (const side of turn ? [1, -1] : [1]) {
+        const round = (side * turn * Math.PI) / 180;
+        for (let out = from; out >= Math.max(next ? next.out + 1 : 0, to); out -= 20) {
+          if (!does({ out, round })) continue;
+          next = { out, round };
+          break;
+        }
+        if (next && to !== OVER) return next;
+      }
+    }
+  }
+  return next;
+}
+
 /** As far back as you are ever stood to look at something you might want to take. */
 const ARM = 830;
 /** And no nearer than this to the middle of what you are looking down on. */
@@ -1054,6 +1090,11 @@ function caseNear(unit: Face, down: number): { aside: number; down: number } {
  * further off, looking over whatever is in the way. The facing is worked out from wherever that leaves you, so the shelf
  * is centred even if the ideal spot was out of reach.
  *
+ * What you cannot look over is a wall. The trolley in the vault stands with its
+ * front to one, and as far back from it as you would like to be is the next
+ * room: the list walked you out there and stood you facing the steel of the
+ * door. So you go round it until there is nothing of the building in between.
+ *
  * You are looking at one of the cases on it, not at the middle of it. The middle
  * of a shelf with two rows is the board between them, and the middle of one with
  * an even number across is the gap: you arrived with nothing to take, and the
@@ -1064,8 +1105,8 @@ function caseNear(unit: Face, down: number): { aside: number; down: number } {
  */
 export function viewpointFor(
   unit: Face,
-  /** given where you come in as well, it never stands you in a gap there is no way into: nor, once there, out of */
-  world: Pick<World, "boxes" | "bounds"> & Partial<Pick<World, "start">>,
+  /** given where you come in as well, it never stands you in a gap there is no way into: nor, once there, out of. given what is in it, never behind a wall */
+  world: Pick<World, "boxes" | "bounds"> & Partial<Pick<World, "start" | "things">>,
   /** the view's width over its height */
   aspect = 16 / 9,
   /** the camera's vertical field of view, in degrees */
@@ -1124,6 +1165,14 @@ export function viewpointFor(
       break;
     }
     [x, z] = spot(out);
+  }
+  const walls = world.things?.filter((thing) => thing.built && thing.height > EYES) ?? [];
+  if (walls.length && hidden(walls, unit, { x, z }, 0)) {
+    const found = roundTo(({ out, round }) => {
+      const [px, pz] = spot(out, round);
+      return stands(px, pz) && !hidden(walls, unit, { x: px, z: pz }, 0);
+    }, least, back);
+    if (found) [x, z] = spot(found.out, found.round);
   }
   const dx = ax - x;
   const dz = az - z;
@@ -1564,7 +1613,7 @@ function shutOff(world: World, see = true, already = world.already): Shut | null
       const off = Math.hypot(dx, dz);
       const before = liesFlat(face) || dx * sin + dz * cos >= off / 2;
       if (off > reachOf(world, face) || !before || !clearAt(at.x, at.z, world.boxes, world.bounds) || !ground(at.x, at.z)) return { key: face.key, how: "no way there", why: `nobody could get to ${face.label}` };
-      if (see && was !== "out of sight" && hidden(world, face, at)) return { key: face.key, how: "out of sight", why: `it would hide ${face.label}` };
+      if (see && was !== "out of sight" && hidden(world.things, face, at)) return { key: face.key, how: "out of sight", why: `it would hide ${face.label}` };
     }
   }
   return null;
@@ -1599,8 +1648,8 @@ function owning(world: Omit<World, "already">): World {
   return room;
 }
 
-/** Is something tall enough standing between you and it? Looked for at five places across it. */
-function hidden(world: World, face: Face & { readonly key: string }, from: Point): boolean {
+/** Is any of this tall enough, and standing between you and it? Looked for at five places across it, and `spare` of them that are not the middle can be behind something. */
+function hidden(things: readonly Thing[], face: Face, from: Point, spare = 1): boolean {
   const middle = G.floorY - face.fy;
   // half of it one way, as a place in the room
   const [cos, sin] = turnOf(face.rot);
@@ -1610,35 +1659,72 @@ function hidden(world: World, face: Face & { readonly key: string }, from: Point
   const [x0, x1] = [Math.min(from.x, face.fx - Math.abs(halfX)), Math.max(from.x, face.fx + Math.abs(halfX))];
   const [z0, z1] = [Math.min(from.z, face.fz - Math.abs(halfZ)), Math.max(from.z, face.fz + Math.abs(halfZ))];
   const lost = new Set<number>();
-  for (const thing of world.things) {
-    if (thing.flat || thing.height <= Math.min(middle, EYES) || thing.key === face.key || thing.carries.includes(face.key)) continue;
+  for (const thing of things) {
+    if (thing.flat || thing.height <= Math.min(middle, EYES) || thing.key === face.key || (face.key !== undefined && thing.carries.includes(face.key))) continue;
     const far = Math.hypot(thing.width, thing.depth) / 2;
     if (thing.x + far < x0 || thing.x - far > x1 || thing.z + far < z0 || thing.z - far > z1) continue;
-    // not the books on the walls, or the boxes: the shelves you came for are let into them
-    if (isBooks(thing)) continue;
+    // not the books on the walls, or the boxes, or anything else that what you came for is let into: that is behind it, or round it
+    if (isBooks(thing) || (thing.built && holds(thing, face.fx, face.fz))) continue;
     const [you, centre, edge] = [into(thing, from.x, from.z), into(thing, face.fx, face.fz), into(thing, end.x, end.z)];
     for (const across of [0, -0.8, -0.4, 0.4, 0.8]) {
       if (!lost.has(across) && blocks(thing, you, { x: centre.x + (edge.x - centre.x) * across, z: centre.z + (edge.z - centre.z) * across }, middle)) lost.add(across);
     }
   }
-  return lost.has(0) || lost.size > 1;
+  return lost.has(0) || lost.size > spare;
 }
 
-/** Does the line from your eyes to a place `high` off the floor go through this? Both measured from the thing. */
-function blocks(thing: Thing, a: Point, b: Point, high: number): boolean {
+/** How far along the line from one place to another it goes into this, and comes out again. Both measured from the thing. */
+function crossing({ width, depth }: Pick<Rect, "width" | "depth">, a: Point, b: Point): readonly [number, number] | null {
   let [enters, leaves] = [0, 1];
-  for (const [start, end, half] of [[a.x, b.x, thing.width / 2], [a.z, b.z, thing.depth / 2]] as const) {
+  for (const [start, end, half] of [[a.x, b.x, width / 2], [a.z, b.z, depth / 2]] as const) {
     if (Math.abs(end - start) < 1e-9) {
-      if (Math.abs(start) >= half) return false;
+      if (Math.abs(start) >= half) return null;
       continue;
     }
     const [one, two] = [(-half - start) / (end - start), (half - start) / (end - start)];
     enters = Math.max(enters, Math.min(one, two));
     leaves = Math.min(leaves, Math.max(one, two));
-    if (enters >= leaves) return false;
+    if (enters >= leaves) return null;
   }
+  return [enters, leaves];
+}
+
+/** Does the line from your eyes to a place `high` off the floor go through this? Both measured from the thing. */
+function blocks(thing: Thing, a: Point, b: Point, high: number): boolean {
+  const met = crossing(thing, a, b);
+  if (!met) return false;
+  const [enters, leaves] = met;
   const at = (along: number) => EYES + (high - EYES) * along;
   return Math.min(at(enters), at(leaves)) < thing.height && Math.max(at(enters), at(leaves)) > (thing.from ?? 0);
+}
+
+/** How much of a thing goes up past your eyes: all of a wall, and of a fireplace the chimney behind the mantel. */
+const upright = (thing: Thing): Rect | null => {
+  if (!thing.built || thing.flat || thing.from || thing.height <= EYES || thing.key === "set") return null;
+  if (!thing.top) return thing;
+  const depth = thing.depth / 2 + thing.top.z - thing.top.depth / 2;
+  return { ...outOf(thing, 0, (depth - thing.depth) / 2), rot: thing.rot, width: thing.width, depth };
+};
+
+/**
+ * Is there a wall between your eyes and the place you are pointing at? All that
+ * was ever asked about the dot was which of the things you can take was under
+ * it, and with the steel of the round door filling the picture it offered you a
+ * record from the next room. Asking it of everything that is drawn takes longer
+ * than a frame does, and where the walls are is on the plan: so it is asked of
+ * that. Both places are in the scene's axes, +y UP, as in placeAt.
+ */
+export function behindWall({ things, hole }: Pick<World, "things" | "hole">, eye: Point3, at: Point3): boolean {
+  const high = (along: number) => eye.y + (at.y - eye.y) * along;
+  const open = (along: number) => hole !== undefined && Math.hypot(eye.x + (at.x - eye.x) * along - hole.x, high(along) + hole.y) < hole.r;
+  return things.some((thing) => {
+    const wall = upright(thing);
+    // what it is let into, or hung on, is not in front of it
+    if (!wall || holds(wall, at.x, at.z, 40)) return false;
+    const met = crossing(wall, into(wall, eye.x, eye.z), into(wall, at.x, at.z));
+    // over the top of it, or through the hole in it
+    return met !== null && Math.min(...met.map(high)) < thing.height - G.floorY && !met.every(open);
+  });
 }
 
 /** Would this leave you on the wrong side of it? Being stood in the middle of it is another matter: standAt sees to that. */
