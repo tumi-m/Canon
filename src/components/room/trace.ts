@@ -115,14 +115,75 @@ const fullScreen = /* glsl */ `
  * hide — and the raster frame is lit by that. The lettering stays lettering.
  */
 const PASSES = 4;
+/** what the test strip is read in: enough of the picture to say how bright all of it is */
+const STRIP = { width: 48, height: 30 } as const;
+/** as far as a print may be pushed or held back. Past that something is wrong with it that more light would not mend */
+const PUSH = { least: 0.7, most: 1.6 } as const;
+
+/**
+ * How long to leave the print under the lamp, from a test strip: pairs, how
+ * bright the raster frame is at a place and how bright the print is there.
+ *
+ * Not every lamp in the room asks for a shadow — one that hangs where nobody
+ * could tell shines through what is in front of it, and in the tracer nothing
+ * does. So a print is a little darker than the frame it comes up over, and the
+ * room dimmed because you had stood still in it. A photographer would give it a
+ * little longer. What it is matched to is the average of how many stops apart
+ * they are: by the plain average one bulb would settle it for the whole room.
+ */
+export function exposure(strip: ArrayLike<number>): number {
+  // black is black in both: it says nothing about either
+  const dark = 0.004;
+  let apart = 0;
+  for (let i = 0; i + 1 < strip.length; i += 2) apart += Math.log((strip[i]! + dark) / (strip[i + 1]! + dark));
+  const push = Math.exp(apart / Math.max(1, Math.floor(strip.length / 2)));
+  return Number.isFinite(push) ? Math.min(PUSH.most, Math.max(PUSH.least, push)) : 1;
+}
+
+/** colours painted on corners → the same in fours, kept so that what has not changed is not baked again */
+const inFours = new WeakMap<object, { four: THREE.BufferAttribute; version: number }>();
+
+/**
+ * Puts every colour painted on a corner in four numbers, and gives back what
+ * undoes it.
+ *
+ * The tracer pours the whole room into one buffer, made to fit whatever it
+ * comes to first, in an order that is different every visit. If that has no
+ * colours of its own the buffer is made for red, green, blue and alpha, and
+ * anything with only the three went in as nothing at all: black. That is the
+ * flagstones and all the dressed stone in the library, the rock and the floor
+ * of the seed bank — most of what light bounces off. The rasteriser, which
+ * would build every shader again for a fourth number, never sees it.
+ */
+export function colourInFours(scene: THREE.Object3D): () => void {
+  const were = new Map<THREE.BufferGeometry, THREE.BufferAttribute | THREE.InterleavedBufferAttribute>();
+  scene.traverse((object) => {
+    const { geometry } = object as THREE.Mesh;
+    const three = geometry?.getAttribute("color");
+    if (!three || were.has(geometry) || (three.itemSize === 4 && three.array instanceof Float32Array)) return;
+    const version = "version" in three ? three.version : three.data.version;
+    let known = inFours.get(three);
+    if (!known || known.version !== version) {
+      const four = new THREE.BufferAttribute(new Float32Array(three.count * 4), 4);
+      for (let i = 0; i < three.count; i++) four.setXYZW(i, three.getX(i), three.getY(i), three.getZ(i), three.itemSize === 4 ? three.getW(i) : 1);
+      four.version = version;
+      inFours.set(three, (known = { four, version }));
+    }
+    were.set(geometry, three);
+    geometry.setAttribute("color", known.four);
+  });
+  return () => were.forEach((three, geometry) => geometry.setAttribute("color", three));
+}
+
 const printMaterial = () =>
   new THREE.ShaderMaterial({
     uniforms: {
       traced: { value: null },
       raster: { value: null },
       ratio: { value: null },
-      /** which pass: 0 compares, then averages; the last lights the raster frame */
+      /** which pass: 0 compares, then averages; the last lights the raster frame, and the one after that is the test strip for it */
       step: { value: 0 },
+      push: { value: 1 },
     },
     depthTest: false,
     depthWrite: false,
@@ -132,16 +193,18 @@ const printMaterial = () =>
       uniform sampler2D raster;
       uniform sampler2D ratio;
       uniform int step;
+      uniform float push;
       varying vec2 vUv;
       ${EXPAND}
       float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
       vec3 frame(ivec2 p) { return expand(texelFetch(raster, p, 0).rgb); }
       void main() {
         ivec2 size = textureSize(raster, 0);
-        ivec2 p = ivec2(gl_FragCoord.xy);
+        ivec2 p = step > ${PASSES} ? ivec2(vUv * vec2(size)) : ivec2(gl_FragCoord.xy);
         vec3 here = frame(p);
-        if (step == ${PASSES}) {
-          gl_FragColor = vec4(here * clamp(texelFetch(ratio, p, 0).rgb, 0.3, 3.0), 1.0);
+        if (step >= ${PASSES}) {
+          vec3 print = here * clamp(texelFetch(ratio, p, 0).rgb, 0.3, 3.0);
+          gl_FragColor = step == ${PASSES} ? vec4(print * push, 1.0) : vec4(luma(here), luma(print), 0.0, 1.0);
           return;
         }
         float level = log(luma(here) + 0.01);
@@ -208,6 +271,9 @@ export function createDarkroom(room: Scene, onChange: () => void): Darkroom {
   const tray = () => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
   const clean = tray();
   const trays = [tray(), tray()] as const;
+  const strip = new THREE.WebGLRenderTarget(STRIP.width, STRIP.height, { type: THREE.FloatType, depthBuffer: false });
+  /** how long this print is given. Settled once, before anybody sees it: a print whose light went up and down as it came would be a lamp failing */
+  let push: number | null = null;
   /** the pass count the print was made at: a finished one is not made again every frame */
   let cleaned = -1;
   const uniform = (name: string) => (developer.material as THREE.ShaderMaterial).uniforms[name]!;
@@ -265,9 +331,11 @@ export function createDarkroom(room: Scene, onChange: () => void): Darkroom {
              moved is re-baked, and the tree is refitted rather than rebuilt. */
           if (taken !== room.version) {
             room.air.visible = false;
+            const undo = colourInFours(room.scene);
             try {
               tracer.setScene(room.scene, room.camera);
             } finally {
+              undo();
               room.air.visible = true;
             }
             taken = room.version;
@@ -301,12 +369,22 @@ export function createDarkroom(room: Scene, onChange: () => void): Darkroom {
         for (const target of [clean, ...trays]) target.setSize(raster.width, raster.height);
         uniform("traced").value = traced.texture;
         uniform("raster").value = raster.texture;
-        for (let step = 0; step <= PASSES; step++) {
+        const pass = (step: number, from: THREE.WebGLRenderTarget | null, onto: THREE.WebGLRenderTarget) => {
           uniform("step").value = step;
-          uniform("ratio").value = step ? trays[(step - 1) % 2]!.texture : null;
-          renderer.setRenderTarget(step === PASSES ? clean : trays[step % 2]!);
+          uniform("ratio").value = from?.texture ?? null;
+          renderer.setRenderTarget(onto);
           developer.render(renderer);
+        };
+        for (let step = 0; step < PASSES; step++) pass(step, step ? trays[(step - 1) % 2]! : null, trays[step % 2]!);
+        const lit = trays[(PASSES - 1) % 2]!;
+        if (push === null) {
+          pass(PASSES + 1, lit, strip);
+          const read = new Float32Array(STRIP.width * STRIP.height * 4);
+          renderer.readRenderTargetPixels(strip, 0, 0, STRIP.width, STRIP.height, read);
+          push = exposure(read.filter((_, i) => i % 4 < 2));
+          uniform("push").value = push;
         }
+        pass(PASSES, lit, clean);
         renderer.setRenderTarget(before);
         cleaned = tracer.samples;
       }
@@ -317,6 +395,7 @@ export function createDarkroom(room: Scene, onChange: () => void): Darkroom {
       developing = false;
       cover = 0;
       cleaned = -1;
+      push = null;
       tracer?.reset();
       if (state !== "failed") set("ready");
     },
@@ -331,7 +410,7 @@ export function createDarkroom(room: Scene, onChange: () => void): Darkroom {
       tracer = null;
       developer.dispose();
       developer.material.dispose();
-      for (const target of [clean, ...trays]) target.dispose();
+      for (const target of [clean, ...trays, strip]) target.dispose();
     },
   };
 }

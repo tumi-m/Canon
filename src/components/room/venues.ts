@@ -154,11 +154,14 @@ export const VENUES: readonly Venue[] = [
         { key: "hoop-a", x: -110, y: -350, z: -800 },
         { key: "hoop-b", x: 90, y: -350, z: 60 },
       ],
-      // the hangings either side of the door, rod and all, and the shield over it
+      // the hangings either side of the door, rod and all, the shield over it, the candles, and what the noticeboard is read by
       fixed: [
         { key: "hanging-left", label: "the tapestry", x: -690, z: G.frontZ - 16, rot: 180, width: 470, depth: 32, from: 104, height: 690 },
         { key: "hanging-right", label: "the tapestry", x: 660, z: G.frontZ - 16, rot: 180, width: 400, depth: 32, from: 124, height: 670 },
         { key: "arms", label: "the shield", x: 0, z: G.frontZ - 24, rot: 180, width: 310, depth: 48, from: 570, height: 836 },
+        { key: "candles-left", label: "the candle bracket", x: -219, z: G.frontZ - 30, rot: 180, width: 70, depth: 60, from: 268, height: 412 },
+        { key: "candles-right", label: "the candle bracket", x: 219, z: G.frontZ - 30, rot: 180, width: 70, depth: 60, from: 268, height: 412 },
+        { key: "lamp-board", label: "the light over the noticeboard", x: -G.roomX + 46, z: 606, rot: 90, width: 44, depth: 92, from: 430, height: 520 },
       ],
       home: {
         furniture: [

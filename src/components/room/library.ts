@@ -323,11 +323,11 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
     });
   };
 
-  const lamps: { from: THREE.Vector3; to: THREE.Vector3; candela: number }[] = [];
+  const lamps: { from: THREE.Vector3; to: THREE.Vector3; candela: number; angle: number; colour: string }[] = [];
   const reflector = keep(lightSource("#ffe2b8", 8));
 
   /** a swan-necked brass lamp over a shelf, reaching out far enough to light the whole of it */
-  const swan = (wall: THREE.Matrix4, x: number, y: number, out: number, reach: number, aim: THREE.Vector3, candela: number) => {
+  const swan = (wall: THREE.Matrix4, x: number, y: number, out: number, reach: number, aim: THREE.Vector3, candela: number, angle = 0.6, colour = "#ffeedb") => {
     const head = new THREE.Vector3(x, y + 12, out + reach);
     const neck = new THREE.CatmullRomCurve3([
       new THREE.Vector3(x, y - 26, out), new THREE.Vector3(x, y - 24, out + 16), new THREE.Vector3(x, y + 22, out + 34), new THREE.Vector3(x, y + 56, out + reach * 0.55), new THREE.Vector3(x, y + 50, out + reach * 0.86), head,
@@ -340,7 +340,7 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
     fix(hood.applyQuaternion(turn).translate(head.x, head.y, head.z), brass, wall);
     const lit = new THREE.CircleGeometry(12, 24).rotateX(Math.PI / 2).translate(0, -15, 0);
     fix(lit.applyQuaternion(turn).translate(head.x, head.y, head.z), reflector, wall);
-    lamps.push({ from: head.clone().addScaledVector(down, 17).applyMatrix4(wall), to: aim.clone().applyMatrix4(wall), candela });
+    lamps.push({ from: head.clone().addScaledVector(down, 17).applyMatrix4(wall), to: aim.clone().applyMatrix4(wall), candela, angle, colour });
   };
 
   const bookcase = (wall: THREE.Matrix4, bays: readonly Bay[], seed: number, ends: { readonly left: boolean; readonly right: boolean }) => {
@@ -532,9 +532,16 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
   bookcase(westWall, between(-hearth.z + breast + 20, -G.backZ - DEEP - STEP, []), 23, { left: true, right: false });
   bookcase(westWall, between(-420, -hearth.z - breast - 20, at(90).map((u) => bayOf(u, -u.fz, u.fx + G.roomX + 75))), 37, { left: true, right: true });
 
-  for (const { from, to, candela } of lamps) {
+  /* The noticeboard hangs in the corner furthest from the fire and from both
+     hoops, and it is where a visitor is told how to add something. So it has
+     the lamp the canon's shelves have, nearer to and so wider, and as warm as the
+     candles beside it. */
+  const { board } = world;
+  swan(westWall, -board.fz, -board.fy + board.height / 2 + 34, 0, 74, new THREE.Vector3(-board.fz, -board.fy - 14, 12), 125_000, 0.95, "#ffd9ac");
+
+  for (const { from, to, candela, angle, colour } of lamps) {
     // no shadow of its own: nothing stands between it and the books it is for
-    const light = new THREE.SpotLight(new THREE.Color("#ffeedb"), candela, 1000, 0.6, 1, 2);
+    const light = new THREE.SpotLight(new THREE.Color(colour), candela, 1000, angle, 1, 2);
     light.position.copy(from);
     light.target.position.copy(to);
     scene.add(light, light.target);
@@ -630,23 +637,38 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
     }
     // the same fire the den has: it is laid by the flames, which are the same flames
     for (const piece of burning.wood) fix(piece, burning.glowing, west);
-    // a deep bed of ash, burning underneath
-    const ashes = keep(finished(scans, "dressed-stone", { colour: "#4d4844", relief: 1.4, rough: 1.4, extra: { vertexColors: true } }));
-    const bed = new THREE.PlaneGeometry(2, 2, 56, 40).rotateX(-Math.PI / 2);
+    /* A deep bed of ash, burning underneath. Cut from the same photograph as the
+       hearth, it had the hearth's own veins in it and an outline round it, and was
+       a hole in the stone. It is dust: no veins, nothing to throw a shadow at its
+       edge, and at the edge less and less of it until there is only the stone. */
+    const ashes = keep(new THREE.MeshStandardMaterial({ map: keep(dust()), roughness: 1, transparent: true, depthWrite: false }));
+    const deep = (x: number, z: number) => {
+      const fall = Math.max(0, 1 - Math.hypot(x / 118, z / 78));
+      return 0.4 + 23 * smooth(0, 0.9, fall) + (mottle(x, 3, z, 13) - 0.5) * 15 * smooth(0, 0.35, fall);
+    };
+    const bed = new THREE.PlaneGeometry(262, 176, 72, 48).rotateX(-Math.PI / 2);
     const lie = bed.getAttribute("position");
-    const drift = (x: number, z: number) => mottle(x, 3, z, 34) - 0.5;
-    for (let i = 0; i < lie.count; i++) {
-      // a square of it pulled in to a round heap, with a ragged skirt
-      const [u, v] = [lie.getX(i), lie.getZ(i)];
-      const [a, b] = [u * Math.sqrt(1 - (v * v) / 2), v * Math.sqrt(1 - (u * u) / 2)];
-      const out = 1 + drift(a * 90, b * 60) * 0.5 * Math.hypot(a, b);
-      const [x, z] = [a * 112 * out, b * 66 * out];
-      const fall = Math.max(0, 1 - a * a - b * b);
-      lie.setXYZ(i, x, 0.6 + 21 * fall ** 0.7 + drift(x * 2.2, z * 2.2) * 9 * Math.min(1, fall * 3), z);
-    }
+    for (let i = 0; i < lie.count; i++) lie.setY(i, deep(lie.getX(i), lie.getZ(i)));
     bed.computeVertexNormals();
-    // white where it has burnt out, black where it has not
-    fix(dyed(metred(bed), (x, _y, z) => 0.18 + 0.9 * smooth(-0.22, 0.3, drift(x * 1.6 + 40, z * 1.6))).translate(0, 11, 80), ashes, west);
+    const heap = put(bed.translate(0, 11, 82).applyMatrix4(west), ashes);
+    heap.castShadow = false;
+    scene.add(heap);
+    // and what has dropped off the logs since: charcoal, some of it still going
+    const roll = shuffled(0xc1de);
+    const live = keep(lightSource("#ff7a22", 0.95));
+    for (let i = 0; i < 84; i++) {
+      const hot = i % 2 === 0;
+      const [round, out, size] = [roll() * Math.PI * 2, (hot ? 0.2 : 0.3) + (hot ? 0.55 : 0.68) * roll(), hot ? 0.5 + roll() * 0.9 : 1.4 + roll() * roll() * 5];
+      const lump = new THREE.IcosahedronGeometry(size, 1);
+      const v = lump.getAttribute("position");
+      for (let k = 0; k < v.count; k++) {
+        const swell = 0.6 + 0.8 * mottle(v.getX(k) + i * 50, v.getY(k), v.getZ(k), size * 1.6);
+        v.setXYZ(k, v.getX(k) * swell * 1.3, v.getY(k) * swell * 0.8, v.getZ(k) * swell);
+      }
+      lump.computeVertexNormals();
+      const [x, z] = [Math.cos(round) * 104 * out, Math.sin(round) * 62 * out];
+      fix(dyed(metred(lump.rotateY(roll() * 6)), () => 0.03 + 0.05 * roll()).translate(x, 11 + deep(x, z) + size * 0.2, 82 + z), hot ? live : burning.glowing, west);
+    }
     // more wood, waiting in a basket: all of it on the hearth, between the pier and the edge
     const basket = scans.model("basket", [1.5, 1.9, 1.2]);
     if (basket) {
@@ -1375,6 +1397,44 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
     }
     scene.add(arms);
 
+    /* Two candles on a bracket either side of the door. The hoops are over the
+       middle of the room and there was nothing at this end: the wall was lit the
+       same all over, from nowhere, and what stands against it stood in no light
+       of its own. From here the light runs along the wall, which is what shows
+       that it is rough, and out past the chair and the clock, which is what
+       stands them clear of it. */
+    for (const s of [-1, 1]) {
+      const [x, y, out] = [s * 219, 58, 44];
+      const bracket: THREE.BufferGeometry[] = [slab(13, 74, 4, { ease: 1.4 }).translate(x, y - 40, 2)];
+      for (const dy of [-70, -10]) bracket.push(new THREE.SphereGeometry(3.2, 10, 6).scale(1, 1, 0.6).translate(x, y + dy, 4.4));
+      const arm = [[-58, 4], [-66, 16], [-58, 34], [-34, 44], [-8, out]] as const;
+      bracket.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(arm.map(([dy, z]) => new THREE.Vector3(x, y + dy, z))), 30, 2.6, 8));
+      bracket.push(slab(44, 5, 7, { ease: 1.2 }).translate(x, y - 6, out));
+      const tallow: THREE.BufferGeometry[] = [];
+      const wicks: Wick[] = [];
+      const at3 = new THREE.Vector3();
+      for (const [e, long] of [[-1, 34], [1, 25]] as const) {
+        const cx = x + e * 19;
+        bracket.push(turned([[0, 0], [11, 1], [15, 5], [14, 7], [0, 4]], 22).translate(cx, y - 3, out));
+        tallow.push(turned([[0, 0], [7, 0], [6.6, 3], [6.2, long - 2], [5.4, long], [2, long - 2.4], [0, long - 2.6]], 16).translate(cx, y + 1, out));
+        tallow.push(rod(2, long * 0.6, 6, 0.6).translate(cx + 5.6 * e, y + 1 + long * 0.66, out + 1.6));
+        fix(rod(0.6, 7, 5).translate(cx, y + 2 + long, out), wick, south);
+        at3.set(cx, y + 2.5 + long, out).applyMatrix4(south);
+        wicks.push({ x: at3.x, y: at3.y, z: at3.z, tall: 0.9 + r() * 0.3 });
+      }
+      for (const [pieces, material] of [[bracket, blacked], [tallow, wax]] as const) {
+        const mesh = put(joined(pieces).applyMatrix4(south), material);
+        // as the hoops are: a candle lights the floor under it, whatever it is standing in
+        mesh.castShadow = false;
+        scene.add(mesh);
+      }
+      alight(wicks, scene, 3.1, 14);
+      const light = bareLamp({ colour: "#ffc27e", candela: 100_000, at: new THREE.Vector3(x, y + 48, out + 6).applyMatrix4(south), size: 12, map: 512, clear: 40, spread: 100 });
+      // it is for this end of the room: the shelves have lamps of their own
+      light.distance = 1100;
+      scene.add(light);
+    }
+
     // hangings, for the draught: wool, on an iron rod, gone brown with the smoke
     for (const [x, w, h, seed] of [[-690, 400, 560, 61], [660, 330, 520, 68]] as const) {
       const old = (ctx: CanvasRenderingContext2D, cw: number, ch: number) => {
@@ -1484,6 +1544,36 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
       }
     },
   };
+}
+
+/**
+ * What is left of a winter's fires: grey dust, whiter where it burnt out
+ * completely, with crumbs of charcoal in it. How much of it there is goes in the
+ * alpha, and gives out a grain at a time towards the edge.
+ */
+function dust(): THREE.Texture {
+  const [w, h] = [512, 336];
+  const data = new Uint8Array(w * h * 4);
+  const r = shuffled(0xa5e5);
+  for (let y = 0, i = 0; y < h; y++) {
+    for (let x = 0; x < w; x++, i += 4) {
+      const far = Math.hypot((x / w) * 2 - 1, (y / h) * 2 - 1) + (mottle(x, y, 3, 74) - 0.5) * 0.55;
+      const [grain, clod] = [r(), mottle(x, y, 11, 9)];
+      const there = smooth(0, 0.4, 1.5 * (1 - smooth(0.42, 0.9, far)) - 0.35 * grain - 0.55 * clod);
+      const burnt = smooth(0.64, 0.74, mottle(x, y, 20, 15));
+      const grey = (64 + 80 * (mottle(x, y, 9, 60) - 0.5) + 34 * (grain - 0.5) + 60 * (clod - 0.5)) * (1 - 0.65 * burnt);
+      // by firelight anything not a little blue is the colour of sand
+      data.set([grey * 0.96, grey, grey * 1.06, 255 * there], i);
+    }
+  }
+  const texture = new THREE.DataTexture(data, w, h);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.anisotropy = 8;
+  texture.needsUpdate = true;
+  return texture;
 }
 
 /** Two pages of an old book: a column of black letter a side, a big initial, and a brown edge. */
