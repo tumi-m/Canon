@@ -1211,7 +1211,7 @@ test.describe("an address of this site", () => {
     // an hour old, so whatever asks who this is has to ask for a new one, and here nobody answers
     const session = JSON.parse(Buffer.from(me.cookie.value.replace(/^base64-/, ""), "base64url").toString()) as object;
     const old = Buffer.from(JSON.stringify({ ...session, expires_at: 1, expires_in: 0 })).toString("base64url");
-    for (const file of ["/room/light/den.bin", "/room/models/sofa.glb", "/room/surfaces/boards.webp"]) {
+    for (const file of ["/room/light/den.bin", "/room/models/gilt-frame.glb", "/room/surfaces/boards.webp"]) {
       const got = await request.head(file, { headers: { cookie: `${me.cookie.name}=base64-${old}` }, timeout: 10_000 });
       expect(got.status(), file).toBe(200);
       expect(got.headers()["set-cookie"], file).toBeUndefined();

@@ -8,7 +8,7 @@ const nextConfig: NextConfig = {
   // seven megabytes of furniture: kept for a day, and shown from the shelf while a newer one is looked for.
   // the files by the folders they are in, and not everything under /room: a page at that address was kept as well
   headers: async () =>
-    ["/room/:folder(light|models|surfaces)/:file+", "/room/night.webp"].map((source) => ({
+    ["/room/:folder(light|models|surfaces)/:file+", "/room/:outside(night|heath).webp"].map((source) => ({
       source,
       headers: [{ key: "cache-control", value: "public, max-age=86400, stale-while-revalidate=2592000" }],
     })),
