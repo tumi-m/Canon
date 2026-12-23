@@ -1396,6 +1396,47 @@ export function fitLibrary({ scene, world, palette: p, scans, keep, still, timbe
       arms.add(held);
     }
     scene.add(arms);
+    /* The hoops cannot see the stone close in under the arms: that is their
+       shadow, and it was a soft dark line. The candles below can, from so low
+       that every grain of it had a bright side and a black one, and the line was
+       hair. But things that hang on a wall for that long are taken down and put
+       back, and the stone round them is rubbed smooth: so there, and nowhere
+       else, there is next to no grain left for a candle to find. */
+    const wall = shell.find((m) => Math.abs(m.position.z - G.frontZ) < 1)!;
+    const rubbed = keep((wall.material as THREE.MeshStandardMaterial).clone());
+    rubbed.normalScale.multiplyScalar(0.2);
+    rubbed.transparent = true;
+    rubbed.depthWrite = false;
+    const grid = wall.geometry as THREE.PlaneGeometry;
+    const { width: across, height: tall, widthSegments, heightSegments } = grid.parameters;
+    /** how far a place on the wall is from the arms: the shield, a sword's grip on either side, and its guard */
+    const from = (px: number, py: number) => {
+      const near = (x1: number, y1: number, x2: number, y2: number, thick: number) => {
+        const t = Math.min(1, Math.max(0, ((px - x1) * (x2 - x1) + (py - y1) * (y2 - y1)) / ((x2 - x1) ** 2 + (y2 - y1) ** 2)));
+        return Math.hypot(px - x1 - t * (x2 - x1), py - y1 - t * (y2 - y1)) - thick;
+      };
+      const y = arms.position.y;
+      return Math.min(near(0, y + 100, 0, y - 113, 47), near(54, y - 56, 148, y - 144, 7), near(43, y - 117, 118, y - 34, 4));
+    };
+    const patch = new THREE.PlaneGeometry(440, 420, 55, 52).translate(arms.position.x, arms.position.y - 50 - wall.position.y, 0);
+    const [v, uv, dye] = [patch.getAttribute("position"), patch.getAttribute("uv"), new Float32Array(56 * 53 * 4)];
+    const [its, uvs] = [grid.getAttribute("color"), grid.getAttribute("uv")];
+    for (let i = 0; i < v.count; i++) {
+      // the same stone, in the same place: whatever the wall has here, read off between its own four corners
+      const [a, b] = [(v.getX(i) / across + 0.5) * widthSegments, (0.5 - v.getY(i) / tall) * heightSegments];
+      const [c, d] = [Math.floor(a), Math.floor(b)];
+      const read = (of: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, k: number) => {
+        const at = (x: number, y: number) => of.getComponent(y * (widthSegments + 1) + x, k);
+        return THREE.MathUtils.lerp(THREE.MathUtils.lerp(at(c, d), at(c + 1, d), a - c), THREE.MathUtils.lerp(at(c, d + 1), at(c + 1, d + 1), a - c), b - d);
+      };
+      uv.setXY(i, read(uvs, 0), read(uvs, 1));
+      dye.set([read(its, 0), read(its, 1), read(its, 2), smooth(52, 20, from(Math.abs(v.getX(i) - arms.position.x), v.getY(i) + wall.position.y))], i * 4);
+    }
+    patch.setAttribute("color", new THREE.BufferAttribute(dye, 4));
+    const worn = put(patch, rubbed, wall.position.x, wall.position.y, wall.position.z - 0.4);
+    worn.rotation.copy(wall.rotation);
+    worn.castShadow = false;
+    scene.add(worn);
 
     /* Two candles on a bracket either side of the door. The hoops are over the
        middle of the room and there was nothing at this end: the wall was lit the

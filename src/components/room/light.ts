@@ -130,6 +130,9 @@ const patchEnvironment = (chunk: string) =>
 			vec4 envMapColor = textureCubeUV( envMap, envMapRotation * reflectVec, roughness );`,
     );
 
+/** How far below a bulb its own shade ends, which is the first thing that could be in its way. */
+const SHADE = 55;
+
 /**
  * Percentage-closer soft shadows: look for what is in the way, work out from
  * how far away it is how blurred its edge has got by here, and blur by that.
@@ -184,7 +187,8 @@ const SOFT_SHADOWS = /* glsl */ `
 	/* clear is how far in front of the lamp the first thing that could cast a
 	   shadow is: it sets how far round to look. Looking further than that is not
 	   caution. The moon, asked about half the sky, found nothing in the way of
-	   things it could not see, and every edge round the window glittered. */
+	   things it could not see, and every edge round the window glittered. What is
+	   left of it after the whole number is \`within\`: see coneLamp. */
 	float softSpotShadow( sampler2D shadowMap, vec2 mapSize, float bias, float lamp, float clear, vec3 at, vec2 slope ) {
 		float here = roomSpotDistance( at.z );
 		// depth is not even: this is a unit of distance, in it, from here
@@ -195,6 +199,8 @@ const SOFT_SHADOWS = /* glsl */ `
 		   off in less than a pixel says it does, and found itself lit. */
 		float steep = 4.0 * bias * mapSize.x * here * unit;
 		slope = clamp( slope, - steep, steep );
+		float within = fract( clear );
+		if ( within > 0.0 ) clear = clamp( here * within, ${SHADE}.0, clear );
 		float search = max( lamp * ( 1.0 / clear - 1.0 / max( here, clear * 1.1 ) ), 1.4 / mapSize.x );
 		float found = 0.0;
 		float hid = 0.0;
@@ -245,8 +251,13 @@ const SOFT_SHADOWS = /* glsl */ `
 		float hid = 0.0;
 		float stray = 9.0;
 		float sum = 0.0;
-		for ( int i = 0; i < ROOM_LOOKS; i ++ ) {
-			vec2 disc = roomLook( i ) * search;
+		/* From across the room the nearest of those looks is a hand's breadth to
+		   one side. A throw against a sofa was missed by all of them down by its
+		   corner, and its shadow stopped short there, in a step. So there are
+		   three more, close in: as near as an edge is ever drawn. */
+		for ( int i = 0; i < ROOM_LOOKS + 3; i ++ ) {
+			float third = float( i ) * 2.0943951;
+			vec2 disc = i < ROOM_LOOKS ? roomLook( i ) * search : vec2( cos( third ), sin( third ) ) * 2.8 / mapSize.x;
 			vec3 ray = normalize( along + side * disc.x + over * disc.y );
 			float depth = near + unpackRGBAToDepth( texture2D( shadowMap, cubeToUV( ray, texel ) ) ) * ( far - near );
 			float grazing = dot( ray, face );
@@ -262,7 +273,7 @@ const SOFT_SHADOWS = /* glsl */ `
 		if ( hid < 0.5 ) return 1.0;
 		float blocker = sum / found;
 		float blur = clamp( lamp * max( here - blocker, 0.0 ) / ( blocker * here ), 2.8 / mapSize.x, search );
-		if ( hid > float( ROOM_LOOKS ) - 0.5 && stray > blur * 2.0 ) return 0.0;
+		if ( hid > float( ROOM_LOOKS ) + 2.5 && stray > blur * 2.0 ) return 0.0;
 		slack += blur * here * 0.12;
 		float lit = 0.0;
 		float turn = roomGrain();
@@ -412,8 +423,16 @@ type Lamp = {
   clear?: number;
 };
 
-/** A lamp that throws a cone: a shade, a downlight, the moon through a window. */
-export function coneLamp({ colour, candela, at, size, to, angle, soft = 0.5, map = 1024, clear = 55 }: Lamp & { to: THREE.Vector3; angle: number; soft?: number }): THREE.SpotLight {
+/**
+ * A lamp that throws a cone: a shade, a downlight, the moon through a window.
+ *
+ * One that lights the floor under it and the tops of the walls as well has no
+ * one `clear`. That is measured straight down: what shades the floor is most of
+ * the way there, but the top of a wall is lit almost sideways, past things
+ * hardly lower than the lamp. So for whatever is close under it, `clear` can be
+ * a share of the way down to that instead, which is `within`.
+ */
+export function coneLamp({ colour, candela, at, size, to, angle, soft = 0.5, map = 1024, clear = SHADE, within = 0 }: Lamp & { to: THREE.Vector3; angle: number; soft?: number; within?: number }): THREE.SpotLight {
   const light = new THREE.SpotLight(new THREE.Color(colour), candela, SPOT_FAR, angle, soft, 2);
   light.position.copy(at);
   light.target.position.copy(to);
@@ -424,14 +443,14 @@ export function coneLamp({ colour, candela, at, size, to, angle, soft = 0.5, map
   light.shadow.bias = (2 * Math.tan(angle)) / map;
   // in the shadow map's own units: see softSpotShadow
   light.shadow.radius = size / (2 * Math.tan(angle));
-  // not an intensity: see patchLamps
-  light.shadow.intensity = clear;
+  // not an intensity: see patchLamps. a whole number and a share, and the shader takes them apart again
+  light.shadow.intensity = clear + within;
   // the path tracer's idea of the same thing
   return Object.assign(light, { radius: size });
 }
 
 /** A lamp that shines every way: a fire, a bulb under a shade that lets it out all round. */
-export function bareLamp({ colour, candela, at, size, map = 1024, clear = 55, spread = 0 }: Lamp): THREE.PointLight {
+export function bareLamp({ colour, candela, at, size, map = 1024, clear = SHADE, spread = 0 }: Lamp): THREE.PointLight {
   const light = new THREE.PointLight(new THREE.Color(colour), candela, 5200, 2 + spread / SPREAD);
   light.position.copy(at);
   light.castShadow = true;

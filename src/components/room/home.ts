@@ -297,35 +297,78 @@ export function buildHome(
 
   /* ---------- picture lights ----------
      The fire is under the shelf and lights nothing above it. What is over the
-     mantel has a brass trough of its own, on an arm out from the chimney; and
+     mantel has a brass lamp of its own, on two arms out from the chimney; and
      so has the noticeboard, which is in the corner furthest from every lamp. */
-  const lining = keep(new THREE.MeshStandardMaterial({ color: "#efe2c8", emissive: new THREE.Color("#ffca8c"), emissiveIntensity: 1.1, roughness: 0.6, side: THREE.BackSide }));
+  /* The white inside is a hair's breadth behind the brass, and round the edge of
+     the hood, where the brass is side on to you, a pixel could not say which was
+     nearer: a white dot here and there. So the white always counts as further. */
+  const lining = keep(new THREE.MeshStandardMaterial({ color: "#efe2c8", emissive: new THREE.Color("#ffca8c"), emissiveIntensity: 1.1, roughness: 0.6, side: THREE.BackSide, polygonOffset: true, polygonOffsetFactor: 8, polygonOffsetUnits: 600 }));
   const filament = keep(lightSource("#ffd9a8", 7));
-  /* Brass is whatever it has to look at, and up under the ceiling with its back
-     to the room that is brick: polished, the trough was one brick more. So this
-     is lacquered, and has a little of its own lamp coming round the lip of it. */
-  const lacquered = keep(new THREE.MeshStandardMaterial({ color: "#e6b768", roughness: 0.33, metalness: 0.72, emissive: "#c98a3a", emissiveIntensity: 0.055 }));
-  /** `on` is flat against a wall, its middle at the middle of the picture; `clear` is how far over the picture the trough is */
-  const pictureLight = (on: THREE.Object3D, picture: { height: number }, long: number, clear: number, candela: number) => {
+  /* The brass of everything else in here, paler for being up where it has only
+     brick and firelight to be the colour of. A round thing this near the ceiling
+     has all of it, one end to the other, inside a pixel, and whichever bit of it
+     the pixel landed on was a line of dashes along the hood. So a pixel asks as
+     far to each side as the brass turns inside it. */
+  const polished = keep(new THREE.MeshStandardMaterial({ color: "#dcba6c", roughness: 0.28, metalness: 1, envMapIntensity: 1.8 }));
+  polished.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <lights_fragment_maps>",
+      THREE.ShaderChunk.lights_fragment_maps.replace(
+        "radiance += getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );",
+        /* glsl */ `
+			float turns = clamp( 0.6 * length( fwidth( geometryNormal ) ), 0.03, 0.5 );
+			for ( int i = - 3; i < 4; i ++ ) radiance += getIBLRadiance( geometryViewDir, normalize( geometryNormal + vec3( 0.0, turns * float( i ) / 3.0, 0.0 ) ), material.roughness ) / 7.0;`,
+      ),
+    );
+  };
+  /**
+   * A hood turned on its length and sawn down the middle, so its two ends are
+   * part of it and there is no seam for a light to get out of. `on` is flat
+   * against a wall `off` behind it, its middle at the middle of the picture;
+   * `clear` is how far over the picture the hood is.
+   */
+  const pictureLight = (on: THREE.Object3D, off: number, rose: number, picture: { height: number }, long: number, clear: number, candela: number) => {
     const top = picture.height / 2 + clear;
     const lit = new THREE.Group();
-    // brass outside and white within, and open towards the wall: its front lip comes down past the lamp, or standing in front of the picture you would have that in your eyes
-    const half = (r: number) => new THREE.CylinderGeometry(r, r, long, 24, 1, true, Math.PI, Math.PI * 1.28).rotateZ(-Math.PI / 2);
-    lit.add(put(half(10), lacquered, 0, top, 52));
-    const inside = put(half(9.4), lining, 0, top, 52);
+    const [R, OUT] = [11, 52];
+    /* Its open side looks down and in at the picture: the front lip comes down
+       past the lamp, or standing at the picture you would have that in your eyes. */
+    const LIP = THREE.MathUtils.degToRad(-46);
+    /** from one end of it to the other, how far out it is: an end like a coin worn round, a bead where that is let on, and straight between */
+    const outline = (r: number, bead: number, end: number) => {
+      const from: (readonly [number, number])[] = [];
+      for (let i = 0; i <= 8; i++) from.push([r * Math.sin((i / 8) * (Math.PI / 2)), 3.4 * (1 - Math.cos((i / 8) * (Math.PI / 2)))]);
+      for (let i = 0; i <= 6; i++) from.push([r + bead * Math.sin((i / 6) * Math.PI), 3.9 + 1.2 * (1 - Math.cos((i / 6) * Math.PI))]);
+      from.push([r, 6.8], [r, 8]);
+      const half = from.map(([a, y]) => new THREE.Vector2(a, y - end));
+      return [...half, ...half.map((at) => new THREE.Vector2(at.x, -at.y)).reverse()];
+    };
+    const half = (r: number, bead: number, end: number) => new THREE.LatheGeometry(outline(r, bead, end), 40, -LIP - Math.PI, Math.PI).rotateZ(-Math.PI / 2);
+    lit.add(put(half(R, 0.9, long / 2), polished, 0, top, OUT));
+    const inside = put(half(R - 1, 0, long / 2 - 1), lining, 0, top, OUT);
     inside.castShadow = false;
     lit.add(inside);
-    for (const s of [-1, 1]) lit.add(put(slab(2, 19, 20, { ease: 0.9 }), lacquered, (s * long) / 2, top + 1, 52));
-    // held by an arm that comes up from behind the frame
-    const arm = new THREE.CatmullRomCurve3([[0, -clear - 6, 1], [0, -clear * 0.5, 2], [0, -4, 9], [0, 10, 26], [0, 13, 42], [0, 9, 52]].map(([x, y, z]) => new THREE.Vector3(x, y, z)));
-    lit.add(put(new THREE.TubeGeometry(arm, 32, 1.7, 10), lacquered, 0, top, 0));
-    const wire = new THREE.Mesh(rod(3, long - 18, 12).rotateZ(Math.PI / 2), filament);
-    wire.position.set(0, top + 2.5, 51);
+    // the edge of the brass is rolled over a wire, all the way round, and the white stops at it
+    const edge = outline(R - 0.5, 0.9, long / 2 - 0.4).slice(1, -1);
+    const round = [LIP, LIP + Math.PI].flatMap((a, i) => (i ? [...edge].reverse() : edge).map((at) => new THREE.Vector3(at.y, at.x * Math.sin(a), at.x * Math.cos(a))));
+    lit.add(put(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(round, true), Math.round(long * 2.4), 1.15, 12, true), polished, 0, top, OUT));
+    // two arms out of the wall, each through a rose, up behind the hood and over into the top of it
+    for (const s of [-1, 1]) {
+      const x = s * long * 0.3;
+      lit.add(put(turned([[0, 0], [7, 0], [7.6, 1.2], [6.2, 2.8], [4.2, 3.6], [3, 6], [0, 6.4]], 28).rotateX(Math.PI / 2), polished, x, top - 20, rose));
+      const arm = [[-20, -off], [-20, Math.max(rose + 7, 6)], [-14, 23], [-1, 31], [9.5, 37], [14, 42.8], [9.8, 48.4]].map(([y, z]) => new THREE.Vector3(0, y, z));
+      lit.add(put(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(arm), 48, 1.6, 12), polished, x, top, 0));
+      lit.add(put(turned([[0, -2.2], [2.6, -2.2], [3.4, -0.6], [3.4, 0.6], [2.6, 2], [0, 2.2]], 20).rotateX(-0.34), polished, x, top + 11, OUT - 3.9));
+    }
+    const wire = new THREE.Mesh(rod(2.2, long - 18, 12).rotateZ(Math.PI / 2), filament);
+    wire.position.set(0, top + 4, OUT - 1.5);
     lit.add(wire);
+    // in a holder at each end, up inside the hood where you have to go and look
+    for (const s of [-1, 1]) lit.add(put(slab(3, 4.8, 4.8, { ease: 0.9 }), polished, s * (long / 2 - 7.8), top + 4.6, OUT - 2));
     weld(lit);
     on.add(lit);
     on.updateWorldMatrix(true, false);
-    // as wide as the trough is long: no single point of it to throw a shadow from. just under the lip, or it burns a star on the brass
+    // as wide as the hood is long: no single point of it to throw a shadow from. just under the lip, or it burns a star on the brass
     const washed = new THREE.SpotLight(new THREE.Color("#ffd3a0"), candela, 620, 1.12, 0.9, 2);
     on.localToWorld(washed.position.set(0, top - 12, 58));
     on.localToWorld(washed.target.position.set(0, -picture.height * 0.55, 6));
@@ -337,7 +380,7 @@ export function buildHome(
     fire.worldToLocal(at.position.set(over.x, up(over.y), over.z));
     fire.add(at);
     // a beam comes into the chimney a hand's breadth to one side of the middle, and lower than you would like: this stops short of it, and hangs under it
-    pictureLight(at, over, 78, 48, 170_000);
+    pictureLight(at, 5, 6, over, 78, 48, 170_000);
   }
   const { board } = world;
   const pinned = new THREE.Group();
@@ -345,7 +388,7 @@ export function buildHome(
   pinned.rotation.y = (board.rot * Math.PI) / 180;
   scene.add(pinned);
   // close over it: the picture rail is a hand's breadth above, and its plate is screwed on under that
-  pictureLight(pinned, board, 150, 42, 105_000);
+  pictureLight(pinned, 12, -12, board, 150, 42, 105_000);
 
   /* ---------- plants ---------- */
   furnish("plant-window", scans.model("plant", 1.95), 90);

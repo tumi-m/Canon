@@ -1156,7 +1156,8 @@ export function buildStage(
     breathing.push(own);
   });
   if (chest) capsule.add(chest);
-  else {
+  // the vault makes its own, and this one stood on inside it: never seen, but for a side of a strap that got out: see vault.ts
+  else if (venue.id !== "vault") {
     capsule.add(put(slab(place.width, place.height - 8, 176, { ease: 6 }), timberMat, 0, place.height / 2 + 4, 0));
     for (const x of [-0.3, 0.3]) capsule.add(put(slab(22, place.height, 182, { ease: 4 }), metal, x * place.width, place.height / 2 + 4, 0));
   }

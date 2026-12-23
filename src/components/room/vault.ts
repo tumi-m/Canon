@@ -1152,6 +1152,17 @@ export function fitVault({ scene, world, palette, scans, keep }: Site): Fitted {
            is right under it and some of it is on the floor: there is no one
            distance to soften an edge by, and it broke into saw teeth. */
         size: 29,
+        /* And the end of the block is not to be gone looking for from across the
+           room. This map is stretched over a whole strongroom: with the search
+           as wide as that corner asks for, one reading in sixteen fell on it or
+           did not, square by square, and drew teeth on the cases at either side
+           and a patch of squares under the trolley. What throws a shadow down
+           there is further from the lamp than this. High on the back wall it is
+           not: that is lit past the end of the block, a hand's breadth lower
+           than the lamp, and with only 160 to go by its great soft shadow there
+           was a dark band with an edge to it. */
+        clear: 160,
+        within: 0.3,
         angle: 1.47,
         soft: 0.12,
         map: 2048,
@@ -2022,9 +2033,13 @@ export function fitVault({ scene, world, palette, scans, keep }: Site): Fitted {
   const strong = new Bench(box.fx, FLOOR, box.fz, (box.rot * Math.PI) / 180);
   const japanned = keep(mirrors(new THREE.MeshStandardMaterial({ color: "#26382f", metalness: 0, roughness: 0.33, normalMap: dimples, normalScale: new THREE.Vector2(0.26, 0.26) })));
   strong.fix(japanned, slab(box.width + 3.2, box.height - 5, 179.2, { ease: 6 }), 0, box.height / 2 + 4, 0);
-  const straps = [-0.3, 0.3].map((f) => f * box.width);
+  /* Near its ends, clear of the card propped against it. Seen exactly from the
+     side a face is a line, and how far away a line that thin is can come out as
+     anything: from anywhere in the plane of a strap's side, that side was drawn
+     over the card in front of it, a row of dashes down through the words. */
+  const straps = [-152, 152];
   for (const x of straps) {
-    strong.fix(shadow, slab(30, 9, 150, { ease: 1.4 }), x, 4.5, 0);
+    strong.fix(shadow, slab(26, 9, 150, { ease: 1.4 }), x, 4.5, 0);
     strong.fix(cabinet, slab(24, box.height + 1.6, 184, { ease: 4.4, grain: "y" }), x, box.height / 2 + 4, 0);
   }
   for (const s of [-1, 1]) {
