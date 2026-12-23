@@ -111,7 +111,7 @@ src/lib/youtube.ts       id parsing, embeds, thumbnails, the channel dial
 src/lib/account.ts       the rules an account lives by: handles, safe redirects, edits
 src/lib/profiles.ts      who is signed in, and the canon behind an account's handle
 src/lib/supabase/        the server clients, and whether accounts are switched on
-src/middleware.ts        keeps a session alive; does nothing for visitors without one
+src/middleware.ts        keeps a session alive, and answers for the addresses nobody has
 src/lib/roomSound.ts     procedural footsteps — no audio files, off by default
 src/components/          the shelf, the sleeves, the masthead, the forms
 src/components/room/     the five buildings — see below
@@ -255,7 +255,8 @@ cannot keep pace. It never goes below one pixel to a pixel on a graphics card.
 
 **Stand still and it develops**, if you have turned ray tracing on:
 `three-gpu-pathtracer` traces the room a few tiles a frame and the print fades
-up over the raster frame. The first step you take puts the raster frame back.
+up over the raster frame, exposed to be as bright as the picture it comes up
+over. The first step you take puts the raster frame back.
 It is off by default because the lit room is now as good to look at sooner,
 and does not cost a laptop its battery.
 
@@ -322,8 +323,10 @@ where it came from.
 
 The furniture can be picked up, turned and put down, with whatever stands on
 it. It will not go where it does not fit, or where it would shut you in, or
-stand between you and a shelf, and it says which. Fireplaces, bookcases and
-the set stay put. *Put it all back* undoes the lot, and can be undone.
+stand between you and a shelf, and it says which. Each shelf has room kept in
+front of it to grow. What is already on a wall is listed with the building in
+`venues.ts` (`fixed`), so that nothing is hung over it: a new picture or lamp on
+a wall goes in that list too. Fireplaces, bookcases and the set stay put. *Put it all back* undoes the lot, and can be undone.
 
 **It is kept in this browser**, for each canon and each building
 (`canon:room:<handle>:<building>`), and the room says so. Nobody else sees it.
@@ -483,7 +486,12 @@ auth code of our own to get wrong.
   and the rest fall back to your account.
 - **Static pages stay static.** The masthead decides between *sign in* and
   *your account* from whether a session cookie is there; the middleware only
-  calls Supabase for a visitor who has a session to refresh.
+  asks Supabase about a session when there is one to refresh, and about a handle
+  when it has not seen it in the last five minutes. It asks about the handle so
+  that an address nobody has can be sent its finished page with a 404: Next
+  sends an empty one with a script in it when the page itself finds out. **A new
+  page at an address of one word goes in its `OURS` list**, or it is taken for a
+  handle nobody has; a test fails if it is forgotten.
 
 **Do not switch this on for real people yet.** Two things in the schema have
 to change first, together, and both need a migration:
