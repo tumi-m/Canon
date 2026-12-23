@@ -14,7 +14,7 @@ test.describe("adding to a canon", () => {
     await page.goto("/tumelo");
     await page.getByRole("button", { name: "+ add a link" }).click();
     const form = await fill(page, "a new favourite");
-    await expect(form.getByText("a youtube video")).toBeVisible();
+    await expect(form.getByText("found it: Porter Robinson — Second Sky (Full Set)")).toBeVisible();
     await form.getByRole("button", { name: "put it on the shelf" }).click();
     await expect(form).toHaveCount(0);
 
@@ -111,7 +111,7 @@ test.describe("adding to a canon", () => {
   test("adds from the noticeboard in the room, and it stays in the room", async ({ page }) => {
     await page.goto("/tumelo");
     await page.getByRole("button", { name: "step into the room" }).click();
-    await expect(page.locator("[data-canon-room] [role=status]")).toHaveCount(0, { timeout: 60_000 });
+    await expect(page.locator("[data-canon-room] [role=status]")).toHaveCount(0, { timeout: 120_000 });
 
     // with the mouse on the list, as it would be, and not left over the room pointing at something else
     await page.getByLabel("walk to").hover();

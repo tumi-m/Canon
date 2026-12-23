@@ -18,8 +18,29 @@ env:
 
 jobs:
   verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  # there is no graphics card here, so a room takes half a minute to come in and
+  # seconds to draw. one at a time, on several machines, is quicker than several on one
+  e2e:
     # not latest: that is 26.04 now, which this playwright has no chromium for
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
     services: &postgres
       postgres:
         image: postgres:16
@@ -35,9 +56,6 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm test
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - &postgrest
@@ -47,18 +65,17 @@ jobs:
           echo "$POSTGREST_SHA256  postgrest.tar.xz" | sha256sum --check
           sudo tar -xJf postgrest.tar.xz -C /usr/local/bin
           rm postgrest.tar.xz
-      - run: npm run test:e2e
+      - run: npm run test:e2e -- --shard=${{ matrix.part }}/6
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.part }}
           path: playwright-report/
           retention-days: 7
 
   # row level security, and the app's own reads and writes, proved against a
   # real Postgres: the security boundary is tested where it lives
   rls:
-    # not latest: that is 26.04 now, which this playwright has no chromium for
     runs-on: ubuntu-24.04
     services: *postgres
     steps:

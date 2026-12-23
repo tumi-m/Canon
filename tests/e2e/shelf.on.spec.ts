@@ -882,7 +882,6 @@ test.describe("somebody's own canon", () => {
   });
 
   test("a piece put on another shelf in the room, before it is saved, is saved on that one", async ({ page }) => {
-    test.setTimeout(240_000); // this one does draw it
     await visit(page, `/${me.handle}`);
     // the first few that changed them go over the fire, and this is about shelves
     await page.getByRole("button", { name: "+ add a link" }).click();

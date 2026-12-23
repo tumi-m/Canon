@@ -28,9 +28,12 @@ export default defineConfig({
   /* The room is drawn by WebGL, and in CI and in sandboxes that means a
      software rasteriser at a few frames a second — a furnished room with a
      fire, a moon and shadows is seconds per frame there. Every assertion is
-     the same as it would be on a GPU; only the patience is longer. */
-  timeout: 180_000,
-  expect: { timeout: 30_000 },
+     the same as it would be on a GPU; only the patience is longer. And two
+     rooms at once on one machine take twice as long each, so ci draws one at
+     a time and shares the tests out between machines instead. */
+  timeout: 300_000,
+  expect: { timeout: 45_000 },
+  workers: process.env.CI ? 1 : undefined,
   use: { baseURL, trace: "on-first-retry" },
   projects: [
     { name: "chromium", testIgnore: /\.on\.spec\.ts$/, use: { ...devices["Desktop Chrome"] } },
@@ -38,7 +41,8 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: `npm run start -- --port ${PORT}`,
+      // what a video is called is asked of the stand-in here too: the answer must not hang on whether this machine can reach youtube
+      command: `YOUTUBE_OEMBED_URL=${supabaseURL}/oembed npm run start -- --port ${PORT}`,
       url: baseURL,
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,

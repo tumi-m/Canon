@@ -8,8 +8,8 @@ const openRoom = async (page: Page) => {
   await page.getByRole("button", { name: "step into the room" }).click();
   await expect(page.getByRole("button", { name: "let yourself out" })).toBeVisible();
   // the curtain is up until the first frame has been drawn, and software gl
-  // under parallel workers takes seconds to build what it is drawn with
-  await expect(curtain(page)).toHaveCount(0, { timeout: 60_000 });
+  // takes half a minute to build what it is drawn with, or twice that on a busy machine
+  await expect(curtain(page)).toHaveCount(0, { timeout: 120_000 });
   await expect
     .poll(() => page.evaluate(() => (document.querySelector("canvas")?.width ?? 0) > 0))
     .toBe(true);
@@ -265,7 +265,7 @@ test.describe("the graphics being taken away", () => {
       setTimeout(() => lose.restoreContext(), 500);
     });
     await expect(curtain(page)).toHaveCount(1);
-    await expect(curtain(page)).toHaveCount(0, { timeout: 60_000 });
+    await expect(curtain(page)).toHaveCount(0, { timeout: 120_000 });
     await expect(page.getByText("would not draw the room")).toHaveCount(0);
     await walkUntilAimed(page);
   });
@@ -424,7 +424,7 @@ test.describe("watching and leaving", () => {
     await expect(page.locator("[data-venue=vault]")).toHaveCount(1);
     // until the vault is built there is nowhere in it to walk to, and the list of places is not there to be seen
     await expect(page.getByLabel("walk to")).toBeHidden();
-    await expect(curtain(page)).toHaveCount(0, { timeout: 60_000 });
+    await expect(curtain(page)).toHaveCount(0, { timeout: 120_000 });
     // the shelves are renamed in the vocabulary of the building
     await expect(page.getByLabel("walk to")).toBeVisible();
     await expect(page.getByLabel("walk to")).toContainText("sealed");
@@ -494,7 +494,7 @@ test.describe("ray tracing", () => {
     /* The path tracer's shader is one of the largest a browser compiles, and a
        software rasteriser compiles it on the main thread in tens of seconds.
        The assertions are the same as on a graphics card; the patience is not. */
-    test.setTimeout(240_000);
+    test.setTimeout(480_000);
     await openRoom(page);
     const toggle = page.getByRole("button", { name: /ray tracing/ });
     // a software rasteriser starts with it off: the tracer is seconds a frame there
