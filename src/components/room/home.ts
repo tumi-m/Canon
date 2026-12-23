@@ -247,7 +247,10 @@ export function buildHome(
   side.add(bulb);
   weld(side);
   // a pool of warm light low in the room: the light a home is actually lit by
-  const lamp = bareLamp({ colour: "#ffc585", candela: 620_000, at: new THREE.Vector3(0, bulbY, 0), size: 11, map: 1024 });
+  /* The rim of the shade is 55 from the bulb. Told so exactly, a place on the
+     ceiling had to be well into the edge of its shadow before it noticed, and
+     the pool of light up there was cut out with scissors: so it looks nearer. */
+  const lamp = bareLamp({ colour: "#ffc585", candela: 620_000, at: new THREE.Vector3(0, bulbY, 0), size: 11, map: 1024, clear: 40 });
   lamp.shadow.camera.near = 12;
   side.add(lamp);
   // and what comes through the cloth: a tenth of it, and it throws no shadow anybody could find the edge of
@@ -298,20 +301,24 @@ export function buildHome(
      so has the noticeboard, which is in the corner furthest from every lamp. */
   const lining = keep(new THREE.MeshStandardMaterial({ color: "#efe2c8", emissive: new THREE.Color("#ffca8c"), emissiveIntensity: 1.1, roughness: 0.6, side: THREE.BackSide }));
   const filament = keep(lightSource("#ffd9a8", 7));
+  /* Brass is whatever it has to look at, and up under the ceiling with its back
+     to the room that is brick: polished, the trough was one brick more. So this
+     is lacquered, and has a little of its own lamp coming round the lip of it. */
+  const lacquered = keep(new THREE.MeshStandardMaterial({ color: "#e6b768", roughness: 0.33, metalness: 0.72, emissive: "#c98a3a", emissiveIntensity: 0.055 }));
   /** `on` is flat against a wall, its middle at the middle of the picture; `clear` is how far over the picture the trough is */
   const pictureLight = (on: THREE.Object3D, picture: { height: number }, long: number, clear: number, candela: number) => {
     const top = picture.height / 2 + clear;
     const lit = new THREE.Group();
     // brass outside and white within, and open towards the wall: its front lip comes down past the lamp, or standing in front of the picture you would have that in your eyes
     const half = (r: number) => new THREE.CylinderGeometry(r, r, long, 24, 1, true, Math.PI, Math.PI * 1.28).rotateZ(-Math.PI / 2);
-    lit.add(put(half(10), brass, 0, top, 52));
+    lit.add(put(half(10), lacquered, 0, top, 52));
     const inside = put(half(9.4), lining, 0, top, 52);
     inside.castShadow = false;
     lit.add(inside);
-    for (const s of [-1, 1]) lit.add(put(slab(2, 19, 20, { ease: 0.9 }), brass, (s * long) / 2, top + 1, 52));
+    for (const s of [-1, 1]) lit.add(put(slab(2, 19, 20, { ease: 0.9 }), lacquered, (s * long) / 2, top + 1, 52));
     // held by an arm that comes up from behind the frame
     const arm = new THREE.CatmullRomCurve3([[0, -clear - 6, 1], [0, -clear * 0.5, 2], [0, -4, 9], [0, 10, 26], [0, 13, 42], [0, 9, 52]].map(([x, y, z]) => new THREE.Vector3(x, y, z)));
-    lit.add(put(new THREE.TubeGeometry(arm, 32, 1.7, 10), brass, 0, top, 0));
+    lit.add(put(new THREE.TubeGeometry(arm, 32, 1.7, 10), lacquered, 0, top, 0));
     const wire = new THREE.Mesh(rod(3, long - 18, 12).rotateZ(Math.PI / 2), filament);
     wire.position.set(0, top + 2.5, 51);
     lit.add(wire);
@@ -329,7 +336,8 @@ export function buildHome(
     const at = new THREE.Group();
     fire.worldToLocal(at.position.set(over.x, up(over.y), over.z));
     fire.add(at);
-    pictureLight(at, over, 136, 62, 170_000);
+    // a beam comes into the chimney a hand's breadth to one side of the middle, and lower than you would like: this stops short of it, and hangs under it
+    pictureLight(at, over, 78, 48, 170_000);
   }
   const { board } = world;
   const pinned = new THREE.Group();

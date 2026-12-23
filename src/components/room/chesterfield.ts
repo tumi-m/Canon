@@ -336,35 +336,89 @@ export function buildChesterfield(scans: Scans, keep: Keep, width: number, depth
   group.add(put(flat(legs), feet));
 
   /* ---------- a blanket, over the back ----------
-     Folded in half and thrown over the roll where somebody last lay: it hangs
-     further down one side than the other, and none of it lies flat. */
-  const thrown = skin(LENGTH / 2 + 44, LENGTH / 2 + 142, 0.2, 0.86, 40, 90, (u, v) => {
-    const over = Math.exp(-(((v - 0.36) / 0.22) ** 2));
-    return 4.6 + (1 - over) * (1.6 + 1.9 * Math.sin(u * 15 + lumps(u * 4, v * 3) * 1.6)) * smooth(Math.abs(v - 0.36), 0.05, 0.45) + 0.7 * lumps(u * 9, v * 14);
-  }, false);
-  const cloth = thrown.geometry.getAttribute("position") as THREE.BufferAttribute;
-  for (let i = 0; i < cloth.count; i++) {
-    const [along, t] = thrown.where[i]!;
-    // its lower edge is not level
-    cloth.setY(i, cloth.getY(i) - smooth(t, 0.7, 0.86) * 5 * lumps(along * 0.03, 2));
+     Pulled out from behind a cushion, over the roll, and let go. It lies on the
+     leather as cloth does, touching it at the top of every diamond and sagging
+     a little way into the pits. At the widest part of the roll it leaves it and
+     falls straight down, in folds that start where the diamonds hold it out. It
+     used to be bent round under the roll as well, and was cardboard. */
+  const [START, WIDE, DROP] = [LENGTH / 2 + 46, 96, 71];
+  const TUCKED = 0.13;
+  // where the roll is widest, and what is over it has nothing under it any more
+  let LEAVES = 0.4;
+  for (let t = LEAVES; t < ROLL_ENDS; t += 0.002) if (section.getPointAt(t).x > section.getPointAt(LEAVES).x) LEAVES = t;
+  const OVER = (LEAVES - TUCKED) * ROUND;
+  /** how far out the puffs just round here hold it: it is pulled from one to the next and does not go down between */
+  const held = (along: number, t: number) => {
+    let [sum, weight] = [0, 0];
+    for (let a = -3; a <= 3; a++) for (let b = -2; b <= 2; b++) {
+      const { out } = stuffing(along + (a * PITCH.along) / 5, Math.min(t + (b * PITCH.round) / 5 / ROUND, ROLL_ENDS - 0.12));
+      const w = Math.exp(out * 0.55);
+      [sum, weight] = [sum + out * w, weight + w];
+    }
+    return sum / weight;
+  };
+  /** a place on the cloth, `u` across it and `v` down it from the cushion to the hem */
+  const draped = (u: number, v: number, into: THREE.Vector3): number => {
+    const far = v * (OVER + DROP);
+    const falls = Math.max(0, far - OVER) / DROP;
+    const edge = Math.min(u, 1 - u);
+    // nobody straightened it: it goes over at a slant, its sides wander, and it draws in as it gathers into folds
+    const along = START + WIDE * (0.5 + (u - 0.5) * (1 - 0.07 * falls)) + 9 * (v - 0.6) + 1.3 * lumps(v * 5, u > 0.5 ? 8 : 3) * smooth(0.5 - edge, 0.3, 0.5);
+    const t = TUCKED + Math.min(far, OVER) / ROUND;
+    const own = stuffing(along, t).out;
+    // along its sides it lies down on the leather, or you would see in under it
+    const taut = 0.76 * smooth(edge, 0, 0.1) + 0.14;
+    // and it was never ironed: a few long creases across it from where it was folded, and pulled
+    const crease = Math.max(0, lumps(u * 5 - v * 6, v * 5 + u * 3)) ** 2 * 2.4 + 0.35 * (1 + lumps(u * 11 + v * 7, v * 16));
+    const lift = 1.3 + Math.max(0, held(along, t) - own) * taut + crease * smooth(edge, 0, 0.08) * (1 - 0.6 * smooth(falls, 0, 0.3));
+    on(along, t, lift, into);
+    if (!falls) return 1;
+    const { nx, nz } = line(along);
+    // five folds, none of them the same as the next, each wandering a little on its way down and opening as it goes
+    const phase = u * 27 + 1.5 * lumps(u * 3.1, 4) + falls * 0.8 * lumps(u * 5, 7);
+    const wave = Math.sin(phase) + 0.35 * Math.sin(phase * 2.3 + 1);
+    const opens = smooth(falls, 0, 0.75);
+    const out = opens * (3.1 * wave - 2.6) * (0.75 + 0.4 * lumps(u * 4, 11)) - 2 * opens * smooth(0.5 - edge, 0.42, 0.5);
+    into.x += nx * out;
+    into.z += nz * out;
+    into.y -= falls * (DROP + 3.5 * lumps(u * 2.4, 5) + 5 * (u - 0.5));
+    // the back of a fold is in the shade of the two beside it
+    return 1 - opens * 0.3 * smooth(-wave, -0.1, 1.2);
+  };
+  const cloth = new THREE.PlaneGeometry(1, 1, 84, 110);
+  const at = cloth.getAttribute("position") as THREE.BufferAttribute;
+  const weave = cloth.getAttribute("uv") as THREE.BufferAttribute;
+  const shade: number[] = [];
+  for (let i = 0; i < at.count; i++) {
+    const [u, v] = [weave.getX(i), weave.getY(i)];
+    const lit = draped(u, v, p);
+    at.setXYZ(i, p.x, p.y, p.z);
+    const from = (1 - v) * (OVER + DROP);
+    weave.setXY(i, (u * WIDE) / METRE, from / METRE);
+    // three bands above the hem, where the weaver changed the wool
+    shade.push(lit * ([9, 15, 21].some((band) => Math.abs(from - band) < 1.3) ? 0.4 : 1));
   }
-  thrown.geometry.computeVertexNormals();
-  // three bands at each end, where the weaver changed the wool
-  toned(thrown.geometry, (_x, _y, _z, i) => {
-    const t = (thrown.where[i]![1] - 0.2) / 0.66;
-    const end = Math.min(t, 1 - t);
-    return [0.05, 0.08, 0.11].some((b) => Math.abs(end - b) < 0.008) ? 0.34 : 1;
+  // the plane faces the stuffing: turn it to face the room
+  const order = cloth.getIndex()!;
+  for (let i = 0; i < order.count; i += 3) {
+    const swap = order.getX(i);
+    order.setX(i, order.getX(i + 1));
+    order.setX(i + 1, swap);
+  }
+  cloth.computeVertexNormals();
+  group.add(put(toned(cloth, (_x, _y, _z, i) => shade[i]!), wool));
+  // it is as thick as wool is, which shows at its sides: a selvedge down each
+  const sides = [0, 1].map((u) => {
+    const run = new THREE.CatmullRomCurve3(Array.from({ length: 60 }, (_, i) => (draped(u, 1 - i / 59, p), p.clone())));
+    return toned(new THREE.TubeGeometry(run, 150, 1.25, 7), () => 0.92);
   });
-  group.add(put(thrown.geometry, wool));
-  // and its fringe: tassels along the hem you can see
+  // and its fringe: the ends of the warp, knotted, hanging from wherever the hem has got to
   const tassels: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 26; i++) {
-    const along = LENGTH / 2 + 46 + (i / 25) * 94;
-    on(along, 0.86, 3.2, p, false);
-    const l = line(along);
-    const strand = new THREE.ConeGeometry(1.1, 9, 5, 1).rotateZ(lumps(i * 2, 1) * 0.2).translate(p.x + l.nx * 0.5, p.y - 4.4 - 5 * lumps(along * 0.03, 2), p.z + l.nz * 0.5);
-    tassels.push(toned(strand, () => 0.85));
+  for (let i = 0; i < 38; i++) {
+    draped((i + 0.5) / 38, 1, p);
+    const long = 8.5 + 2 * lumps(i * 1.7, 2);
+    tassels.push(toned(new THREE.CylinderGeometry(0.75, 1.15, long, 6, 1).translate(0, -long / 2 + 0.6, 0).rotateZ(0.16 * lumps(i * 2.3, 1)).rotateX(0.12 * lumps(i * 1.9, 6)).translate(p.x, p.y, p.z), () => 0.82));
   }
-  group.add(put(flat(tassels), wool));
+  group.add(put(flat([...tassels, ...sides]), wool));
   return group;
 }

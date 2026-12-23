@@ -1270,13 +1270,12 @@ export function buildStage(
     else movables.set(key, object);
   }
   for (const [key, thing] of movables) thing.userData["movable"] = key;
-  /* The crate's name board had nothing holding it up, and now you can walk
-     right round it, to where the back of it was a bar of blank brass. The brass
-     is only a rim: behind the card is a board, with two ledges screwed across
-     it to keep it flat, and a stake down among the records. All of it is cut
-     last, or every plank after it would come from further along the tree. */
-  const box = world.units.find((u) => u.furniture === "crate");
-  if (box && inCrate) {
+  /* You can walk right round the crate, to where the back of its name board
+     was a bar of blank brass. The brass is only a rim: behind the card is a
+     board, with two ledges screwed across it to keep it flat, nailed to the
+     battens at either end of it (buildUnit). It is cut last, or every plank
+     after it would come from further along the tree. */
+  if (inCrate) {
     const board: THREE.Mesh = inCrate;
     board.geometry.computeBoundingBox();
     const { x: width, y: height } = board.geometry.boundingBox!.getSize(new THREE.Vector3()).subScalar(6);
@@ -1288,7 +1287,6 @@ export function buildStage(
     }
     weld(backing);
     board.add(backing);
-    board.parent!.add(put(slab(16, 64, 3, { ease: 0.8 }), crateMat, 0, box.height / 2 + 6, depthOf(box) / 2 - 12.6));
   }
   // one rug on top of another lies on it, and not in it
   const RUGS_DEEP = 3.6;

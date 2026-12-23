@@ -10,8 +10,9 @@ import { G } from "./world";
  * flat faces, a stride across and less, that lean the few ways the mountain's
  * own cracks run, and meet in edges. It is taken a round at a time, each round
  * started a hand's breadth wide of the last, so there is a step in it every
- * three metres. And down the outline, where the last row of holes was drilled,
- * half of each hole is still there: a straight round-bottomed groove.
+ * three metres. In a real one half of each hole that was drilled is still
+ * there, a straight groove along the roof: it was in here too, and everybody
+ * who looked up took it for a strip of tape.
  *
  * The spray over it is a hand deep. It rounds an edge by a finger and leaves a
  * grain like coarse sugar, the same in every direction.
@@ -68,22 +69,6 @@ export const dice = (seed: number) => {
 /** one pull of the drill, and how much further out each was started than the last ended */
 const ROUND = 560;
 const STEP = 30;
-/** half as wide as the bit that drilled it, with the spray on: and where round the outline each went in, two patterns taken turn about */
-const HOLE = 7;
-const HOLES = [0, 1].flatMap((turn) => Array.from({ length: 15 }, (_, k) => ({ v: 96 + k * 236 + turn * 116 + (speck(k, turn, 301) - 0.5) * 44, turn })));
-/** Only over your head is any of it left. On a wall, at eye height, a line that straight is taken for a mistake, whoever made it. */
-const OVERHEAD = 900;
-const overhead = (v: number) => v > OVERHEAD && v < GIRTH - OVERHEAD;
-/** is half of this hole still there, this far along the tunnel? */
-const drilled = (z: number, hole: number): boolean => {
-  const t = (G.frontZ - z) / ROUND;
-  const pull = Math.floor(t);
-  const { turn } = HOLES[hole]!;
-  if ((pull & 1) !== turn || speck(hole, pull, 351) > 0.74) return false;
-  const from = speck(hole, pull, 352) * 0.4;
-  return t - pull > from && t - pull < from + 0.34 + speck(hole, pull, 353) * 0.5;
-};
-
 /* The big faces: a net of points a stride apart, each knocked back by chance,
    and flat between any three. Everything smaller is broken off these. */
 const NET = 168;
@@ -173,54 +158,34 @@ export type Flat = { readonly at: THREE.Vector3; readonly facing: THREE.Vector3;
 /**
  * A stretch of it. The faces are real ones, flat from edge to edge; along every
  * edge there is a strip as wide as the spray is deep, turning from the way one
- * looks to the way the other does; and where half a hole was left there is half
- * a hole. A mesh of even squares bent to the same shape looks like a dust sheet.
+ * looks to the way the other does. A mesh of even squares bent to the same
+ * shape looks like a dust sheet.
  */
 function stretch(
   from: number,
   to: number,
   apart: number,
-  { holes, round, back }: { holes: boolean; round: number; back: number },
+  { round, back, tucked = 0 }: { round: number; back: number; tucked?: number },
   stain: (x: number, y: number, z: number, proud: number) => readonly [number, number, number, number],
 ): { geometry: THREE.BufferGeometry; flats: Flat[] } {
-  type Column = { readonly v: number; readonly hole: number };
-  const list: Column[] = [];
-  for (let v = 0; v < GIRTH - apart * 0.4; v += apart) if (!holes || !HOLES.some((h) => overhead(h.v) && Math.abs(v - h.v) < HOLE + apart * 0.42)) list.push({ v, hole: -1 });
-  if (holes) HOLES.forEach((h, hole) => overhead(h.v) && list.push({ v: h.v - HOLE, hole }, { v: h.v + HOLE, hole }));
-  list.push({ v: GIRTH, hole: -1 });
-  const columns = list.filter((c) => c.v >= 0 && c.v <= GIRTH).sort((a, b) => a.v - b.v);
+  const columns: number[] = [];
+  for (let v = 0; v < GIRTH - apart * 0.4; v += apart) columns.push(v);
+  columns.push(GIRTH);
   const rows = Math.round((to - from) / apart) + 1;
   const m = columns.length;
   const points: THREE.Vector3[] = [];
   const deep = new Float32Array(m * rows);
-  const inward: THREE.Vector2[] = [];
-  const kept = new Uint8Array(m * rows);
   for (let j = 0; j < rows; j++) {
-    columns.forEach(({ v, hole }, i) => {
+    columns.forEach((v, i) => {
       const end = j === 0 || j === rows - 1 || i === 0 || i === m - 1;
-      const z = from + ((to - from) * j) / (rows - 1) + (end || hole >= 0 ? 0 : (speck(i, j, 331) - 0.5) * apart * 0.62);
-      // where nothing was drilled there is no line for it to keep to either
-      const along = v + (end ? 0 : hole >= 0 ? (drilled(z, hole) ? 0 : (speck(i, j, 332) - 0.5) * HOLE * 1.3) : (speck(i, j, 332) - 0.5) * apart * 0.62);
+      const z = from + ((to - from) * j) / (rows - 1) + (end ? 0 : (speck(i, j, 331) - 0.5) * apart * 0.62);
+      const along = v + (end ? 0 : (speck(i, j, 332) - 0.5) * apart * 0.62);
       const { p, out } = outline(along);
-      const k = j * m + i;
-      let d = knocked(z, along);
-      if (hole >= 0 && drilled(z, hole)) {
-        // it broke true to the hole, and further back either side of it
-        d = Math.min(d, 7 + flare(z, HOLES[hole]!.v));
-        kept[k] = 1;
-      } else if (hole < 0) {
-        // in some places the faces have come away again, in pieces
-        const loose = smooth(0.42, 0.6, drift(z / 190, along / 190, 341));
-        d += (speck(i, j, 333) - 0.35) * 20 * loose + (speck(i, j, 334) - 0.5) * 2;
-        // and beside half a hole it is true to the hole, for a hand or two either way
-        HOLES.forEach((h, k) => {
-          const off = Math.abs(along - h.v);
-          if (off < 110 && overhead(h.v) && drilled(z, k)) d += (9 + flare(z, h.v) + (speck(i, j, 337) - 0.3) * 8 - d) * smooth(110, 46, off);
-        });
-      }
-      d = Math.max(3, d) + back;
-      deep[k] = d;
-      inward.push(out);
+      // in some places the faces have come away again, in pieces
+      const loose = smooth(0.42, 0.6, drift(z / 190, along / 190, 341));
+      let d = knocked(z, along) + (speck(i, j, 333) - 0.35) * 20 * loose + (speck(i, j, 334) - 0.5) * 2;
+      d = Math.max(3, d) + back + (j === rows - 1 ? tucked : 0);
+      deep[j * m + i] = d;
       points.push(new THREE.Vector3(p.x + out.x * d, p.y + out.y * d, z));
     });
   }
@@ -281,39 +246,6 @@ function stretch(
   for (let j = 0; j < rows - 1; j++) {
     for (let i = 0; i < m - 1; i++) {
       const [a, b, c, d] = [j * m + i, j * m + i + 1, (j + 1) * m + i + 1, (j + 1) * m + i];
-      if (columns[i]!.hole >= 0 && columns[i]!.hole === columns[i + 1]!.hole && kept[a] && kept[d]) {
-        // half a hole, bit marks and all
-        const bends = 7;
-        // it runs out to nothing at the end it was started from, where the rock has come away past it
-        const spent = j === 0 || !kept[a - m];
-        const ring = (l: number, r: number, much: number) => Array.from({ length: bends + 1 }, (_, s) => {
-          const t = (s / bends) * Math.PI;
-          const w = inward[l]!;
-          const p = points[l]!.clone().lerp(points[r]!, (1 - Math.cos(t)) / 2);
-          const dip = Math.sin(t) * HOLE * 1.15 * much;
-          p.x += w.x * dip;
-          p.y += w.y * dip;
-          const across = points[r]!.clone().sub(points[l]!).normalize();
-          return { p, n: across.multiplyScalar(Math.cos(t)).add(new THREE.Vector3(-w.x * Math.sin(t), -w.y * Math.sin(t), 0)).normalize(), lit: -0.75 * Math.sin(t) * much };
-        });
-        const [near, far] = [ring(a, b, spent ? 0.02 : 1), ring(d, c, 1)];
-        for (let s = 0; s < bends; s++) {
-          const paper = papered(near[s]!.n);
-          for (const q of [near[s]!, near[s + 1]!, far[s + 1]!, near[s]!, far[s + 1]!, far[s]!]) corner(q.p, q.n, q.lit, paper);
-        }
-        // and where it stops, the bottom of it: left open, you looked in at the end and saw out through the mountain
-        for (const [ring, open, facing] of [[far, j === rows - 2 || !kept[d + m], -1]] as const) {
-          if (!open) continue;
-          const n = new THREE.Vector3(0, 0, facing);
-          const paper = papered(n);
-          for (let s = 1; s < bends; s++) {
-            const three = [ring[0]!.p, ring[s]!.p, ring[s + 1]!.p] as const;
-            const turned = three[1].clone().sub(three[0]).cross(three[2].clone().sub(three[0])).z * facing > 0;
-            for (const p of turned ? three : [three[0], three[2], three[1]]) corner(p, n, -0.5, paper);
-          }
-        }
-        continue;
-      }
       // cut whichever way leaves it more nearly flat, unless chance says otherwise
       const bend = deep[a]! + deep[c]! - deep[b]! - deep[d]!;
       if ((Math.abs(bend) < 6 ? speck(i, j, 335) < 0.5 : bend > 0) !== speck(i, j, 336) < 0.12) { add(a, b, c); add(a, c, d); } else { add(a, b, d); add(b, c, d); }
@@ -328,7 +260,7 @@ function stretch(
     const [e, g] = [one!.e, (one!.e + 1) % 3];
     const [s, t] = [f.v[e]!, f.v[g]!];
     if (!two) {
-      // the rim of it, or the lip of a hole
+      // the rim of it
       for (const [p, k] of [[f.inner[e]!, s], [points[s]!, s], [points[t]!, t], [f.inner[e]!, s], [points[t]!, t], [f.inner[g]!, t]] as const) corner(p, f.n, proud[k]! * 0.3, f.paper);
       continue;
     }
@@ -410,9 +342,11 @@ export function tunnel(cold: (x: number, y: number, z: number) => number): { pie
     return [seen * (1 - 0.01 * foot), seen * (1 - 0.018 * foot), seen * (1 - 0.05 * foot), bare];
   };
   const near = G.backZ - 40;
-  const close = stretch(near, G.frontZ + 30, 56, { holes: true, round: 5.5, back: 0 }, stain);
-  // a little further back, so where they lap neither fights the other
-  const beyond = stretch(FAR_END, near + 60, 96, { holes: false, round: 6, back: 9 }, stain);
+  const close = stretch(near, G.frontZ + 30, 56, { round: 5.5, back: 0 }, stain);
+  /* A little further back, so where they lap neither fights the other, and its
+     near end further back again, in behind the end of the first: where it came
+     out in front there was a slit between the two, one dot of black wide. */
+  const beyond = stretch(FAR_END, near + 60, 96, { round: 6, back: 9, tucked: 110 }, stain);
   return { pieces: [close.geometry, beyond.geometry], flats: close.flats };
 }
 

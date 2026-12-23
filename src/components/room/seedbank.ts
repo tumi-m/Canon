@@ -382,9 +382,9 @@ function exitSign(): THREE.CanvasTexture {
  * sheets quite the one grey, water that got in along a joint and ran, the salt
  * it left, and along the bottom everything a truck has ever been driven into.
  */
-const BULKHEAD = { width: 2160, height: 1000, lifts: [360, 726] } as const;
+const BULKHEAD = { width: 2160, height: 1190, lifts: [360, 726] } as const;
 function weathered(): THREE.CanvasTexture {
-  const [w, h] = [2048, 948];
+  const [w, h] = [2048, 1128];
   const k = w / BULKHEAD.width;
   const ctx = paper(w, h);
   const roll = dice(211);
@@ -1114,6 +1114,8 @@ export function fitSeedbank({ scene, world, scans, palette, keep }: Site): Fitte
     geometry.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(v3(0, 1, 0), run.normalize()));
     fix(geometry, material, (from.x + to.x) / 2, (from.y + to.y) / 2, (from.z + to.z) / 2);
   };
+  /** high enough over a place for what hangs from the roof to come out of it: the roof is anything up to a stride above where it is said to be */
+  const intoRock = (x: number) => roofOver(x) + 200;
   /** a crust of frost on a flat face of something: where its middle is, and which way it faces */
   let grown = 0;
   const frosted = (w: number, h: number, thick: number, at: THREE.Vector3, facing: THREE.Vector3, much: (x: number, y: number) => number, apart = 3.4, frame?: THREE.Matrix4) => {
@@ -1292,10 +1294,14 @@ export function fitSeedbank({ scene, world, scans, palette, keep }: Site): Fitte
   /* ---------- the bulkhead, and the blast door you came in by ---------- */
   {
     const z = G.frontZ;
-    // concrete, poured in three lifts against ply
-    for (const [y, tall] of [[0, 366], [366, 366], [732, 300]] as const) fix(slab(2400, tall - 3, 60, { ease: 3, grain: "y" }), poured, 0, FLOOR + y + tall / 2 - 6, z + 30 + y * 0.002);
+    /* Concrete, poured in three lifts against ply, and the last of them up past
+       the rock and out behind it on both sides: where it only came as high as
+       the roof is said to be, the roof was higher, and you saw out over it. */
+    for (const [y, tall] of [[0, 366], [366, 366], [732, 480]] as const) fix(slab(2600, tall - 3, 60, { ease: 3, grain: "y" }), poured, 0, FLOOR + y + tall / 2 - 6, z + 30 + y * 0.002);
+    // between one lift and the next is a finger's breadth of nothing: with nothing behind it either, you saw daylight in it out past the edge of the stains
+    fix(block(2600, 1200, 30), dark, 0, FLOOR + 598, z + 34);
     // and what is round the far end of it all, where nobody goes
-    fix(slab(2400, 1100, 60, { ease: 3, grain: "y" }), poured, 0, FLOOR + 540, FAR_END + 60);
+    fix(slab(2600, 1220, 60, { ease: 3, grain: "y" }), poured, 0, FLOOR + 600, FAR_END + 60);
     const [w, h] = [310, 440];
     const on = (geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, out: number) => fix(geometry, material, x, FLOOR + y, z - out);
     const wall = new THREE.Mesh(new THREE.PlaneGeometry(BULKHEAD.width, BULKHEAD.height), over(weathered()));
@@ -1419,13 +1425,20 @@ export function fitSeedbank({ scene, world, scans, palette, keep }: Site): Fitte
     sign.position.set(0, FLOOR + h + 92, z - 15.2);
     sign.rotation.y = Math.PI;
     scene.add(sign);
-    on(rod(4.6, 300, 12), zinc, 0, h + 270, 7);
+    /* What wires come down is a pipe, and every pipe on this wall comes out of
+       the rock: they used to stop part way up, on bare concrete, going nowhere.
+       `foot` is where it starts, and there is a clip every stride above that. */
+    const riser = (x: number, foot: number, clips = foot + 130) => {
+      const top = 1180;
+      on(rod(4.6, top - foot, 12), zinc, x, (top + foot) / 2, 7);
+      for (let y = clips; y < top - 60; y += 120) on(slab(20, 7, 10, { ease: 1.4 }), zinc, x, y, 6);
+    };
+    riser(0, h + 120, h + 260);
     // the switch, and the pipe its wires come down
     const sx = -w / 2 - 92;
     on(slab(26, 40, 15, { ease: 3 }), enamel, sx, 212, 8);
     on(slab(9, 15, 5, { ease: 2 }), rubber, sx, 212, 17);
-    on(rod(4.6, 560, 12), zinc, sx, 510, 7);
-    for (const y of [280, 400, 520, 640]) on(slab(20, 7, 10, { ease: 1.4 }), zinc, sx, y, 6);
+    riser(sx, 230, 280);
     /* The extinguisher hangs where the door will not hide it. */
     const [ex, ey, eo] = [w / 2 + 116, 118, 25];
     on(turned([[0, 0], [17, 0], [18, 3], [18, 74], [16, 82], [8, 90], [6, 92], [6, 97], [0, 97]], 32), black, ex, ey - 48, eo);
@@ -1493,7 +1506,7 @@ export function fitSeedbank({ scene, world, scans, palette, keep }: Site): Fitte
     const long = 274;
     trays.push(tray(long, 37, TUBE.x).translate(x, y, z));
     for (const s of [-1, 1]) {
-      strung(v3(x, y + 4, z + s * 92), v3(x, roofOver(x) + 46, z + s * 92), 1.7, zinc, 6);
+      strung(v3(x, y + 4, z + s * 92), v3(x, intoRock(x), z + s * 92), 1.7, zinc, 6);
       fix(slab(17, 5, 9, { ease: 1.4 }), zinc, x, y + 11, z + s * 92);
       tubes.push(rod(3.1, long - 18, 10).rotateX(Math.PI / 2).translate(x + s * TUBE.x, y + TUBE.y, z));
     }
@@ -1574,7 +1587,7 @@ export function fitSeedbank({ scene, world, scans, palette, keep }: Site): Fitte
       fix(new THREE.CylinderGeometry(r, r, 9, 48, 1, true).rotateX(Math.PI / 2), zinc, x, y, z);
       for (const s of [-1, 1]) {
         fix(slab(9, 14, 9, { ease: 1.4 }), zinc, x + s * (r + 4), y + 2, z);
-        strung(v3(x + s * (r + 4), y, z), v3(x + s * (r + 4), roofOver(x + s * (r + 4)) + 40, z), 1.9, zinc, 6);
+        strung(v3(x + s * (r + 4), y, z), v3(x + s * (r + 4), intoRock(x + s * (r + 4)), z), 1.9, zinc, 6);
       }
       const cold = 0.2 + 0.75 * smooth(200, -1300, z);
       const ring = new THREE.CylinderGeometry(r, r, 52, 46, 11, true);
@@ -1612,7 +1625,7 @@ export function fitSeedbank({ scene, world, scans, palette, keep }: Site): Fitte
     fix(slab(w + 12, 8, d + 26, { ease: 2 }), zinc, x, y - h / 2 - 6, z + 6);
     for (const s of [-1, 1]) {
       fix(slab(5, h + 6, d + 4, { ease: 1.4 }), zinc, x + s * (w / 2 + 2), y, z);
-      for (const e of [-1, 1]) strung(v3(x + s * (w / 2 - 30), y + h / 2 - 3, z + e * 40), v3(x + s * (w / 2 - 30), roofOver(x + s * (w / 2 - 30)) + 60, z + e * 40), 2.4, zinc, 6);
+      for (const e of [-1, 1]) strung(v3(x + s * (w / 2 - 30), y + h / 2 - 3, z + e * 40), v3(x + s * (w / 2 - 30), intoRock(x + s * (w / 2 - 30)), z + e * 40), 2.4, zinc, 6);
     }
     const fan = scans.model("fan", 1.06);
     const blades = meshOf(fan);
@@ -1651,7 +1664,7 @@ export function fitSeedbank({ scene, world, scans, palette, keep }: Site): Fitte
        the wet, and has given up by the roof. */
     for (const [i, r] of [[0, 8], [1, 11]] as const) {
       const [px, py, pz] = [x - w / 2 - 19 - i * 1.5, y - 20 + i * 34, z + 30 - i * 56];
-      const [side, bend, roof] = [x - w / 2 + 4, 12 + r, roofOver(px) + 60];
+      const [side, bend, roof] = [x - w / 2 + 4, 12 + r, intoRock(px)];
       const run = new THREE.CurvePath<THREE.Vector3>();
       run.add(new THREE.LineCurve3(v3(side, py, pz), v3(px + 12, py, pz)));
       run.add(new THREE.QuadraticBezierCurve3(v3(px + 12, py, pz), v3(px, py, pz), v3(px, py + bend, pz)));
@@ -1680,9 +1693,11 @@ export function fitSeedbank({ scene, world, scans, palette, keep }: Site): Fitte
     fix(bottom, slotted, x, y, (from + to) / 2);
     for (const s of [-1, 1]) fix(slab(2, 13, to - from, { ease: 0.6 }), zinc, x + s * 29, y + 6, (from + to) / 2);
     for (const [off, r] of [[-17, 4.4], [-7, 3.4], [2, 5.2], [14, 3.8]] as const) fix(rod(r, to - from, 10).rotateX(Math.PI / 2), rubber, x + off, y + 2 + r, (from + to) / 2);
+    // where it goes through the wall there is a plate round it, as there is round the duct
+    fix(slab(112, 62, 6, { ease: 2 }), zinc, x, y + 5, to - 3);
     for (let z = to - 150; z > -2900; z -= 270) {
       fix(slab(78, 5, 8, { ease: 1.4 }), zinc, x, y - 4, z);
-      for (const s of [-1, 1]) strung(v3(x + s * 35, y - 6, z), v3(x + s * 35, roofOver(x + s * 35) + 46, z), 1.9, zinc, 6);
+      for (const s of [-1, 1]) strung(v3(x + s * 35, y - 6, z), v3(x + s * 35, intoRock(x + s * 35), z), 1.9, zinc, 6);
     }
     /* A flex off it to every lamp in the middle, hung slack along the roof and
        down the lamp's own rod. Pulled tight across the gap it was a black line
@@ -1719,6 +1734,16 @@ export function fitSeedbank({ scene, world, scans, palette, keep }: Site): Fitte
     }
     for (const [material, pieces] of cut) into.add(put(gathered(pieces), material));
   };
+  /** the dark under one thing, laid under another: which is the same thing, unless that is not here to be measured */
+  const darken = (thing: THREE.Object3D, into: THREE.Object3D) => {
+    const under = underfoot(thing);
+    if (!under) return;
+    const shade = put(under.sheet, keep(new THREE.MeshStandardMaterial({ color: "#000000", map: keep(under.dark), roughness: 1, transparent: true, depthWrite: false })));
+    shade.castShadow = false;
+    // over whatever is painted on the floor
+    shade.renderOrder = 40;
+    into.add(shade);
+  };
   /**
    * Something a person could pick up and stand somewhere else. It is one
    * object with everything of its own inside it, its foot on the floor where
@@ -1737,14 +1762,7 @@ export function fitSeedbank({ scene, world, scans, palette, keep }: Site): Fitte
     hang(thing, cut, boxes);
     fixed = building;
     ({ stood, cartons, labels } = racked);
-    const under = underfoot(thing);
-    if (under) {
-      const shade = put(under.sheet, keep(new THREE.MeshStandardMaterial({ color: "#000000", map: keep(under.dark), roughness: 1, transparent: true, depthWrite: false })));
-      shade.castShadow = false;
-      // over whatever is painted on the floor
-      shade.renderOrder = 40;
-      thing.add(shade);
-    }
+    darken(thing, thing);
     scene.add(thing);
   };
   /** the middle of a floor with nothing else on it */
@@ -2133,7 +2151,9 @@ export function fitSeedbank({ scene, world, scans, palette, keep }: Site): Fitte
     fix(slab(44, 60, 20, { ease: 3 }), enamel, 62, -62, 13, frame);
     fix(rod(9, 8, 20).rotateX(Math.PI / 2), rubber, 62, -52, 26, frame);
     fix(slab(5, 20, 7, { ease: 1.6 }), rubber, 62, -52, 32, frame);
-    fix(rod(5, 500, 12), zinc, 62, 335, 12, frame);
+    // up into the rock, like the others
+    fix(rod(5, 785, 12), zinc, 62, 477.5, 12, frame);
+    for (let y = 200; y < 780; y += 120) fix(slab(21, 7, 14, { ease: 1.4 }), zinc, 62, y, 8, frame);
     fix(rod(4, 60, 12), zinc, 62, -18, 12, frame);
   }
 
@@ -2194,6 +2214,23 @@ export function fitSeedbank({ scene, world, scans, palette, keep }: Site): Fitte
     lamp.shadow.camera.near = 8;
     into.add(lamp);
   });
+
+  /* The crate of samples is made where every other building's is (scene.ts),
+     and is not here yet. All of it that is near enough the floor to darken it
+     is its foot, which is a box: so a box is what is measured, and what it
+     leaves on the floor goes with the crate when that is moved. */
+  const loose = world.units.find((u) => u.furniture === "crate");
+  if (loose) {
+    const spread = new THREE.Group();
+    spread.position.set(loose.fx, FLOOR, loose.fz);
+    spread.rotation.y = (loose.rot * Math.PI) / 180;
+    spread.userData["movable"] = "crate";
+    // a hand wider than it is, all round: exactly its size, it was darkest where the crate hides it, and the front of it still floated
+    const box = new THREE.Mesh(new THREE.BoxGeometry(loose.width + 38, 90, 104).translate(0, 45, 3));
+    darken(box, spread);
+    box.geometry.dispose();
+    scene.add(spread);
+  }
 
   /* ---------- the cabinet under the set: drawers, for the small stuff ---------- */
   {
