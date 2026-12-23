@@ -674,6 +674,8 @@ const lookUntil = async (page: Page, key: string, says: RegExp) => {
 
 test.describe("arranging the room", () => {
   test("something added in the room is in your arms, goes where you put it, and is there when you come back", async ({ page }) => {
+    // the room is built and walked twice over. on ci's slower machines that is all of the usual five minutes
+    test.setTimeout(600_000);
     await openRoom(page);
     await walkTo(page, "played to death", "2");
     await page.keyboard.press("8");

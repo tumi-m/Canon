@@ -49,9 +49,18 @@ test.describe("a canon", () => {
       expect((await page.goto(path))?.status(), path).toBe(404);
       await expect(page.getByRole("heading", { level: 1, name: "nobody lives here yet." })).toBeVisible();
       await expect(page.getByRole("link", { name: "back to the front" })).toBeVisible();
-      expect(new URL(page.url()).pathname).toBe(path);
+      // where it was asked for, and not sent on. some browsers write an escaped dot as a dot before they ask at all
+      expect(decodeURIComponent(new URL(page.url()).pathname)).toBe(decodeURIComponent(path));
     }
     await plain.close();
+  });
+
+  test("says so to an escaped dot as well, sent as it is", async ({ request }) => {
+    const answer = await request.get("/mara%2Ek", { maxRedirects: 0 });
+    expect(new URL(answer.url()).pathname).toBe("/mara%2Ek");
+    expect(answer.status()).toBe(404);
+    // the page itself, and not an empty one with a script in it that has the words
+    expect(await answer.text()).toMatch(/<main[^]*<h1[^]*>back to the front<\/a>[^]*<\/main>/);
   });
 
   test("is not looked for where there is a file", async ({ request }) => {

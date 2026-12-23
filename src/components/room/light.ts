@@ -133,6 +133,24 @@ const patchEnvironment = (chunk: string) =>
 /** How far below a bulb its own shade ends, which is the first thing that could be in its way. */
 const SHADE = 55;
 
+/** How many ways to look for what is in the way of a lamp, and how many more there are close in for one that shines every way. */
+const LOOKS = 16;
+const CLOSER = 3;
+/**
+ * Where those are. Closer together towards the middle, where a chair leg would
+ * slip between two of them, and seven all round the rim. With gaps in the rim a
+ * shadow was a sixth of the way in before anything saw it, and it began on the
+ * ceiling as a line. The last few are the ones close in: see softPointShadow.
+ *
+ * They are the same at every pixel, so they are worked out here and not there:
+ * a sine, a cosine and a power for each, for every lamp, was a good part of
+ * what a frame took.
+ */
+const LOOK_AT = Array.from({ length: LOOKS + CLOSER }, (_, i) => {
+  const [turn, out] = i >= LOOKS ? [(i * 2 * Math.PI) / CLOSER, 1] : i >= LOOKS - 7 ? [(i * 2 * Math.PI) / 7, 1] : [i * 2.3999632, 1.24 * ((i + 0.5) / LOOKS) ** 1.1];
+  return `vec2( ${(out * Math.cos(turn)).toFixed(7)}, ${(out * Math.sin(turn)).toFixed(7)} )`;
+});
+
 /**
  * Percentage-closer soft shadows: look for what is in the way, work out from
  * how far away it is how blurred its edge has got by here, and blur by that.
@@ -148,7 +166,8 @@ const SHADE = 55;
  */
 const SOFT_SHADOWS = /* glsl */ `
 	uniform int roomTaps;
-	const int ROOM_LOOKS = 16;
+	const int ROOM_LOOKS = ${LOOKS};
+	const vec2 ROOM_LOOK[ ${LOOK_AT.length} ] = vec2[ ${LOOK_AT.length} ]( ${LOOK_AT.join(", ")} );
 	float roomGrain() {
 		return fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
 	}
@@ -157,18 +176,10 @@ const SOFT_SHADOWS = /* glsl */ `
 		float area = dx.x * dy.y - dx.y * dy.x;
 		return abs( area ) > 1e-12 ? clamp( vec2( dy.y * dx.z - dx.y * dy.z, dx.x * dy.z - dy.x * dx.z ) / area, - 1.5, 1.5 ) : vec2( 0.0 );
 	}
-	vec2 roomDisc( const in int i, const in int of, const in float turn ) {
-		float a = ( float( i ) + turn ) * 2.3999632;
-		return sqrt( ( float( i ) + 0.2 + 0.6 * turn ) / float( of ) ) * vec2( cos( a ), sin( a ) );
-	}
-	/* Where to look for what is in the way: closer together towards the middle,
-	   where a chair leg would slip between two readings, and seven of them all
-	   round the rim. With gaps in the rim a shadow was a sixth of the way in
-	   before anything saw it, and it began on the ceiling as a line. */
-	vec2 roomLook( const in int i ) {
-		float a = float( i ) * 2.3999632;
-		if ( i < ROOM_LOOKS - 7 ) return pow( ( float( i ) + 0.5 ) / float( ROOM_LOOKS ), 1.1 ) * 1.24 * vec2( cos( a ), sin( a ) );
-		a = float( i ) * 0.8975979;
+	// readings spread evenly over a disc: each is this much further round than the last, and that is a turn and not a sine
+	const mat2 ROOM_TURN = mat2( ${Math.cos(2.3999632).toFixed(7)}, ${Math.sin(2.3999632).toFixed(7)}, ${(-Math.sin(2.3999632)).toFixed(7)}, ${Math.cos(2.3999632).toFixed(7)} );
+	vec2 roomFirst( const in float turn ) {
+		float a = turn * 2.3999632;
 		return vec2( cos( a ), sin( a ) );
 	}
 	/* How much a thing found that far round counts: is it really between here and
@@ -207,7 +218,7 @@ const SOFT_SHADOWS = /* glsl */ `
 		float stray = 9.0;
 		float sum = 0.0;
 		for ( int i = 0; i < ROOM_LOOKS; i ++ ) {
-			vec2 offset = roomLook( i ) * search;
+			vec2 offset = ROOM_LOOK[ i ] * search;
 			float depth = unpackRGBAToDepth( texture2D( shadowMap, at.xy + offset ) );
 			if ( depth < at.z + dot( slope, offset ) + slack ) {
 				float there = roomSpotDistance( depth );
@@ -229,9 +240,11 @@ const SOFT_SHADOWS = /* glsl */ `
 		float turn = roomGrain();
 		// the wider the edge, the more it takes to draw it smooth
 		int taps = blur > 0.03 ? roomTaps * 2 : roomTaps;
+		vec2 way = roomFirst( turn );
 		for ( int i = 0; i < 64; i ++ ) {
 			if ( i >= taps ) break;
-			vec2 offset = roomDisc( i, taps, turn ) * blur;
+			vec2 offset = way * sqrt( ( float( i ) + 0.2 + 0.6 * turn ) / float( taps ) ) * blur;
+			way = ROOM_TURN * way;
 			lit += step( at.z + dot( slope, offset ) + slack, unpackRGBAToDepth( texture2D( shadowMap, at.xy + offset ) ) );
 		}
 		return lit / float( taps );
@@ -255,9 +268,8 @@ const SOFT_SHADOWS = /* glsl */ `
 		   one side. A throw against a sofa was missed by all of them down by its
 		   corner, and its shadow stopped short there, in a step. So there are
 		   three more, close in: as near as an edge is ever drawn. */
-		for ( int i = 0; i < ROOM_LOOKS + 3; i ++ ) {
-			float third = float( i ) * 2.0943951;
-			vec2 disc = i < ROOM_LOOKS ? roomLook( i ) * search : vec2( cos( third ), sin( third ) ) * 2.8 / mapSize.x;
+		for ( int i = 0; i < ROOM_LOOKS + ${CLOSER}; i ++ ) {
+			vec2 disc = ROOM_LOOK[ i ] * ( i < ROOM_LOOKS ? search : 2.8 / mapSize.x );
 			vec3 ray = normalize( along + side * disc.x + over * disc.y );
 			float depth = near + unpackRGBAToDepth( texture2D( shadowMap, cubeToUV( ray, texel ) ) ) * ( far - near );
 			float grazing = dot( ray, face );
@@ -273,14 +285,16 @@ const SOFT_SHADOWS = /* glsl */ `
 		if ( hid < 0.5 ) return 1.0;
 		float blocker = sum / found;
 		float blur = clamp( lamp * max( here - blocker, 0.0 ) / ( blocker * here ), 2.8 / mapSize.x, search );
-		if ( hid > float( ROOM_LOOKS ) + 2.5 && stray > blur * 2.0 ) return 0.0;
+		if ( hid > float( ROOM_LOOKS ) + ${CLOSER - 0.5} && stray > blur * 2.0 ) return 0.0;
 		slack += blur * here * 0.12;
 		float lit = 0.0;
 		float turn = roomGrain();
 		int taps = blur > 0.06 ? roomTaps * 2 : roomTaps;
+		vec2 way = roomFirst( turn );
 		for ( int i = 0; i < 64; i ++ ) {
 			if ( i >= taps ) break;
-			vec2 disc = roomDisc( i, taps, turn ) * blur;
+			vec2 disc = way * sqrt( ( float( i ) + 0.2 + 0.6 * turn ) / float( taps ) ) * blur;
+			way = ROOM_TURN * way;
 			vec3 ray = normalize( along + side * disc.x + over * disc.y );
 			float depth = near + unpackRGBAToDepth( texture2D( shadowMap, cubeToUV( ray, texel ) ) ) * ( far - near );
 			float grazing = dot( ray, face );
