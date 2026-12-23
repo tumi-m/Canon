@@ -250,7 +250,7 @@ export function buildHome(
   /* The rim of the shade is 55 from the bulb. Told so exactly, a place on the
      ceiling had to be well into the edge of its shadow before it noticed, and
      the pool of light up there was cut out with scissors: so it looks nearer. */
-  const lamp = bareLamp({ colour: "#ffc585", candela: 620_000, at: new THREE.Vector3(0, bulbY, 0), size: 11, map: 1024, clear: 40 });
+  const lamp = bareLamp({ colour: "#ffc585", candela: 620_000, at: new THREE.Vector3(0, bulbY, 0), size: 11, map: 1024, clear: 34 });
   lamp.shadow.camera.near = 12;
   side.add(lamp);
   // and what comes through the cloth: a tenth of it, and it throws no shadow anybody could find the edge of
