@@ -73,9 +73,9 @@ const MODELS = {
 /** Surfaces that tile: colour, relief, and how rough, how shaded, how metal. */
 const FINE = new Set(["carpet", "linen", "plaster", "bark", "velvet", "leather"]); // repeats often, so 512 is plenty
 /** How much of a surface's own colour to keep. A cloth is dyed whatever the room wants; brick is brick. */
-const CHROMA = { boards: 0.5, mahogany: 0.45, walnut: 0.7, "worn-timber": 0.45, slate: 0.6, bark: 0.6, linen: 0, leather: 0.35, jacquard: 0, plaster: 0.4, "poured-wall": 0.5, carpet: 0.3, velvet: 0, veneer: 0.5, masonry: 0.6, "dressed-stone": 0.45, oak: 0.6, shotcrete: 0.12, "board-marked": 0.3, "power-floated": 0.25 };
+const CHROMA = { boards: 0.5, mahogany: 0.45, walnut: 0.7, "worn-timber": 0.45, slate: 0.6, bark: 0.6, linen: 0, leather: 0.35, jacquard: 0, plaster: 0.4, "poured-wall": 0.5, carpet: 0.3, velvet: 0, veneer: 0.5, masonry: 0.6, "dressed-stone": 0.45, oak: 0.6, "board-marked": 0.3, "power-floated": 0.25, "rock-face": 0.16 };
 /** Plaster was photographed patchy and damp. Its trowel marks are in its relief; its colour can be nearly even. */
-const EVEN = { plaster: 0.3, boards: 1.25, "dressed-stone": 0.6, masonry: 0.9, jacquard: 0.75, shotcrete: 0.7, "board-marked": 0.95, "power-floated": 1.8 };
+const EVEN = { plaster: 0.3, boards: 1.25, "dressed-stone": 0.6, masonry: 0.9, jacquard: 0.75, "board-marked": 0.95, "power-floated": 1.8 };
 /** One colour all over, its figure only a difference in how the threads lie: the finish is where that shows. */
 const WOVEN = new Set(["jacquard"]);
 const SURFACES = {
@@ -99,9 +99,9 @@ const SURFACES = {
   jacquard: "quatrefoil_jacquard_fabric",
   "board-marked": "wood_textured_concrete",
   "power-floated": "painted_concrete_02",
-  shotcrete: "rough_concrete",
   velvet: "velour_velvet",
   veneer: "rosewood_veneer1",
+  "rock-face": "rock_face_03",
 };
 
 /* ---------- fetching ---------- */

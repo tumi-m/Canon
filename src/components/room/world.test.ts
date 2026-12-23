@@ -179,7 +179,8 @@ describe("the seed bank", () => {
     for (const size of [1, 5, 10, 40]) {
       const many = [3, 2, 1].flatMap((w) => Array.from({ length: size }, () => entry(w as 1 | 2 | 3))).concat(Array.from({ length: size }, () => entry(3, true)));
       const { boxes } = buildWorld(many, venue.shelves, venue.furnished, venue.standing, venue.plan);
-      const standing = boxes.slice(-venue.standing!.length);
+      // and the capsule, which here is out on the floor with them, and is put down last
+      const standing = boxes.slice(-venue.standing!.length - 1);
       for (const a of standing) {
         for (const b of boxes) {
           if (a === b) continue;
@@ -191,6 +192,41 @@ describe("the seed bank", () => {
 
   it("leaves you standing where you came in", () => {
     expect(collide(0, G.spawnZ, world.boxes, world.bounds)).toEqual([0, G.spawnZ]);
+    expect(collide(world.start.x, world.start.z, world.boxes, world.bounds)).toEqual([world.start.x, world.start.z]);
+  });
+
+  it("stands nothing in anything else, however much there is to shelve", () => {
+    for (const n of [1, 3, 5, 10, 40]) {
+      const many = [...([3, 2, 1] as const).flatMap((w) => Array.from({ length: n }, () => entry(w))), ...Array.from({ length: n }, () => entry(3, true))];
+      const { boxes } = buildWorld(many, venue.shelves, venue.furnished, venue.standing, venue.plan);
+      boxes.forEach((p, i) => boxes.slice(i + 1).forEach((q, k) =>
+        expect(p.x0 < q.x1 && p.x1 > q.x0 && p.z0 < q.z1 && p.z1 > q.z0, `boxes ${i} and ${i + 1 + k} with ${n}`).toBe(false)));
+    }
+  });
+
+  it("leaves the middle aisle clear, from where you come in to the canon across the end of it", () => {
+    const chief = world.units.find((u) => u.accepts.weight === 3 && !u.accepts.highlighted)!;
+    for (let z = world.start.z; z > viewpointFor(chief, world).z; z -= 40) {
+      expect(collide(world.start.x, z, world.boxes, world.bounds), `pushed aside at z=${z}`).toEqual([world.start.x, z]);
+    }
+    // it is ahead of you, and you are looking at it
+    expect(Math.abs(chief.fx - world.start.x)).toBeLessThan(chief.width / 2);
+    expect(Math.abs(world.start.yaw)).toBeLessThan(5);
+  });
+
+  it("does not let anybody walk through the capsule, which is out on the floor, or through where it is moved to", () => {
+    const { fx, fz } = world.capsule;
+    expect(clearAt(fx, fz, world.boxes, world.bounds)).toBe(false);
+    const to = { x: 40, z: -260, rot: 90 };
+    const now = buildWorld(entries, venue.shelves, venue.furnished, venue.standing, venue.plan, { furniture: { capsule: to }, pieces: {} });
+    expect(now.arrangement.furniture).toEqual({ capsule: to });
+    expect(clearAt(to.x, to.z, now.boxes, now.bounds)).toBe(false);
+    // and it has not left anything behind it that you cannot see
+    expect(clearAt(fx, fz, now.boxes, now.bounds)).toBe(true);
+  });
+
+  it("lets you pick up what came in, what it came in on, what you climb on and what you sit on, and none of the racks", () => {
+    expect(world.movable.map((m) => m.label)).toEqual(["the crate", "the pallet", "the hand truck", "the steps", "the stool", "the capsule"]);
   });
 
   it("can be walked, from the door to every shelf, the set, the capsule and the board", () => {

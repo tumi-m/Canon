@@ -40,11 +40,11 @@ const SURFACE: Record<SurfaceName, { readonly tile: number; readonly average: re
   leather: { tile: 0.42, average: [0.313, 0.199, 0.154] },
   "board-marked": { tile: 1.8, average: [0.233, 0.218, 0.2] },
   "power-floated": { tile: 4, average: [0.224, 0.22, 0.211] },
-  shotcrete: { tile: 1.9, average: [0.221, 0.22, 0.213] },
   // woven at the size of a wall covering, not of a cushion
   jacquard: { tile: 1.25, average: [0.22, 0.22, 0.22] },
   velvet: { tile: 0.5, average: [0.22, 0.22, 0.22] },
   veneer: { tile: 1.35, average: [0.408, 0.174, 0.121] },
+  "rock-face": { tile: 2.7, average: [0.236, 0.217, 0.203] },
 };
 
 export type Finish = {

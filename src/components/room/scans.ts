@@ -72,9 +72,9 @@ export type SurfaceName =
   | "jacquard"
   | "board-marked"
   | "power-floated"
-  | "shotcrete"
   | "velvet"
-  | "veneer";
+  | "veneer"
+  | "rock-face";
 
 export type Wanted = {
   readonly models: readonly ModelName[];
@@ -118,8 +118,8 @@ export function wantedFor(venue: VenueId): Wanted {
       };
     case "seedbank":
       return {
-        models: ["carton", "hand-truck", "fan", "caged-lamp"],
-        surfaces: ["shotcrete", "frosted-floor", "poured-wall", "plaster", "worn-timber", "linen"],
+        models: ["carton", "hand-truck", "fan", "caged-lamp", "steel-stool"],
+        surfaces: ["frosted-floor", "poured-wall", "plaster", "rock-face", "worn-timber", "linen"],
         night: false,
       };
     case "cinema":

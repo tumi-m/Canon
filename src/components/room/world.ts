@@ -266,8 +266,7 @@ export type Plan = {
   };
   readonly set?: Partial<TvSet>;
   readonly board?: Partial<Pick<Feature, "fx" | "fy" | "fz" | "rot" | "width" | "height">>;
-  /** `open` is out in the room, where you would walk into it, and not back in a corner further than you can go */
-  readonly capsule?: Partial<Pick<Feature, "fx" | "fz" | "rot">> & { readonly open?: true };
+  readonly capsule?: Partial<Pick<Feature, "fx" | "fz" | "rot">>;
   readonly lamps?: readonly Lamp[];
   /** for a home: its furniture, window, door and rugs */
   readonly home?: Home;
@@ -599,6 +598,9 @@ export function reach(width: number, depth: number, rot: number): { dx: number; 
   return { dx: (width / 2) * c + (depth / 2) * s, dz: (width / 2) * s + (depth / 2) * c };
 }
 
+/** Does the capsule stand further in than the back wall lets you walk? Nearly every building has it up against that, and then it needs no footprint. */
+const outInTheRoom = (capsule: Feature): boolean => capsule.fz > G.backZ + 240;
+
 /** The room as it comes: buildWorld, further down, is this with everything where it has been put since. */
 function asItCame(
   entries: readonly Entry[],
@@ -741,7 +743,6 @@ function asItCame(
     boxes.push({ x0: piece.x - dx - 20, x1: piece.x + dx + 20, z0: piece.z - dz - 20, z1: piece.z + dz + 20 });
   }
 
-  const { open, ...stood } = plan.capsule ?? {};
   const capsule: Feature = {
     key: "capsule",
     label: "the capsule",
@@ -751,9 +752,9 @@ function asItCame(
     fz: G.backZ + 160,
     rot: 18,
     ...CAPSULE,
-    ...stood,
+    ...plan.capsule,
   };
-  if (open) {
+  if (outInTheRoom(capsule)) {
     const { dx, dz } = reach(capsule.width, CHEST, capsule.rot);
     boxes.push({ x0: capsule.fx - dx - 20, x1: capsule.fx + dx + 20, z0: capsule.fz - dz - 20, z1: capsule.fz + dz + 20 });
   }
@@ -1100,7 +1101,13 @@ export function viewpointFor(
   const dz = az - z;
   const yaw = (Math.atan2(dx, -dz) * 180) / Math.PI;
   // +y is down in this model, and a positive pitch looks up
-  const pitch = (Math.atan2(-ay, Math.hypot(dx, dz)) * 180) / Math.PI;
+  let pitch = (Math.atan2(-ay, Math.hypot(dx, dz)) * 180) / Math.PI;
+  /* Where there was not the room to stand far enough off, in an aisle, you look
+     a hair lower than the case, and its name is off the bottom edge. */
+  if (named) {
+    const foot = Math.atan2(-unit.fy - named.down - named.height / 2, Math.hypot(dx, dz) - 85) + Math.atan(tanV * 0.88);
+    pitch = Math.min(pitch, Math.max(pitch - 1, (foot * 180) / Math.PI));
+  }
   return { x, z, yaw, pitch: Math.max(-42, Math.min(42, pitch)) };
 }
 
@@ -1249,8 +1256,12 @@ const KNOWN: Readonly<Record<string, Pick<Thing, "label" | "height" | "built" | 
   // it stands behind the stool drawn up to it
   desk: { label: "the desk", height: 232, top: { high: 158, x: 0, z: -36, width: 396, depth: 188 } },
   chair: { label: "the green chair", height: 194 },
-  pallet: { label: "the pallet", height: 185 },
+  pallet: { label: "the pallet", height: 171 },
   "hand-truck": { label: "the hand truck", height: 254 },
+  // three treads and a rail to hold: the top one is as wide as a stand is
+  steps: { label: "the steps", height: 253, top: { high: 137, x: 0, z: -40, width: 98, depth: 80 } },
+  // its seat is not as wide as a stand is
+  stool: { label: "the stool", height: 91 },
   // bolted to the floor, the way seats in a picture house are
   "row-a": { label: "the front row", height: 178, built: true },
   "row-b": { label: "the middle row", height: 178, built: true },
@@ -1264,6 +1275,8 @@ const KNOWN: Readonly<Record<string, Pick<Thing, "label" | "height" | "built" | 
   fireplace: { label: "the fireplace", height: UP, built: true, top: { high: 225, x: 0, z: 23, width: 490, depth: 102 } },
   projection: { label: "the projection room", height: UP, built: true },
   "rack-left": { label: "the rack", height: 512, built: true },
+  "rack-middle": { label: "the rack", height: 512, built: true },
+  "rack-right": { label: "the rack", height: 512, built: true },
   "rack-front": { label: "the rack", height: 512, built: true },
   "rack-back": { label: "the rack", height: 512, built: true },
   "wall-left": { label: "the wall", height: UP, built: true },
@@ -1322,7 +1335,7 @@ function thingsIn(came: AsItCame, standing: readonly Standing[], plan: Plan): Th
     top: { high: capsule.height, x: 0, z: 0, width: capsule.width, depth: 176 },
     carries: [],
     // the wall behind it keeps you off it, until it is moved
-    boxes: plan.capsule?.open ? next() : [],
+    boxes: outInTheRoom(capsule) ? next() : [],
   });
   came.home?.rugs.forEach(({ x, z, width, depth, rot = 0 }, i) => {
     things.push({ key: `rug-${i}`, label: "the rug", x, z, rot, width, depth, height: 5, flat: true, carries: [], boxes: [] });

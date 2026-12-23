@@ -476,7 +476,8 @@ export function plaqueTexture(): THREE.Texture {
       { text: "sealed until its date", size: 34, colour: cloth.quiet, gap: 14 },
     ],
     w,
-    h,
+    // set high, to leave the foot of it for the seal
+    h - 120,
   );
   tooth(ctx, 12, 31);
   return printed(ctx);

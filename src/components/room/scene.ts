@@ -374,6 +374,9 @@ function buildUnit(unit: Unit, { timber, back, crate, metal }: Joinery): THREE.G
     for (const s of [-1, 1]) for (const d of [-1, 1]) cut(12, h, 12, s * (w / 2 - 5), 0, d * (depth / 2 - 8), 1.5);
     cut(w, 9, depth, 0, -h / 2 + 4, 0, 1.5);
     cut(w + 14, 28, 9, 0, -h / 2 + 14, depth / 2, 1.5); // the lip that keeps the front row in
+    // its sign is nailed to a batten up the back of each front post: standing over the crate on nothing, it was a card in the air
+    const held = Math.min(w - 30, 300) / 2 - 8;
+    for (const s of [-1, 1]) cut(w / 2 - 5 - held, 108, 6.5, s * (held + w / 2 - 5) / 2, h / 2 - 12, depth / 2 - 12.6, 1.5);
     group.add(put(mergeGeometries(pieces), crate));
     for (const g of pieces) g.dispose();
     return group;
@@ -579,12 +582,13 @@ function fabricOf(venue: Venue, scans: Scans, keep: <T extends { dispose(): void
       };
     }
     case "seedbank": {
-      // where the rock is frosted and where the floor is dirty is in the vertex colours seedbank.ts gives them
       return {
+        // where it is dirty is in the vertex colours seedbank.ts gives it
         floor: cut("frosted-floor", p.floor, { rough: 0.7, extra: { vertexColors: true } }),
-        wall: cut("shotcrete", p.wall, { relief: 0.95, extra: { vertexColors: true } }),
-        ceiling: cut("shotcrete", p.ceiling, { relief: 0.95, extra: { vertexColors: true } }),
-        // nothing: its shelves, its strongbox and the board's frame are steel, and seedbank.ts stands them where these would be
+        // nothing: five flat sheets are no mountain, and rock.ts has made one
+        wall: gone,
+        ceiling: gone,
+        // nor here: its shelves, its strongbox and the board's frame are steel, and seedbank.ts stands them where these would be
         timber: gone,
         back: gone,
         // a slatted crate somebody brought from home

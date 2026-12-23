@@ -241,8 +241,8 @@ export const VENUES: readonly Venue[] = [
     shelves: ["the seed stock", "duplicated", "catalogued", "samples"],
     noun: "bank",
     palette: {
-      floor: "#5b5c58", wall: "#e4e8e9", ceiling: "#e4e8e9", timber: "#c9cecf",
-      rugA: "#35454f", rugB: "#3c4e59", light: "#e9f2ff", ambient: 0.4,
+      floor: "#84888a", wall: "#f1f4f5", ceiling: "#f1f4f5", timber: "#c9cecf",
+      rugA: "#35454f", rugB: "#3c4e59", light: "#dfecff", ambient: 0.4,
     },
     fixture: "panel",
     exposure: 2,
@@ -250,13 +250,34 @@ export const VENUES: readonly Venue[] = [
     floor: "stone",
     furnished: false,
     standing: [
-      { key: "rack-left", x: -988, z: 90, rot: 90, width: 620, depth: 124 },
-      { key: "rack-front", x: 690, z: 696, rot: 180, width: 680, depth: 124 },
-      { key: "rack-back", x: 814, z: -1496, rot: 0, width: 446, depth: 124 },
-      // what came in this week, still to be shelved
-      { key: "pallet", x: 440, z: -430, rot: -14, width: 226, depth: 150 },
-      { key: "hand-truck", x: -470, z: 688, rot: 172, width: 108, depth: 126 },
+      // the near end of the right-hand row, and the rows against the rock either side
+      { key: "rack-middle", x: 492, z: 12, rot: -90, width: 280, depth: 124 },
+      { key: "rack-left", x: -988, z: -355, rot: 90, width: 860, depth: 124 },
+      { key: "rack-right", x: 988, z: -390, rot: -90, width: 870, depth: 124 },
+      // what came in this week, still to be shelved, and what it was brought in on
+      { key: "pallet", x: -775, z: 372, rot: 12, width: 226, depth: 150 },
+      { key: "hand-truck", x: -800, z: 690, rot: 172, width: 108, depth: 126 },
+      // for the top shelf, left at the end of the row it was last wanted in
+      { key: "steps", x: -470, z: 152, rot: 6, width: 116, depth: 178 },
+      // for whoever is on shift, to sit at the set
+      { key: "stool", x: 610, z: 470, rot: 20, width: 94, depth: 94 },
     ],
+    /* One long aisle down the middle with the canon across the end of it, its
+       other shelves let into the rows either side, and an aisle behind each
+       row. The set is by the door, where whoever is on shift sits. */
+    plan: {
+      ceiling: -690,
+      spots: {
+        changed: { z: -1320 },
+        played: { x: -470, z: -300, maxWidth: 500 },
+        good: { x: 470, z: -490, maxWidth: 560 },
+        odds: { x: 610, z: -1042, rot: -52, maxWidth: 370 },
+      },
+      set: { z: 430 },
+      board: { fx: -470, fz: G.frontZ - 14, rot: 180 },
+      capsule: { fx: -560, fz: -1062, rot: 40 },
+      start: { x: -34, z: 440, yaw: 0, pitch: -1 },
+    },
   },
   {
     id: "cinema",
@@ -288,7 +309,7 @@ export const VENUES: readonly Venue[] = [
       },
       set: { x: 500, z: -1475, length: 1080, depth: 170, rot: 0, projected: true, picture: { width: 740, height: 416, foot: 88 } },
       // out from the wall, in the way like any other trunk
-      capsule: { fx: -884, fz: 190, rot: 74, open: true },
+      capsule: { fx: -884, fz: 190, rot: 74 },
       start: { x: -60, z: 30, yaw: -4, pitch: -2 },
     },
     standing: [
