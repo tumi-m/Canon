@@ -30,7 +30,8 @@ const refuse = (problem: string): Refusal => ({ ok: false, problem });
 const done: Outcome = { ok: true, value: null };
 
 const SIGNED_OUT: Refusal = { ...refuse("you have been signed out. sign in again and it will still be here."), signedOut: true };
-const GONE = refuse("that piece is not on your shelf any more.");
+const NOT_THERE = "that piece is not on your shelf any more.";
+const GONE = refuse(NOT_THERE);
 
 type Keeper = { client: Client; id: string; handle: string };
 
@@ -40,7 +41,8 @@ async function keeper(): Promise<Keeper | null> {
   return client && account?.profile ? { client, id: account.profile.id, handle: account.profile.handle } : null;
 }
 
-const id = z.uuid();
+// said the way this says everything: what a schema calls it by itself is not for anybody to read
+const id = z.uuid(NOT_THERE);
 
 /** Ask a link what it is called. Anybody may ask about a youtube video; any other page, only when signed in. */
 export async function details(url: string): Promise<LinkDetails | null> {

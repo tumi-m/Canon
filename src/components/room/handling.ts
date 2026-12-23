@@ -1,10 +1,10 @@
 import * as THREE from "three";
 import type { Place, Stood } from "@/lib/arrange";
 import type { Entry } from "@/lib/schema";
-import { filing, halfWay, homeOf, inRoom, onYou, shelfWords, slotAt, withinWalls, type Filing } from "./arranging";
+import { filing, halfWay, homeOf, inRoom, onYou, shelfWords, slotAt, slotNamed, withinWalls, type Filing } from "./arranging";
 import type { Piece } from "./placed";
 import { hitOf, type Hit, type Stage } from "./scene";
-import { fits, G, into, outOf, placeAt, sidle, type Unit, type World } from "./world";
+import { fits, G, into, isTakenUp, outOf, placeAt, sidle, type Unit, type World } from "./world";
 
 /**
  * What is in somebody's arms, and where it would go if they let go of it now.
@@ -23,8 +23,10 @@ export type InArms =
       readonly name: string;
       /** which of the pieces in the room it is, or null if it has only just been added */
       readonly index: number | null;
-      /** the case or the frame it came out of, by its key: there is a gap there while it is in your hands */
+      /** the case or the frame that is kept for it, by its key: there is a gap there while it is in your hands */
       readonly from: string | null;
+      /** the shelf it was taken off, by its key, if it was on one and not standing about somewhere */
+      readonly shelf: string | null;
       /** its shelf is theirs to choose */
       readonly own: boolean;
     };
@@ -48,6 +50,12 @@ export type Around = {
   /** as it came */
   readonly came: World;
   readonly entries: readonly Entry[];
+  /**
+   * The room there is going to be the moment they let go, if it is not this
+   * one, and which piece this is in it. Something added is on no shelf in the
+   * room they are standing in, and may be about to make one.
+   */
+  readonly soon: { readonly world: World; readonly index: number | null } | null;
   /** whose it is: "tumelo" */
   readonly whose: string;
 };
@@ -155,7 +163,7 @@ export function createHandling(stage: Stage, still: boolean) {
     piece.object.scale.setScalar(1);
   };
 
-  const carryThing = (thing: Extract<InArms, { kind: "thing" }>, x: number, y: number, { world }: Around): Verdict => {
+  const carryThing = (thing: Extract<InArms, { kind: "thing" }>, x: number, y: number, { world, soon }: Around): Verdict => {
     const known = world.movable.find((m) => m.key === thing.key);
     if (!known || !shown) return { ok: false, says: "that does not move" };
     const eye = stage.camera.position;
@@ -175,7 +183,8 @@ export function createHandling(stage: Stage, still: boolean) {
     goal.position.set(stood.x, shown.position.y, stood.z);
     goal.turn.setFromAxisAngle(UP, rad(stood.rot));
     if (onYou(known, stood, eye)) return { ok: false, says: "you are standing there" };
-    const answer = fits(world, thing.key, stood, eye);
+    const here = fits(world, thing.key, stood, eye);
+    const answer = here.ok && soon ? fits(soon.world, thing.key, stood, eye) : here;
     if (!answer.ok) return { ok: false, says: answer.why };
     return { ok: true, says: beside && !loose ? "put it down against the wall" : "put it down here", to: { on: "floor", stood } };
   };
@@ -219,7 +228,7 @@ export function createHandling(stage: Stage, still: boolean) {
     return new THREE.Quaternion().setFromAxisAngle(UP, Math.atan2(eye.x - x, eye.z - z));
   };
 
-  const carryPiece = (piece: Extract<InArms, { kind: "piece" }>, x: number, y: number, { world, came, entries, whose }: Around): Verdict => {
+  const carryPiece = (piece: Extract<InArms, { kind: "piece" }>, x: number, y: number, { world, came, entries, soon, whose }: Around): Verdict => {
     const eye = stage.camera.position;
     const met = touch(x, y);
     if (!met) {
@@ -230,9 +239,10 @@ export function createHandling(stage: Stage, still: boolean) {
     const far = point.distanceTo(eye);
 
     /* Its own frame over the fire, which is hanging there empty: it goes back
-       in that, and not in a new one on top of it. */
+       in that, and not in a new one on top of it. Unless there is something
+       else over the fire by now, and its frame has been taken down. */
     const home = piece.index === null ? null : homeOf(came, piece.index, piece.from ?? undefined);
-    if (home?.locus) {
+    if (home?.locus && !isTakenUp(world, home.locus)) {
       const { locus } = home;
       const from = Math.hypot(point.x - locus.x, point.z - locus.z);
       if (Math.abs(-point.y - locus.y) < locus.height / 2 + 14 && from < locus.width / 2 + 14) {
@@ -243,24 +253,25 @@ export function createHandling(stage: Stage, still: boolean) {
       }
     }
 
-    const slot = slotAt(world, came, point);
+    const sign = hitOf(met.object);
+    const slot = (sign?.kind === "sign" && sign.shelf ? slotNamed(world, came, sign.shelf, piece.index) : null) ?? slotAt(world, came, point);
     if (slot) {
       const { unit } = slot;
-      const from = homeOf(came, piece.index ?? -1, piece.from ?? undefined)?.shelf?.key ?? null;
-      const what = filing(slot, came, entries, { ...piece, from });
+      const what = filing(slot, came, entries, { ...piece, from: piece.shelf });
       if (what.does === "refuse") {
         inHand(far, world);
         return { ok: false, says: `only ${whose} can put it there` };
       }
       hover(unit, came, what, piece.index);
       const words = shelfWords(unit.label);
-      return { ok: true, says: what.does === "back" ? `put it back on ${words}` : `put it on ${words}`, to: { on: "shelf", shelf: unit, filing: what } };
+      return { ok: true, says: what.does === "back" ? `put it back on ${words}` : what.last ? `put it at the end of ${words}` : `put it on ${words}`, to: { on: "shelf", shelf: unit, filing: what } };
     }
 
     const put = placeAt(world, point, normal, eye, piece.index ?? undefined);
-    if (!put.ok) {
+    const then = put.ok && soon ? placeAt(soon.world, point, normal, eye, soon.index ?? undefined) : put;
+    if (!put.ok || !then.ok) {
       inHand(far, world);
-      return { ok: false, says: put.why };
+      return { ok: false, says: put.ok ? (then as { why: string }).why : put.why };
     }
     const { place } = put;
     const stood = inRoom(world, place)!;
@@ -295,12 +306,13 @@ export function createHandling(stage: Stage, still: boolean) {
       const half = slot.w / 2 + 6;
       along = after && next && after.y === next.y ? { x: (after.x + next.x) / 2, y: next.y } : next ? { x: next.x - half, y: next.y } : { x: after!.x + half, y: after!.y };
     }
-    // a crate is one behind another: half way down into the front of it, and not in your face
+    // a crate is one behind another: most of the way down into the front of it, and not in your face
     const crate = unit.furniture === "crate";
-    const end = Math.max(0, (width - slot.w) / 2);
+    // it is nearer to you than the shelf is, and looks further along it than it is
+    const end = Math.max(0, ((width - slot.w) / 2) * 0.88);
     const place = outOf(shelf, Math.min(end, Math.max(-end, along.x)), crate ? 62 : 128);
     const turn = new THREE.Quaternion().setFromAxisAngle(UP, rad(unit.rot));
-    overShelf(place.x, -(unit.fy + (crate ? along.y - slot.h * 0.6 : along.y)), place.z, turn, slot.w * 0.96);
+    overShelf(place.x, -(unit.fy + (crate ? along.y - slot.h * 0.3 : along.y)), place.z, turn, slot.w * (crate ? 0.8 : 0.96));
   };
 
   const forget = () => {

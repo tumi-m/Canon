@@ -4,7 +4,7 @@ import { getCanon } from "@/lib/canon";
 import { DRAFT_PREFIX } from "@/lib/drafts";
 import { placeInTier } from "@/lib/keeping";
 import type { Entry } from "@/lib/schema";
-import { filing, halfWay, homeOf, inRoom, isAsItCame, onYou, placing, shelfWords, shelving, slotAt, standing, whereItIs, withinWalls } from "./arranging";
+import { caseNow, filing, halfWay, homeOf, indexNow, inRoom, isAsItCame, isInTwo, onYou, placing, renamed, shelfWords, shelving, slotAt, slotNamed, standing, whereItIs, withinWalls } from "./arranging";
 import { venueById } from "./venues";
 import { buildWorld, G, outOf, type Unit, type World } from "./world";
 
@@ -106,6 +106,47 @@ describe("pointing at a shelf", () => {
   });
 });
 
+describe("which piece is which, when the list changes", () => {
+  const X = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+  const piece = (id: string, url = `https://example.com/${id}`, over: Partial<Entry> = {}): Entry => ({ ...draft(over), work: { ...draft().work, id, title: id, url } });
+  const [a, b, c] = [piece("a"), piece("b"), piece("c")];
+  const place = { x: 0, y: G.floorY, z: 0, rot: 0, mount: "stand" } as const;
+
+  it("goes by the piece, and not by where it was in the list", () => {
+    expect(indexNow([b, c], [a, b, c], c)).toBe(1);
+    expect(indexNow([b, c], [a, b, c], a)).toBe(-1);
+  });
+
+  it("knows one that would not save for the draft it has become, and never another with the same address", () => {
+    const [asked, set] = [piece("new-1", X), piece(`${DRAFT_PREFIX}1`, "https://youtu.be/dQw4w9WgXcQ?si=share")];
+    expect(indexNow([a, set], [a], asked)).toBe(1);
+    // that draft was there all along: the one that was asked for is simply not here
+    expect(indexNow([a, set], [a, set], asked)).toBe(-1);
+  });
+
+  it("keeps what is standing somewhere there, when another with its address goes in front of it", () => {
+    const [draft, kept] = [piece(`${DRAFT_PREFIX}1`, X), piece("new-1", X)];
+    const was = placing(NOTHING_MOVED, pieceKey(X), place);
+    expect(renamed(was, [a, draft], [a, kept, draft]).pieces).toEqual({ [`${pieceKey(X)} 2`]: place });
+    expect(renamed(renamed(was, [a, draft], [a, kept, draft]), [a, kept, draft], [a, draft]).pieces).toEqual(was.pieces);
+    // moved in, it is the same piece in the same place
+    expect(renamed(was, [a, draft], [a, kept])).toBe(was);
+    expect(renamed(was, [a, draft], [a])).toBe(was);
+  });
+
+  it("finds its case again, in the pile if that is where it was", () => {
+    const both = piece("both", undefined, { highlighted: true });
+    const [one, two] = [[both, b], [a, b, both]].map((entries) => roomOf("den", entries));
+    const [pile, good] = [shelf(two!, 3, true), shelf(two!, 2)];
+    expect(caseNow(two!, two!, 2, pile.label)).toBe(pile.sleeves[0]!.key);
+    expect(caseNow(two!, two!, 2, good.label)).toBe(good.sleeves[2]!.key);
+    expect(caseNow(one!, one!, 0, "the good shelf")).toBe(shelf(one!, 2).sleeves[0]!.key);
+    const stood = buildWorld([a, b, both], undefined, true, [], {}, placing(NOTHING_MOVED, both.work.url, { ...place, x: -300, z: -300 }));
+    expect(caseNow(stood, two!, 2, "the good shelf")).toBe("locus-put-2");
+    expect(caseNow(two!, two!, 9, "the good shelf")).toBe(null);
+  });
+});
+
 describe("putting a piece on a shelf", () => {
   const good = shelf(den, 2);
   const changed = shelf(den, 3);
@@ -147,9 +188,25 @@ describe("putting a piece on a shelf", () => {
     const there = shelf(room, 2);
     expect(filing({ unit: there, at: 0 }, room, all, whose(mine, canon.length, true, there.key))).toEqual({ does: "back" });
     // and one that has only just been added is on none of them yet
-    expect(filing({ unit: good, at: 0 }, den, canon, whose(mine, null, true, null))).toMatchObject({ does: "file", at: good.sleeves.length, before: null });
+    expect(filing({ unit: good, at: 0 }, den, canon, whose(mine, null, true, null))).toMatchObject({ does: "file", at: good.sleeves.length, before: null, last: true });
+    // which is only worth saying to somebody who pointed anywhere else
+    expect(filing({ unit: good, at: good.sleeves.length }, den, canon, whose(mine, null, true, null))).not.toHaveProperty("last");
     const kept = there.sleeves[0]!.entry;
     expect(filing({ unit: there, at: there.sleeves.length }, room, all, whose(canon[kept]!, kept, true, there.key))).toMatchObject({ before: canon.length });
+  });
+});
+
+describe("a shelf pointed at by its name", () => {
+  const whose = (entry: Entry, index: number | null, own: boolean, from: string | null) => ({ entry, index, own, from });
+  it("is that shelf: at the end for anything new, and where it was for what lives there", () => {
+    for (const unit of den.units) {
+      expect(slotNamed(den, den, unit.label, null)).toEqual({ unit, at: unit.sleeves.length });
+      const mine = unit.sleeves.at(-1)!.entry;
+      const there = slotNamed(den, den, unit.label, mine)!;
+      expect(filing(there, den, canon, whose(canon[mine]!, mine, false, unit.key))).toEqual({ does: "back" });
+    }
+    // the noticeboard is no shelf's
+    expect(slotNamed(den, den, den.board.label, null)).toBeNull();
   });
 });
 
@@ -172,6 +229,9 @@ describe("where a piece came from", () => {
     expect(homes[0]!.shelf?.accepts.highlighted).toBe(true);
     expect(homes[1]!.locus?.key).toBe("over-mantel");
     expect(homeOf(den, 999)).toBeNull();
+    // and it is known to be the one piece in both
+    expect(isInTwo(den, i)).toBe(true);
+    expect(isInTwo(den, 999)).toBe(false);
   });
 });
 

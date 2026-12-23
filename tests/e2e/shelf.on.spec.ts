@@ -881,6 +881,42 @@ test.describe("somebody's own canon", () => {
     }
   });
 
+  test("a piece put on another shelf in the room, before it is saved, is saved on that one", async ({ page }) => {
+    test.setTimeout(240_000); // this one does draw it
+    await visit(page, `/${me.handle}`);
+    // the first few that changed them go over the fire, and this is about shelves
+    await page.getByRole("button", { name: "+ add a link" }).click();
+    await write(page, "one");
+    await form(page).getByRole("radio", { name: "great" }).check();
+    await form(page).getByRole("button", { name: "put it on the shelf" }).click();
+    await saved(page);
+    await page.getByRole("button", { name: "step into the room" }).click();
+    await expect(page.getByRole("button", { name: "let yourself out" })).toBeVisible();
+    await expect(page.locator("[data-canon-room] [role=status]:not(.sr-only)")).toHaveCount(0, { timeout: 120_000 });
+    const settle = await holdBack(page);
+    await page.evaluate(() => {
+      const data = new DataTransfer();
+      data.setData("text/plain", "https://example.invalid/two");
+      document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
+    });
+    await form(page).getByLabel("what it is called").fill("two");
+    await form(page).getByLabel("and say why.").fill("because of two.");
+    // with nothing said about which shelf, which is the last of them
+    await form(page).getByRole("button", { name: /^put it (in the room|on the shelf)$/ }).click();
+    const arms = page.getByRole("group", { name: "what is in your arms" });
+    await expect(arms).toBeVisible();
+    await page.keyboard.press("1");
+    await expect(page.locator("[class*=aimLabel]")).toContainText("put it on the good shelf", { timeout: 60_000 });
+    await page.keyboard.press("e");
+    await expect(arms).toHaveCount(0);
+    settle("save it");
+    await saved(page);
+    await page.getByRole("button", { name: "let yourself out" }).click();
+    await visit(page, `/${me.handle}?view=list`);
+    expect((await titles(page, /the good shelf/)).sort()).toEqual(["one", "two"]);
+    await expect(shelf(page, UNSAID)).toHaveCount(0);
+  });
+
   test("what a save has to say is not said behind the room", async ({ page, context, baseURL }) => {
     // the room says it cannot be drawn here, and stands in front of the page all the same
     await page.addInitScript(() => {

@@ -9,7 +9,7 @@ import { isDraft } from "@/lib/drafts";
 import type { Entry } from "@/lib/schema";
 import { draw as spineOf } from "@/lib/spine";
 import { channelsFrom, MISSING, posterForEntry, thumbnailForEntry } from "@/lib/youtube";
-import { G, GAP, hash, HUNG, lensFor, lying, LYING, PILED, reach, SET, signOf, type Accepts, type Unit, type World } from "./world";
+import { G, GAP, hash, HUNG, isTakenUp, lensFor, lying, LYING, PILED, reach, SET, signOf, type Accepts, type Unit, type World } from "./world";
 import type { Palette, Venue } from "./venues";
 import {
   boardTexture,
@@ -1408,6 +1408,17 @@ export function buildStage(
   const isOf = (one: Case) => (one.mesh.userData["hit"] as Hit).entry!;
   let screenOn = false;
 
+  /**
+   * Whether a case can be seen, asked again whenever either answer may have
+   * changed. What has been put somewhere else goes with its frame and its card;
+   * what is in somebody's hands leaves them hanging there empty.
+   */
+  const show = (one: Case) => {
+    const there = !away.has(one);
+    if (!one.way) one.mesh.parent!.visible = there;
+    one.mesh.visible = there && one !== taken;
+  };
+
   /** which case that is, if it is one that comes out: the ray lands on its front, its sides or the air round it */
   const ownerOf = (object: THREE.Object3D | null): Case | null => {
     for (let node = object; node; node = node.parent) {
@@ -1488,24 +1499,23 @@ export function buildStage(
   const pieces = new Map<number, Piece>();
   const lay = (to: World) => {
     const put = new Map(to.loci.filter((l) => l.put && entries[l.entry]).map((l) => [l.entry, l]));
-    const keyOf = (piece: Piece) => (piece.object.userData["hit"] as Hit).key;
+    const keyOf = (object: THREE.Object3D) => (object.userData["hit"] as Hit).key;
     for (const [entry, piece] of pieces) {
       if (put.get(entry)?.mount === piece.mount) continue;
-      const one = cases.get(keyOf(piece));
+      const one = cases.get(keyOf(piece.object));
       if (one) {
         moving.delete(one);
         caseOf.delete(one.mesh);
-        cases.delete(keyOf(piece));
+        cases.delete(keyOf(piece.object));
       }
       piece.dispose();
       pieces.delete(entry);
     }
     for (const one of homes) {
-      const there = !put.has(isOf(one));
+      const frame = world.loci.find((l) => `locus-${l.key}` === keyOf(one.mesh));
+      // nor is its frame there while it is in their hands, if they have hung something else in its place
+      const there = !put.has(isOf(one)) && !(frame && isTakenUp(to, frame));
       if (there === !away.has(one)) continue;
-      // a case is on its shelf by itself; a picture goes with its frame and its card
-      const whole = one.way ? one.mesh : one.mesh.parent!;
-      whole.visible = there && one !== taken;
       // what cannot be seen can still be pointed at, unless it is not asked about
       if (there) {
         away.delete(one);
@@ -1520,6 +1530,7 @@ export function buildStage(
         one.out = 0;
         pose(one);
       }
+      show(one);
     }
     restack((one) => away.has(one) || one === taken);
     for (const [entry, locus] of put) {
@@ -1695,8 +1706,8 @@ export function buildStage(
     take(key, coming = false) {
       const next = key === null ? null : (cases.get(key) ?? null);
       const back = taken === next ? null : taken;
-      for (const one of cases.values()) one.mesh.visible = one !== next && !away.has(one);
       taken = next;
+      for (const one of cases.values()) show(one);
       if (next) {
         /* It stays as far out as it was when a hand closed on it: that is
            where it is put back to, and it is pushed home from there. */

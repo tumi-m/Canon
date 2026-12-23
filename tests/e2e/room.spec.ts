@@ -323,6 +323,8 @@ test.describe("watching and leaving", () => {
     await expect(theatre).toHaveCount(0);
     await expect(page.getByRole("button", { name: "let yourself out" })).toBeVisible();
 
+    // one straight after it would still be about the screen, and not the way out of the room
+    await page.waitForTimeout(600);
     await page.keyboard.press("Escape");
     await expect(page.locator("[data-canon-room]")).toHaveCount(0);
   });
@@ -602,6 +604,8 @@ test.describe("arranging the room", () => {
     await expect(form.getByLabel("paste a link,")).toHaveValue("https://example.com/pasted");
     await add(page, "pasted in", "https://example.com/pasted");
     await expect(inArms(page).getByRole("button", { name: /put it on its shelf/ })).toBeVisible();
+    // twice, the way people do
+    await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
     await expect(inArms(page)).toHaveCount(0);
     // still in the room, with nothing moved in it, and the piece kept
@@ -623,11 +627,11 @@ test.describe("arranging the room", () => {
     expect(await weight()).toEqual([2]);
 
     await page.keyboard.press("1");
-    await expect(card(page)).toContainText("put it on the ones that changed me", { timeout: 20_000 });
+    await expect(card(page)).toContainText("put it at the end of the ones that changed me", { timeout: 20_000 });
     await page.keyboard.press("e");
     await expect(inArms(page)).toHaveCount(0);
     expect(await weight()).toEqual([3]);
-    await expect(page.getByText("it is on the ones that changed me.").first()).toBeVisible();
+    await expect(page.getByText("it is on the ones that changed me, at the end.").first()).toBeVisible();
     // on the shelf, and nowhere else in the room, with no curtain in between
     expect((await moved(page)).pieces).toEqual({});
     await expect(curtain(page)).toHaveCount(0);
@@ -635,6 +639,28 @@ test.describe("arranging the room", () => {
     const view = page.viewportSize()!;
     await page.mouse.move(view.width / 2 + 145, view.height / 2 + 110);
     await expect(card(page)).toContainText("changed its mind", { timeout: 60_000 });
+  });
+
+  test("the same link a second time is another piece, and it is that one that goes where it is put", async ({ page }) => {
+    // the first of them is on the good shelf already
+    await page.addInitScript(() => {
+      const work = { id: "draft-first", kind: "other", title: "the first of them", url: "https://example.com/twice", runtime: "—" };
+      const first = { work, why: "it was here before.", weight: 2, highlighted: false };
+      if (!localStorage.getItem("canon:drafts:tumelo")) localStorage.setItem("canon:drafts:tumelo", JSON.stringify([first]));
+    });
+    await openRoom(page);
+    await page.evaluate(() => {
+      const data = new DataTransfer();
+      data.setData("text/plain", "https://example.com/twice");
+      document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
+    });
+    await add(page, "the second of them", "https://example.com/twice");
+    await page.keyboard.press("4");
+    await expect(card(page)).toContainText(/put it (on|at the end of) “odds and ends”/, { timeout: 20_000 });
+    await page.keyboard.press("e");
+    await expect(inArms(page)).toHaveCount(0);
+    const drafts = await page.evaluate(() => JSON.parse(localStorage.getItem("canon:drafts:tumelo")!) as { work: { title: string }; weight: number }[]);
+    expect(Object.fromEntries(drafts.map((d) => [d.work.title, d.weight]))).toEqual({ "the first of them": 2, "the second of them": 1 });
   });
 
   test("furniture can be moved by the keyboard alone, turned, and is there when you come back", async ({ page }) => {
@@ -663,6 +689,7 @@ test.describe("arranging the room", () => {
     await page.keyboard.press("Escape");
     await expect(page.getByRole("group", { name: "rearranging the room" })).toHaveCount(0);
     await expect(page.locator("[data-canon-room]")).toHaveCount(1);
+    await page.waitForTimeout(600);
     await page.keyboard.press("Escape");
     await expect(page.locator("[data-canon-room]")).toHaveCount(0);
 
@@ -709,6 +736,11 @@ test.describe("arranging the room", () => {
     await page.keyboard.press("r");
     await page.getByRole("button", { name: "put it all back" }).click();
     expect((await moved(page)).pieces).toEqual({});
+    // in its frame, and not only in what is kept
+    await page.keyboard.press("1");
+    await expect(card(page)).toContainText("porter robinson", { timeout: 20_000 });
+    await page.keyboard.press("5");
+    await expect(card(page)).toContainText("making of gta 1, 1996", { timeout: 20_000 });
     await page.getByRole("button", { name: "how you had it" }).click();
     expect(await moved(page)).toEqual(had);
   });

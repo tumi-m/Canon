@@ -3,8 +3,8 @@
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { changeDraft, entryFromLink, loadDrafts, returnDraft } from "@/lib/drafts";
-import { arriving, placeInTier } from "@/lib/keeping";
+import { changeDraft, loadDrafts, returnDraft } from "@/lib/drafts";
+import { placeInTier } from "@/lib/keeping";
 import type { Entry, Region } from "@/lib/schema";
 import type { Filed } from "./room/Room";
 import { DEFAULT_VENUE, VENUES, type VenueId } from "./room/venues";
@@ -13,10 +13,6 @@ import { useKeeping } from "./useKeeping";
 import controls from "./controls.module.css";
 import Doors from "./Doors";
 import styles from "./RoomLauncher.module.css";
-
-/** what a piece goes by between being added in the room and being let go of: the shelf it is on calls it something else, and it is known there by its link */
-const NEW = "new";
-const isNew = ({ work }: Entry) => work.id === NEW || work.id === `draft-${NEW}`;
 
 /** Said on the way out to the list, by somebody who is not there to say it: the door goes in with the shelves, and the list has one of its own. */
 let parting = { words: "", at: 0 };
@@ -100,7 +96,7 @@ export default function RoomLauncher({
    */
   const file = (filed: Filed): boolean => {
     const { entry, says, before, pile, overTheFire } = filed;
-    const draft = loadDrafts(handle).find((d) => d.work.id === entry.work.id || (isNew(entry) && d.work.url === entry.work.url));
+    const draft = loadDrafts(handle).find((d) => d.work.id === entry.work.id);
     if (draft) {
       if (says && !changeDraft(draft, says)) return false;
       if (pile) return true;
@@ -115,7 +111,7 @@ export default function RoomLauncher({
       const next = rest.findIndex((d) => after.includes(d));
       return returnDraft(piece, next < 0 ? rest.length : next);
     }
-    const kept = keeping?.entries.find((e) => e.work.id === entry.work.id || (isNew(entry) && e.work.url === entry.work.url));
+    const kept = keeping?.entries.find((e) => e.work.id === entry.work.id);
     if (!keeping || !kept) return false;
     if (says) keeping.say(kept, says);
     if (!pile) setPlacing({ work: kept.work.id, filed });
@@ -159,12 +155,9 @@ export default function RoomLauncher({
           entries={shelved}
           handle={handle}
           own={!!keeping}
-          onAdd={(link) => {
-            // what it is on the shelves is for them to say. this is the same thing to have in your hands meanwhile
-            if (!keeping) return keepDraft(handle, link) ? entryFromLink(link, NEW) : null;
-            keeping.add(link);
-            return { ...arriving(link, 0), work: { ...arriving(link, 0).work, id: NEW } };
-          }}
+          // the very piece that is on the shelf now, so that nothing with the same address is ever taken for it
+          onAdd={(link) => (keeping ? keeping.add(link) : keepDraft(handle, link))}
+          news={keeping?.news}
           onFile={file}
           region={region}
           displayName={displayName}

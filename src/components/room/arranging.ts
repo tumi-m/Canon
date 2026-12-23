@@ -1,4 +1,4 @@
-import type { Arrangement, Place, Stood } from "@/lib/arrange";
+import { pieceKey, pieceNames, type Arrangement, type Place, type Stood } from "@/lib/arrange";
 import { isDraft } from "@/lib/drafts";
 import type { Entry } from "@/lib/schema";
 import { G, into, outOf, reach, type Accepts, type Locus, type Thing, type Unit, type World } from "./world";
@@ -26,6 +26,57 @@ export const placing = (was: Arrangement, name: string, place: Place): Arrangeme
 export const shelving = (was: Arrangement, name: string): Arrangement => ({ ...was, pieces: but(was.pieces, name) });
 
 export const isAsItCame = ({ furniture, pieces }: Arrangement): boolean => !Object.keys(furniture).length && !Object.keys(pieces).length;
+
+/* ---------- which piece is which, when the list of them has changed ---------- */
+
+const namesOf = (entries: readonly Entry[]) => pieceNames(entries.map((e) => e.work.url));
+
+/**
+ * Where a piece is in the list as it is now, or -1 if it has gone from it.
+ *
+ * Things come and go while somebody has one of them in their hands: another
+ * tab takes one off, the server answers, what would not save turns up as a
+ * draft. A place in the list says nothing about which piece it is by then. It
+ * goes by its own id; and if nothing has that any more, it is whatever has
+ * turned up since with the same address.
+ */
+export function indexNow(now: readonly Entry[], before: readonly Entry[], { work }: Entry): number {
+  const same = now.findIndex((e) => e.work.id === work.id);
+  if (same >= 0) return same;
+  const known = new Set(before.map((e) => e.work.id));
+  return now.findIndex((e) => !known.has(e.work.id) && pieceKey(e.work.url) === pieceKey(work.url));
+}
+
+/**
+ * The same arrangement, by what each piece is called now. Only two with the
+ * one address are ever called something else: one more of them, or one fewer,
+ * and what stood on the mantel was the other.
+ */
+export function renamed(was: Arrangement, before: readonly Entry[], now: readonly Entry[]): Arrangement {
+  const [old, names] = [namesOf(before), namesOf(now)];
+  const called = new Map<string, string>();
+  old.forEach((name, i) => {
+    if (!(name in was.pieces)) return;
+    const at = indexNow(now, before, before[i]!);
+    if (at >= 0 && names[at] !== name) called.set(name, names[at]!);
+  });
+  if (!called.size) return was;
+  const taken = new Set(called.values());
+  // one that is not in the list any more does not get to keep a name that somebody else has now
+  return { ...was, pieces: Object.fromEntries(Object.entries(was.pieces).flatMap(([name, place]) => (called.has(name) ? [[called.get(name)!, place]] : taken.has(name) ? [] : [[name, place]]))) };
+}
+
+/**
+ * The case a piece is in now, by its key, given what the place it was taken
+ * from is called: one that you keep going back to has two. A key is only good
+ * for as long as the list is the one it was made from.
+ */
+export function caseNow(world: World, came: World, entry: number, place: string | null): string | null {
+  const put = world.loci.find((l) => l.put && l.entry === entry);
+  if (put) return `locus-${put.key}`;
+  const homes = homesOf(came, entry);
+  return (homes.find((home) => (home.shelf?.label ?? home.locus?.place) === place) ?? homes[0])?.key ?? null;
+}
 
 /* ---------- furniture ---------- */
 
@@ -59,17 +110,20 @@ export function onYou(thing: Pick<Thing, "width" | "depth"> & { readonly flat?: 
 /** The place a piece has when nobody has moved it: the case on its shelf, or its frame over the fire. */
 export type Home = { readonly key: string; readonly shelf: Unit | null; readonly locus: Locus | null };
 
-/**
- * `from` is the one it was taken from, if that is one of them: a piece you
- * keep going back to is on its shelf and in the pile as well.
- */
+/** All of them. a piece you keep going back to is on its shelf and in the pile as well */
+const homesOf = (came: World, entry: number): Home[] => [
+  ...came.units.flatMap((shelf) => shelf.sleeves.flatMap((s) => (s.entry === entry ? [{ key: s.key, shelf, locus: null }] : []))),
+  ...came.loci.flatMap((locus) => (locus.entry === entry ? [{ key: `locus-${locus.key}`, shelf: null, locus }] : [])),
+];
+
+/** `from` is the one it was taken from, if that is one of them. */
 export function homeOf(came: World, entry: number, from?: string): Home | null {
-  const homes: Home[] = [
-    ...came.units.flatMap((shelf) => shelf.sleeves.flatMap((s) => (s.entry === entry ? [{ key: s.key, shelf, locus: null }] : []))),
-    ...came.loci.flatMap((locus) => (locus.entry === entry ? [{ key: `locus-${locus.key}`, shelf: null, locus }] : [])),
-  ];
+  const homes = homesOf(came, entry);
   return homes.find((home) => home.key === from) ?? homes[0] ?? null;
 }
+
+/** It is to be seen in more than one place, and there is only one of it: moved, it goes from all of them. */
+export const isInTwo = (came: World, entry: number): boolean => homesOf(came, entry).length > 1;
 
 /* ---------- shelves ---------- */
 
@@ -111,6 +165,20 @@ export function slotAt(world: World, came: World, point: Point3): Slot | null {
   return null;
 }
 
+/**
+ * A shelf pointed at by its name. The board is over the shelf, or on the front
+ * of it, and it was a wall you could not hang things on, and the first thing
+ * that anybody who had pressed it to add something was told. A piece that
+ * lives there goes back to its place, and anything else goes on at the end.
+ */
+export function slotNamed(world: World, came: World, label: string, entry: number | null): Slot | null {
+  const unit = world.units.find((u) => u.label === label);
+  const whole = came.units.find((u) => u.key === unit?.key);
+  if (!unit || !whole) return null;
+  const mine = whole.sleeves.findIndex((s) => s.entry === entry);
+  return { unit, at: mine < 0 ? whole.sleeves.length : mine };
+}
+
 /** The nearest row, and then how many of it are to the left of there. */
 function between(unit: Unit, x: number, y: number): number {
   const { sleeves, slot, width, height } = unit;
@@ -126,8 +194,12 @@ function between(unit: Unit, x: number, y: number): number {
 export type Filing =
   /** it is where it came from: nothing is said about it that was not said before */
   | { readonly does: "back" }
-  /** `before` is what it goes in front of, or null at the end of the shelf; `says` is what it says about it, if that is new */
-  | { readonly does: "file"; readonly at: number; readonly before: number | null; readonly says: Accepts | null }
+  /**
+   * `before` is what it goes in front of, or null at the end of the shelf;
+   * `says` is what it says about it, if that is new. `last` if that is not
+   * where they pointed: what is only on this device goes on after the rest.
+   */
+  | { readonly does: "file"; readonly at: number; readonly before: number | null; readonly says: Accepts | null; readonly last?: true }
   | { readonly does: "refuse" };
 
 /**
@@ -168,7 +240,7 @@ export function filing(
   const says: Accepts = { weight: pile ? piece.entry.weight : unit.accepts.weight, highlighted: pile || (piece.entry.highlighted && !offThePile) };
   const known = mine >= 0 && says.weight === piece.entry.weight && says.highlighted === piece.entry.highlighted;
   if (known && (pile || to === mine)) return { does: "back" };
-  return { does: "file", at: to + (mine >= 0 && to >= mine ? 1 : 0), before: pile ? null : (others[to]?.entry ?? null), says: known ? null : says };
+  return { does: "file", at: to + (mine >= 0 && to >= mine ? 1 : 0), before: pile ? null : (others[to]?.entry ?? null), says: known ? null : says, ...(isDraft(piece.entry) && !pile && wanted < kept ? { last: true as const } : {}) };
 }
 
 /* ---------- the way it is said ---------- */

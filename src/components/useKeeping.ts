@@ -23,7 +23,8 @@ export type Keeping = {
   readonly letIn: (everyone: boolean) => void;
   /** open the form */
   readonly begin: (from?: Begun) => void;
-  readonly add: (link: Link) => void;
+  /** comes back with the piece as it is while it is being saved, by the name it goes on having here */
+  readonly add: (link: Link) => Kept | null;
   /** `entry` as they were looking at it, and only what is to be different */
   readonly say: (entry: Kept, to: Changed) => void;
   /** to be the `to`th on its own shelf. `held` is what was pressed, and stays under the finger */
@@ -33,6 +34,8 @@ export type Keeping = {
   readonly bringIn: (drafts: readonly Draft[]) => Promise<ReadonlyMap<string, string>>;
   /** whoever is looking has gone into the room, or come out of it. nothing on the page can be seen from in there */
   readonly stepIn: (inside: boolean) => void;
+  /** the last thing there was to say about any of this, for whoever is saying it in there */
+  readonly news?: { readonly key: number; readonly words: string } | undefined;
   /** changes to a piece that did not save, with what was written, by work */
   readonly refused: ReadonlyMap<string, Refused>;
   readonly forgive: (work: string) => void;

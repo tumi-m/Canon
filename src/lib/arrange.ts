@@ -125,7 +125,7 @@ export function loadArrangement(handle: string, venue: string): Arrangement {
   }
 }
 
-/** False if this browser would not keep it. */
+/** False if this browser would not keep it, or not all of it. */
 export function saveArrangement(handle: string, venue: string, arrangement: Arrangement): boolean {
   try {
     const { localStorage } = window;
@@ -133,8 +133,24 @@ export function saveArrangement(handle: string, venue: string, arrangement: Arra
     // a room put back as it came is one nobody has touched, and leaves nothing behind
     if (isNothing(kept)) localStorage.removeItem(key(handle, venue));
     else localStorage.setItem(key(handle, venue), JSON.stringify(kept));
-    return true;
+    // there is only so much it takes, and what is left out is what was put down last
+    const all = (one: Arrangement) => Object.keys(one.furniture).length + Object.keys(one.pieces).length;
+    return all(kept) === all(arrangement);
   } catch {
     return false;
   }
+}
+
+/**
+ * Hear about it when the same room is rearranged in another tab. There is one
+ * room, and whichever of the two saved last used to put everything the other
+ * had moved back where it was.
+ */
+export function onMovedElsewhere(handle: string, venue: string, tell: (now: Arrangement) => void): () => void {
+  const heard = (e: StorageEvent) => {
+    // no name is all of it at once
+    if (e.key === null || e.key === key(handle, venue)) tell(loadArrangement(handle, venue));
+  };
+  window.addEventListener("storage", heard);
+  return () => window.removeEventListener("storage", heard);
 }

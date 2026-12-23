@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Entry } from "@/lib/schema";
-import { alongWay, buildWorld, clearAt, collide, fits, G, hash, lensFor, lying, LYING, nearestUnit, OUT, PILED, placeAt, reach, routeTo, sectionsFor, sidle, signOf, standAt, viewpointFor, type Face, type World } from "./world";
+import { alongWay, buildWorld, clearAt, collide, fits, G, hash, isTakenUp, lensFor, lying, LYING, nearestUnit, OUT, PILED, noRoomFor, placeAt, reach, routeTo, sectionsFor, sidle, signOf, standAt, viewpointFor, type Face, type World } from "./world";
 import { loadArrangement, NOTHING_MOVED, type Arrangement, type Place, type Stood } from "@/lib/arrange";
 import { getCanon } from "@/lib/canon";
 import { VENUES, venueById } from "./venues";
@@ -125,6 +125,33 @@ describe("collide", () => {
   });
 });
 
+
+describe("where the room says you are", () => {
+  const world = buildWorld(entries);
+  const at = (x: number, z: number, yaw: number) => nearestUnit([...world.units, world.hearth!, world.capsule], { x, z, yaw, pitch: 0 }, 700)?.label ?? null;
+  it("is what you are facing, and not what you have your back to", () => {
+    const [bookcase, crate] = [world.units.find((u) => u.key === "s0")!, world.units.find((u) => u.furniture === "crate")!];
+    // at one end of it, looking straight at the cases there: the middle of it is half a room to the side
+    expect(at(bookcase.fx - bookcase.width / 2 + 40, bookcase.fz + 260, 0)).toBe(bookcase.label);
+    expect(at(bookcase.fx - bookcase.width / 2 + 40, bookcase.fz + 260, 360)).toBe(bookcase.label);
+    expect(at(bookcase.fx, bookcase.fz + 260, 90)).not.toBe(bookcase.label);
+    expect(at(bookcase.fx, bookcase.fz + 260, 180)).not.toBe(bookcase.label);
+    expect(at(crate.fx + 300, crate.fz, -90)).toBe(crate.label);
+    expect(at(crate.fx + 300, crate.fz, 90)).toBeNull();
+    expect(at(world.capsule.fx, world.capsule.fz + 300, 0)).toBe(world.capsule.label);
+  });
+  it("is every place you are walked to, once you are there", () => {
+    for (const v of VENUES) {
+      const one = venueWorld(v.id, canonOf(16));
+      const faces = [...one.units, ...(one.hearth ? [one.hearth] : []), one.screen, one.capsule, one.board];
+      for (const face of faces) for (const aspect of [16 / 9, 4 / 3]) {
+        const there = viewpointFor(face, one, aspect);
+        if (Math.hypot(there.x - face.fx, there.z - face.fz) > 700) continue;
+        expect(nearestUnit(faces, there, 700)?.label, `${v.id}: ${face.label}`).toBe(face.label);
+      }
+    }
+  });
+});
 
 describe("nearestUnit", () => {
   it("names the shelf you are standing at", () => {
@@ -1079,6 +1106,36 @@ describe("a piece with a place of its own", () => {
   });
 });
 
+describe("a piece in somebody's hands", () => {
+  const canon = canonOf(16);
+  const v = VENUES.find((one) => one.id === "den")!;
+  const holding = (piece: number, a: Arrangement = NOTHING_MOVED) => buildWorld(canon, v.shelves, v.furnished, v.standing, v.plan, a, piece);
+  const wall: Place = { x: 1046, y: -60, z: 560, rot: -90, mount: "wall" };
+  const over = holding(5).loci.find((l) => l.key === "over-mantel")!;
+  const there: Place = { x: over.x, y: over.y, z: over.z, rot: over.rot, mount: "wall" };
+
+  it("is nowhere in the room, wherever it was", () => {
+    for (const a of [NOTHING_MOVED, moved({}, { [urlOf(0)]: wall }), moved({}, { [urlOf(3)]: wall })]) {
+      for (const piece of [0, 3]) {
+        const world = holding(piece, a);
+        expect([...world.units.flatMap((u) => u.sleeves), ...world.loci].some((one) => one.entry === piece)).toBe(false);
+        expect(world.arrangement.pieces[urlOf(piece)]).toBeUndefined();
+      }
+    }
+  });
+
+  it("does not have what has been hung over the fire since taken down again", () => {
+    const both = moved({}, { [urlOf(0)]: wall, [urlOf(5)]: there });
+    expect(venueWorld("den", canon, both).arrangement).toEqual(both);
+    const world = holding(0, both);
+    expect(world.loci.find((l) => l.entry === 5)).toMatchObject({ put: true });
+    expect(world.arrangement).toEqual(moved({}, { [urlOf(5)]: there }));
+    // and its own frame is not there to be put back in
+    expect(isTakenUp(world, over)).toBe(true);
+    expect(isTakenUp(holding(0, moved({}, { [urlOf(0)]: wall })), over)).toBe(false);
+  });
+});
+
 describe("whether a thing will go there", () => {
   const den = venueWorld("den", canonOf(16));
   const why = (world: World, key: string, to: Stood, you?: { x: number; z: number }) => {
@@ -1111,8 +1168,8 @@ describe("whether a thing will go there", () => {
 
   it("minds what is standing on a thing as well as the thing", () => {
     // the coffee table goes under a picture; the case at the back of the coffee table does not
-    const under = { x: 600, z: G.frontZ - 92, rot: 180 };
-    const picture: Place = { x: 475, y: G.floorY - 165 - OUT.wall.height / 2, z: G.frontZ - 4, rot: 180, mount: "wall" };
+    const under = { x: 885, z: G.frontZ - 92, rot: 180 };
+    const picture: Place = { x: 760, y: G.floorY - 165 - OUT.wall.height / 2, z: G.frontZ - 4, rot: 180, mount: "wall" };
     const stood: Place = { x: 125, y: G.floorY - 119, z: -68, rot: 0, mount: "stand", on: "coffee-table" };
     const hung = venueWorld("den", canonOf(16), moved({}, { [urlOf(0)]: picture }));
     const both = venueWorld("den", canonOf(16), moved({}, { [urlOf(0)]: picture, [urlOf(2)]: stood }));
@@ -1151,6 +1208,88 @@ describe("whether a thing will go there", () => {
     expect(back).toMatchObject({ x: -1050 + 106 + clock.depth / 2 + 2, rot: 90 });
     expect(fits(library, "clock", back)).toEqual({ ok: true });
     expect(sidle(den, "rug-2", { x: -760, z: -300, rot: 4 })).toEqual({ x: -760, z: -300, rot: 4 });
+  });
+});
+
+describe("a shelf there was none of until now", () => {
+  it("goes where it goes, and what was standing there is told of by not being in the arrangement", () => {
+    const canon = canonOf(16).filter((e) => e.weight !== 1);
+    const spot = { x: -560, z: -480, rot: 0 };
+    expect(venueWorld("den", canon, moved({ sofa: spot })).arrangement.furniture).toEqual({ sofa: spot });
+    const full = venueWorld("den", canonOf(16), moved({ sofa: spot }));
+    expect(full.arrangement).toEqual(NOTHING_MOVED);
+    expect(noRoomFor(moved({ sofa: spot }), full)).toEqual(["the sofa"]);
+  });
+});
+
+describe("a shelf that has not finished growing", () => {
+  const some = (n: number, weight: 1 | 2 | 3, highlighted = false): Entry[] => Array.from({ length: n }, (_, i) => ({ ...canonOf(1)[0]!, work: { ...canonOf(1)[0]!.work, id: `${weight}${highlighted}${i}`, url: `https://example.com/${weight}/${highlighted}/${i}` }, weight, highlighted }));
+  const small = (more = 0) => [...some(5 + more, 3), ...some(1 + more, 3, true), ...some(1 + more, 2), ...some(1 + more, 1)];
+
+  it("has room kept for it, so that what is let stand beside it goes on standing there", () => {
+    for (const v of VENUES) {
+      const world = venueWorld(v.id, small());
+      const full = [1, 3, 12].map((more) => small(more));
+      let [yes, told] = [0, 0];
+      for (const thing of world.movable.filter((t) => !t.flat)) {
+        for (const near of world.units.filter((u) => u.furniture !== "table")) {
+          for (let turn = 0; turn < 360; turn += 36) {
+            for (const out of [150, 260]) {
+              const rad = (turn * Math.PI) / 180;
+              const to = { x: Math.round(near.fx + Math.cos(rad) * (out + near.width / 2)), z: Math.round(near.fz + Math.sin(rad) * out), rot: 0 };
+              const answer = fits(world, thing.key, to);
+              if (!answer.ok) {
+                if (/grow$/.test(answer.why)) told++;
+                continue;
+              }
+              yes++;
+              for (const canon of full) {
+                const then = venueWorld(v.id, canon, moved({ [thing.key]: to }));
+                if (then.arrangement.furniture[thing.key]) continue;
+                // a bigger shelf is looked at from further off, and that can be where this is. never that the shelf has grown into it
+                const why = fits(venueWorld(v.id, canon), thing.key, to);
+                expect(why.ok ? "yes" : why.why, `${v.id}: ${thing.key} at ${to.x} ${to.z}, ${canon.length} pieces`).toMatch(/^(nobody could get to|it would hide) /);
+              }
+            }
+          }
+        }
+      }
+      expect([yes > 5, told > 0], `${v.id}: ${yes} ${told}`).toEqual([true, true]);
+    }
+  }, 60_000);
+
+  it("has it for a piece on the floor or the wall beside it as well", () => {
+    const world = venueWorld("den", small());
+    const crate = thingIn(world, "crate");
+    const eye = { x: -20, y: 0, z: 285 };
+    let [yes, told] = [0, 0];
+    for (let x = -400; x <= 400; x += 25) {
+      for (let z = -200; z <= 200; z += 25) {
+        const point = { x: crate.x + x, y: -G.floorY, z: crate.z + z };
+        const answer = placeAt(world, point, { x: 0, y: 1, z: 0 }, eye, 0);
+        if (!answer.ok) {
+          if (answer.why === "the crate needs room to grow") told++;
+          continue;
+        }
+        yes++;
+        // the piece itself being the one that makes it wider
+        for (const canon of [small(1), small(6)]) expect(venueWorld("den", canon, moved({}, { [canon[0]!.work.url]: answer.place })).arrangement.pieces).toEqual({ [canon[0]!.work.url]: answer.place });
+      }
+    }
+    expect([yes > 50, told > 5]).toEqual([true, true]);
+    expect(placeAt(world, { x: 330, y: 60, z: G.backZ }, { x: 0, y: 0, z: 1 }, eye, 0)).toEqual({ ok: false, why: "the bookcase needs room to grow" });
+  });
+
+  it("does not make a room that nothing can be put back in", () => {
+    for (const v of VENUES) {
+      for (const canon of [small(), canonOf(1), canonOf(4), canonOf(16), small(3), small(14)]) {
+        const world = venueWorld(v.id, canon);
+        for (const { key, x, z, rot } of world.movable) {
+          const answer = fits(world, key, { x, z, rot });
+          expect(answer.ok ? "yes" : answer.why, `${v.id}: ${key}, ${canon.length}`).not.toMatch(/grow$/);
+        }
+      }
+    }
   });
 });
 
@@ -1201,7 +1340,7 @@ describe("pointing at somewhere to put a piece", () => {
   it("hangs it on a wall at the height pointed at, square to it", () => {
     expect(placed(den, [1050, 60, 600], [-1, 0, 0])).toEqual({ x: 1046, y: -60, z: 600, rot: -90, mount: "wall" });
     expect(placed(den, [-1050, 60, -400], [1, 0, 0])).toMatchObject({ x: -1046, z: -400, rot: 90 });
-    expect(placed(den, [-500, 100, 760], [0, 0, -1])).toMatchObject({ x: -500, z: 756, rot: 180 });
+    expect(placed(den, [-600, 100, 760], [0, 0, -1])).toMatchObject({ x: -600, z: 756, rot: 180 });
     // too near the floor or the ceiling is brought to where a picture would be
     expect(placed(den, [1050, FLOOR + 10, 600], [-1, 0, 0]).y).toBe(G.floorY - 165 - OUT.wall.height / 2);
     expect(placed(den, [1050, 298, 600], [-1, 0, 0]).y).toBe(G.ceilY + 30 + OUT.wall.height / 2);
@@ -1214,6 +1353,8 @@ describe("pointing at somewhere to put a piece", () => {
 
   it("will not, and says why", () => {
     expect(refused(den, [-300, 299, -300], [0, -1, 0])).toBe("nothing would stay up there");
+    // the underneath of the lid of the teapot, which is not the ceiling
+    expect(refused(den, [640, 134 + FLOOR, 60], [0, -0.8, 0.6])).toBe("there is something there already");
     expect(refused(den, [330, 150 + FLOOR, 70], [0, 0.7, 0.7])).toBe("it would slide off that");
     expect(refused(den, [330, 100 + FLOOR, 70], [0, 1, 0])).toBe("it would not stand up on the sofa");
     expect(refused(den, [960, 214 + FLOOR, 200], [0, 1, 0])).toBe("it would be in front of the picture");
@@ -1252,6 +1393,25 @@ describe("pointing at somewhere to put a piece", () => {
       for (let z = -1500; z < 700; z += 50) for (const side of [-1, 1]) if (put(world, [side * G.roomX, 60, z], [-side, 0, 0], from).ok) hung++;
       expect(hung, v.id).toBeGreaterThan(0);
     }
+  });
+
+  it("does not hang one over what is on the wall already", () => {
+    const [left, front] = [G.roomX - 1, G.frontZ - 1];
+    const taken = (id: string, at: [number, number, number], normal: [number, number, number]) => refused(venueWorld(id, canonOf(6)), at, normal, { x: 0, y: 0, z: 0 });
+    expect(taken("den", [-left, 90, -782], [1, 0, 0])).toBe("there is a picture there");
+    // half over one is over it
+    expect(taken("den", [-left, 90, -540], [1, 0, 0])).toBe("there is a picture there");
+    expect(taken("den", [-330, 40, front], [0, 0, -1])).toBe("there is a rail of pegs there");
+    expect(taken("library", [-690, 100, front], [0, 0, -1])).toBe("the tapestry is there");
+    expect(taken("library", [0, 400, front], [0, 0, -1])).toBe("the shield is there");
+    expect(taken("seedbank", [470, 20, front], [0, 0, -1])).toBe("the dial is there");
+    expect(taken("cinema", [-left, 50, 270], [1, 0, 0])).toBe("there is a poster there");
+    expect(taken("cinema", [left, 50, -470], [-1, 0, 0])).toBe("the lamp is there");
+    // its doors are off to one side, and what is in the middle of that wall is not a door
+    expect(taken("cinema", [-560, 50, front], [0, 0, -1])).toBe("the door is there");
+    expect(taken("cinema", [-124, 50, front], [0, 0, -1])).toBe("there is a poster there");
+    // and there is still wall to be had
+    expect(placed(venueWorld("den", canonOf(6)), [-left, 40, -400], [1, 0, 0], { x: 0, y: 0, z: 0 })).toMatchObject({ mount: "wall" });
   });
 
   it("knows a wall in the middle of a building for a wall, and a wall of boxes for boxes", () => {

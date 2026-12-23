@@ -79,7 +79,10 @@ export default function Yours({ region, accounts }: { region: Region; accounts: 
     entries,
     open: false,
     begin,
-    add: (link) => void put(link),
+    add: (link) => {
+      put(link);
+      return null;
+    },
     say: (entry, to) => {
       const draft = draftOf(entry.work.id);
       if (draft && !changeDraft(draft, to)) unkept();

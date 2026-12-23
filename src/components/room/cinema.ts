@@ -1032,7 +1032,8 @@ export function fitCinema({ scene, world, palette: p, scans, keep, timber, metal
     cornice(wall, -length / 2, length / 2);
   }
   /** the doors, a little left of the aisle as you come in: `along` is measured the way you face that wall */
-  const DOOR = { width: 284, height: 446, along: 560 } as const;
+  // along is measured with your back to it, so it runs the other way from x
+  const DOOR = { ...world.door!, along: -world.door!.x };
   dado(WALLS.front, -G.roomX, DOOR.along - DOOR.width / 2 - 26);
   dado(WALLS.front, DOOR.along + DOOR.width / 2 + 26, G.roomX);
   cornice(WALLS.front, -G.roomX, G.roomX);

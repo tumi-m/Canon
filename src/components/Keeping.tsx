@@ -2,10 +2,10 @@
 
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useOptimistic, useRef, useState, useTransition, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useOptimistic, useRef, useState, useTransition, type ReactNode } from "react";
 import { edit, keep, moveIn, open as openTo, remove, reorder, type Outcome } from "@/app/[handle]/actions";
 import { dropDrafts, newLinkSchema, type Draft } from "@/lib/drafts";
-import { after, anchorOf, arriving, asKept, isPending, linkFrom, moved, movedIn, placeOf, returned, sayMoved, type Held } from "@/lib/keeping";
+import { after, anchorOf, arriving, asKept, isPending, linkFrom, moved, movedIn, placeOf, returned, sayMoved, type Changed, type Held } from "@/lib/keeping";
 import { inWords } from "@/lib/runtime";
 import type { Kept, Link } from "@/lib/shelf";
 import { AddLinkForm, keepDraft, usePasted } from "./AddLink";
@@ -77,24 +77,34 @@ export default function Keeping({
   const [entries, show] = useOptimistic(base, after);
   const [open, showOpen] = useOptimistic(everyone);
   const [form, setForm] = useState<(Begun & { key: number }) | null>(null);
-  const [news, setNews] = useState<News | null>(null);
+  /** what there is to say, the first of it first. on the page that is the last thing that happened and no more */
+  const [news, setNews] = useState<readonly News[]>([]);
   const [aloud, setAloud] = useState("");
   const [refused, setRefused] = useState<ReadonlyMap<string, Refused>>(new Map());
   const [landing, setLanding] = useState<Landing | null>(null);
-  const [inside, stepIn] = useState(false);
+  const [inside, setInside] = useState(false);
+  /** the same, for whatever is still waiting for an answer that was asked for before they went in or came out */
+  const isInside = useRef(false);
+  const stepIn = useCallback((to: boolean) => {
+    isInside.current = to;
+    setInside(to);
+  }, []);
   const held = useRef<HTMLElement | null>(null);
   const count = useRef(0);
   const next = () => (count.current += 1);
   /** what is being put on the shelf, by the name it has here, and the id it will have there: null if it never gets there */
   const coming = useRef(new Map<string, Promise<string | null>>());
+  /** and what has been said about it since it was asked for: it may have been put on another shelf before there was an answer */
+  const wished = useRef(new Map<string, Changed>());
   /** the order last asked for, by those names. every change to it is made to this one, so whichever is saved last is saved whole */
   const order = useRef<readonly string[]>([]);
 
-  const tell = (words: string, rest: Omit<Partial<News>, "key" | "words"> = {}) =>
-    setNews({ key: next(), tone: "said", words, ...rest });
+  /** Nobody can read a slip from in the room, so none of them takes the place of another until they are out of it. */
+  const post = (one: News) => setNews((was) => (isInside.current ? [...was, one] : [one]));
+  const tell = (words: string, rest: Omit<Partial<News>, "key" | "words"> = {}) => post({ key: next(), tone: "said", words, ...rest });
   /** `what` happened, because of `no`. and here is the way out of it */
   const trouble = (what: string, no: Extract<Answer<unknown>, { ok: false }>, act?: News["act"], about?: string) =>
-    setNews({
+    post({
       key: next(),
       tone: "problem",
       words: `${what} ${no.problem}`.trim(),
@@ -104,8 +114,13 @@ export default function Keeping({
     });
   const begin = (from: Begun = {}) => setForm({ ...from, key: next() });
 
-  /** It could not be put on the shelf, so it goes on this device; and if not even that, back in the form. */
-  const setAside = (link: Link, no: Extract<Answer<unknown>, { ok: false }>) => {
+  /**
+   * It could not be put on the shelf, so it goes on this device, with whatever
+   * has been said about it since; and if not even that, back in the form.
+   */
+  const setAside = (work: string, asked: Link, no: Extract<Answer<unknown>, { ok: false }>) => {
+    const link = { ...asked, ...wished.current.get(work) };
+    wished.current.delete(work);
     if (no.why === "refused") {
       trouble(`“${link.title}” was not added.`, no, { label: "open it again", run: () => begin({ link, problem: no.problem }) });
       // it may know something about the shelf that this page does not
@@ -157,17 +172,19 @@ export default function Keeping({
 
   const add = (link: Link) => {
     const [entry] = arrive([link]);
-    if (!entry) return;
+    if (!entry) return null;
     // unless it is news from in the room, where nobody has been able to read it yet
-    if (!inside) setNews(null);
+    if (!inside) setNews([]);
     setLanding({ work: entry.work.id, arrives: true });
     start(async () => {
       show({ do: "add", entry });
       const said = await put(entry.work.id, link);
-      if (!said.ok) return setAside(link, said);
+      if (!said.ok) return setAside(entry.work.id, link, said);
+      wished.current.delete(entry.work.id);
       const differs = asKept(link, said.value);
       if (differs) tell(differs);
     });
+    return entry;
   };
 
   const takeOff = (entry: Kept) => {
@@ -185,7 +202,7 @@ export default function Keeping({
     const work = entry.work.id;
     const link = newLinkSchema.parse(linkFrom(entry));
     const works = returned(entries, entry, then);
-    setNews(null);
+    setNews([]);
     setLanding({ work, arrives: true });
     start(async () => {
       // it will be a new entry for the same work. until there is one there is nothing to change about it
@@ -193,7 +210,8 @@ export default function Keeping({
       show({ do: "order", works });
       order.current = works;
       const back = await put(work, link);
-      if (!back.ok) return setAside(link, back);
+      if (!back.ok) return setAside(work, link, back);
+      wished.current.delete(work);
       const said = await answer(arrange());
       if (!said.ok) trouble(`“${entry.work.title}” is back, but at the end of its shelf.`, said);
     });
@@ -228,7 +246,7 @@ export default function Keeping({
       left.delete(work);
       return left;
     });
-    setNews((now) => (now?.about === work ? null : now));
+    setNews((now) => (now.some((one) => one.about === work) ? now.filter((one) => one.about !== work) : now));
   };
 
   const say: Keep["say"] = (entry, to) => {
@@ -236,9 +254,17 @@ export default function Keeping({
     forgive(work);
     // on another shelf now, and out of it there too
     if (to.weight !== undefined) setLanding({ work, arrives: false });
+    const there = now.current.entries.find((e) => e.work.id === work) ?? entry;
+    const pending = isPending(there);
+    if (pending) wished.current.set(work, { ...wished.current.get(work), ...to });
     start(async () => {
       show({ do: "say", work, to });
-      const said = await answer(edit(entry.id, to, to.why === undefined ? undefined : entry.why));
+      /* One that is still being saved is waited for: by the name it has here the
+         server has never heard of it, and what was said about it was lost. If it
+         never gets there, this has gone on to the device along with it. */
+      const id = pending ? ((await coming.current.get(work)) ?? null) : there.id;
+      if (id === null) return;
+      const said = await answer(edit(id, to, to.why === undefined ? undefined : entry.why));
       if (said.ok) return;
       setRefused((all) => {
         /* The change before this one can have been lost too, and this was made to that: to words that never got to the
@@ -308,7 +334,7 @@ export default function Keeping({
       });
     });
 
-  const value: Keep = { handle, entries, open, letIn, begin, add, say, move, takeOff, bringIn, stepIn, refused, forgive };
+  const value: Keep = { handle, entries, open, letIn, begin, add, say, move, takeOff, bringIn, stepIn, news: news.at(-1), refused, forgive };
 
   /* A slip is pressed seconds after it was made, and what it does is done to the
      shelf as it is by then. Done to the one it was made with, "put it back" and
@@ -326,14 +352,20 @@ export default function Keeping({
 
   usePasted(begin);
 
-  const slip = orphan ? (
+  const [first] = news;
+  // one at a time, and each says which piece it is about: a slip that only says something did not save is no use to anybody
+  const slip = first ? (
+    <Slip key={first.key} news={first} onDone={() => setNews((now) => now.filter((one) => one !== first))} />
+  ) : orphan ? (
     <Slip
       key={orphan[0]}
-      news={{ key: 0, tone: "problem", words: orphan[1].to.why ? `${orphan[1].problem} what you wrote was: “${orphan[1].to.why}”` : orphan[1].problem }}
+      news={{
+        key: 0,
+        tone: "problem",
+        words: `what you changed about “${orphan[1].was.work.title}” is not on the shelf. ${orphan[1].problem}${orphan[1].to.why ? ` what you wrote was: “${orphan[1].to.why}”` : ""}`,
+      }}
       onDone={() => forgive(orphan[0])}
     />
-  ) : news ? (
-    <Slip key={news.key} news={news} onDone={() => setNews((now) => (now === news ? null : now))} />
   ) : null;
 
   return (

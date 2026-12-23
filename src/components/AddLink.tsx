@@ -63,13 +63,14 @@ export function useDrafts(handle?: string): Draft[] {
   return drafts;
 }
 
-/** One more draft on this device. False if this browser would not keep it. */
-export function keepDraft(handle: string, link: ReturnType<typeof newLinkSchema.parse>): boolean {
+/** One more draft on this device, and what it is now. Null if this browser would not keep it. */
+export function keepDraft(handle: string, link: ReturnType<typeof newLinkSchema.parse>): Entry | null {
   const id =
     typeof crypto !== "undefined" && "randomUUID" in crypto
       ? crypto.randomUUID()
       : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
-  return saveDrafts(handle, [...loadDrafts(handle), entryFromLink(link, id)]);
+  const draft = entryFromLink(link, id);
+  return saveDrafts(handle, [...loadDrafts(handle), draft]) ? draft : null;
 }
 
 /** The page says "paste a link", so pasting one anywhere on it does what it says. */
@@ -726,7 +727,7 @@ export function DraftShelf({ handle, shut = false }: { handle: string; shut?: bo
         </div>
         {drafts.length ? <Drafts drafts={drafts} last={adds} /> : null}
       </div>
-      {open ? <AddLinkForm onSave={(link) => keepDraft(handle, link)} onClose={() => setOpen(false)} /> : null}
+      {open ? <AddLinkForm onSave={(link) => keepDraft(handle, link) !== null} onClose={() => setOpen(false)} /> : null}
     </section>
   );
 }

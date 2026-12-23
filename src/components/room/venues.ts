@@ -106,6 +106,17 @@ export const VENUES: readonly Venue[] = [
         { key: "pendant-a", x: -300, y: -232, z: -820 },
         { key: "pendant-b", x: 610, y: -232, z: 60 },
       ],
+      // the pressed plants, each up to the rail it hangs from; and by the door the pegs, and the lamp to find your hat by
+      fixed: [
+        { key: "plants-a", label: "a picture", x: -G.roomX + 6, z: -782, rot: 90, width: 136, depth: 12, from: 260, height: 470 },
+        { key: "plants-b", label: "a picture", x: -G.roomX + 6, z: -936, rot: 90, width: 102, depth: 12, from: 272, height: 470 },
+        { key: "plants-c", label: "a picture", x: -G.roomX + 6, z: -634, rot: 90, width: 102, depth: 12, from: 288, height: 470 },
+        { key: "plants-d", label: "a picture", x: -G.roomX + 6, z: -1068, rot: 90, width: 86, depth: 12, from: 296, height: 470 },
+        { key: "plants-e", label: "a picture", x: 470, z: G.frontZ - 6, rot: 180, width: 122, depth: 12, from: 263, height: 470 },
+        { key: "plants-f", label: "a picture", x: 622, z: G.frontZ - 6, rot: 180, width: 98, depth: 12, from: 286, height: 470 },
+        { key: "pegs", label: "a rail of pegs", x: -330, z: G.frontZ - 20, rot: 180, width: 300, depth: 40, from: 165, height: 386 },
+        { key: "lamp-door", label: "the lamp", x: -240, z: G.frontZ - 32, rot: 180, width: 60, depth: 64, from: 354, height: 434 },
+      ],
     },
   },
   {
@@ -142,6 +153,12 @@ export const VENUES: readonly Venue[] = [
       lamps: [
         { key: "hoop-a", x: -110, y: -350, z: -800 },
         { key: "hoop-b", x: 90, y: -350, z: 60 },
+      ],
+      // the hangings either side of the door, rod and all, and the shield over it
+      fixed: [
+        { key: "hanging-left", label: "the tapestry", x: -690, z: G.frontZ - 16, rot: 180, width: 470, depth: 32, from: 104, height: 690 },
+        { key: "hanging-right", label: "the tapestry", x: 660, z: G.frontZ - 16, rot: 180, width: 400, depth: 32, from: 124, height: 670 },
+        { key: "arms", label: "the shield", x: 0, z: G.frontZ - 24, rot: 180, width: 310, depth: 48, from: 570, height: 836 },
       ],
       home: {
         furniture: [
@@ -276,6 +293,15 @@ export const VENUES: readonly Venue[] = [
       set: { z: 430 },
       board: { fx: -470, fz: G.frontZ - 14, rot: 180 },
       capsule: { fx: -560, fz: -1062, rot: 40 },
+      // all by the door: what tells you how cold it is, the hats, and what has to be reached in a hurry
+      fixed: [
+        { key: "gauge", label: "the dial", x: 470, z: G.frontZ - 20, rot: 180, width: 214, depth: 40, from: 184, height: 436 },
+        { key: "gauge-pipe", label: "a pipe", x: 408, z: G.frontZ - 10, rot: 180, width: 24, depth: 20, from: 436, height: 900 },
+        { key: "hats", label: "a rail of hats", x: 700, z: G.frontZ - 20, rot: 180, width: 196, depth: 40, from: 326, height: 398 },
+        { key: "duct", label: "the duct", x: 0, z: G.frontZ - 42, rot: 180, width: 240, depth: 84, from: 600, height: 870 },
+        { key: "switch", label: "a pipe", x: -246, z: G.frontZ - 12, rot: 180, width: 32, depth: 24, from: 190, height: 800 },
+        { key: "extinguisher", label: "the fire extinguisher", x: 270, z: G.frontZ - 25, rot: 180, width: 46, depth: 50, from: 66, height: 224 },
+      ],
       start: { x: -34, z: 440, yaw: 0, pitch: -1 },
     },
   },
@@ -310,6 +336,17 @@ export const VENUES: readonly Venue[] = [
       set: { x: 500, z: -1475, length: 1080, depth: 170, rot: 0, projected: true, picture: { width: 740, height: 416, foot: 88 } },
       // out from the wall, in the way like any other trunk
       capsule: { fx: -884, fz: 190, rot: 74 },
+      // off to one side: the aisle runs from it to the programme
+      door: { x: -560, width: 284, height: 446 },
+      // the lamps on their posts, and what is showing
+      fixed: [
+        ...[-1290, 24].map((z, i) => ({ key: `lamp-left-${i}`, label: "the lamp", x: -G.roomX + 30, z, rot: 90, width: 100, depth: 60, from: 170, height: 600 })),
+        ...[-1020, -470, 596].map((z, i) => ({ key: `lamp-right-${i}`, label: "the lamp", x: G.roomX - 30, z, rot: -90, width: 100, depth: 60, from: 170, height: 600 })),
+        ...[160, -330].map((x, i) => ({ key: `lamp-front-${i}`, label: "the lamp", x, z: G.frontZ - 30, rot: 180, width: 100, depth: 60, from: 170, height: 600 })),
+        ...[44, -124, -884].map((x, i) => ({ key: `poster-front-${i}`, label: "a poster", x, z: G.frontZ - 6, rot: 180, width: 142, depth: 12, from: 228, height: 444 })),
+        { key: "poster-right", label: "a poster", x: G.roomX - 6, z: -745, rot: -90, width: 142, depth: 12, from: 228, height: 444 },
+        { key: "poster-left", label: "a poster", x: -G.roomX + 6, z: 270, rot: 90, width: 142, depth: 12, from: 228, height: 444 },
+      ],
       start: { x: -60, z: 30, yaw: -4, pitch: -2 },
     },
     standing: [

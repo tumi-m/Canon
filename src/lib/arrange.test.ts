@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { G } from "@/components/room/world";
 import { VENUES } from "@/components/room/venues";
-import { arrangementSchema, loadArrangement, NOTHING_MOVED, pieceKey, saveArrangement, WALLS, type Arrangement, type Place } from "./arrange";
+import { arrangementSchema, loadArrangement, NOTHING_MOVED, onMovedElsewhere, pieceKey, saveArrangement, WALLS, type Arrangement, type Place } from "./arrange";
 
 const video = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
 const hung: Place = { x: -1050, y: -40, z: -700.5, rot: 90, mount: "wall" };
@@ -101,6 +101,32 @@ describe("an arrangement kept in this browser", () => {
     expect(loadArrangement("tumelo", "den")).toEqual(some);
     expect(loadArrangement("tumelo", "library")).toBe(NOTHING_MOVED);
     expect(loadArrangement("ada", "den")).toBe(NOTHING_MOVED);
+  });
+
+  it("says so if there was more than it takes, and the last thing put down is not in it", () => {
+    const place: Place = { x: 0, y: 0, z: 0, rot: 0, mount: "wall" };
+    const many = (n: number) => ({ furniture: {}, pieces: Object.fromEntries(Array.from({ length: n }, (_, i) => [`https://example.com/${i}`, place])) });
+    expect(saveArrangement("tumelo", "den", many(200))).toBe(true);
+    expect(saveArrangement("tumelo", "den", many(201))).toBe(false);
+  });
+
+  it("is heard of when the same room is changed in another tab, and no other room is", () => {
+    const heard: Arrangement[] = [];
+    let tell: (e: unknown) => void = () => {};
+    Object.assign(window, { addEventListener: (_: string, to: typeof tell) => (tell = to), removeEventListener: () => (tell = () => {}) });
+    const stop = onMovedElsewhere("tumelo", "den", (now) => heard.push(now));
+    saveArrangement("tumelo", "den", some);
+    const [name] = [...kept.keys()];
+    tell({ key: name });
+    tell({ key: `${name}er` });
+    tell({ key: "canon:drafts:tumelo" });
+    expect(heard).toEqual([some]);
+    kept.clear();
+    tell({ key: null });
+    expect(heard).toEqual([some, NOTHING_MOVED]);
+    stop();
+    tell({ key: null });
+    expect(heard).toHaveLength(2);
   });
 
   it("leaves nothing behind once it has all been put back", () => {
