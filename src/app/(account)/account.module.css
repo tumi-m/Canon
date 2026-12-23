@@ -1,0 +1,400 @@
+/* Signing in, claiming a handle, the account.
+
+   A form is a blank sleeve with a band round it, stood on an empty shelf.
+   The sleeve is cut and wrapped like every cover (Cover.module.css); what is
+   printed on it is a form. */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100svh;
+}
+/* ---------- the wall ---------- */
+
+/* with the lamp over the shelf, when it is on */
+.wall {
+  flex: 1;
+  display: flex;
+  background: var(--pool);
+}
+.stand {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(370px, 34vw, 500px);
+  gap: clamp(32px, 7vw, 120px);
+  padding: clamp(48px, 5vw, 84px) var(--gut) 0;
+}
+
+.beside {
+  container-type: inline-size;
+  display: grid;
+  grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr) auto;
+  column-gap: clamp(20px, 3vw, 56px);
+}
+.beside > :first-child,
+.shelved {
+  grid-column: 1 / -1;
+}
+.name {
+  font: 760 calc(var(--size) * 1cqw) / var(--leading) var(--spine);
+  word-spacing: 0.08em;
+  /* from the top of its letters, level with the top of the sleeve */
+  margin-top: calc(var(--rise) * -1em);
+}
+.name span {
+  display: block;
+  white-space: nowrap;
+}
+.system {
+  font-family: system-ui, sans-serif;
+}
+.about {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 14px;
+  max-width: 32ch;
+  margin: clamp(24px, 3vw, 52px) 0 48px;
+  font-size: clamp(20px, 1.7vw, 25px);
+  line-height: 1.36;
+  text-wrap: pretty;
+}
+.facts {
+  max-width: 42ch;
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+.shelved {
+  min-height: 96px;
+  display: flex;
+  align-items: flex-end;
+}
+/* where a first piece would stand, at the size it is kept everywhere else: beside what is said about it, on the board */
+.beside:has(.place) {
+  & > .about {
+    grid-area: 2 / 1 / span 2;
+  }
+  & > .shelved {
+    grid-area: 2 / 2 / span 2;
+    margin-top: clamp(24px, 3vw, 52px);
+  }
+}
+.place {
+  position: relative;
+  width: clamp(170px, 19vw, 366px);
+  height: 100%;
+  min-height: 220px;
+  max-height: calc(340 * 100vw / 1328);
+  padding: 16px 20px;
+  border: 2px dashed var(--line);
+  border-bottom: 0;
+  font: 400 clamp(19px, 1.7vw, 32px) / 1.2 var(--serif);
+  text-wrap: balance;
+}
+/* and the ruler starts where it does */
+.place::after {
+  content: "0h";
+  content: "0h" / "";
+  position: absolute;
+  left: -2px;
+  z-index: 1;
+  top: calc(100% + 4px);
+  height: 20px;
+  padding: 10px 0 0 6px;
+  border-left: 1px solid;
+  color: var(--phos-dim);
+  font: 400 12px/1 var(--mono);
+}
+.coming {
+  container-type: inline-size;
+  width: 100%;
+  max-width: 560px;
+}
+/* no room beside what is said: under it, at the start of the board */
+@container (max-width: 460px) {
+  .beside:has(.place) > .about {
+    grid-area: 2 / 1 / auto / -1;
+  }
+  .beside:has(.place) > .shelved {
+    grid-area: 3 / 1 / auto / -1;
+    align-items: end;
+  }
+}
+.coming > p {
+  margin-bottom: 14px;
+  font: 400 clamp(19px, 1.5vw, 24px) / 1.3 var(--serif);
+}
+
+/* or what does, and the ruler under it: the canon's own, at this size */
+.kept {
+  --u: calc(100cqw / 1000);
+  position: relative;
+  width: 100%;
+  height: calc(382 * var(--u));
+}
+.spine {
+  position: absolute;
+  left: calc(var(--x) * var(--u));
+  bottom: 0;
+  width: max(1.5px, calc(var(--t) * var(--u)));
+  height: calc(var(--tall) * var(--u));
+}
+/* on the board, which belongs to the page */
+.ruler {
+  position: absolute;
+  inset: calc(100% + 4px) 0 auto;
+  z-index: 1;
+  color: var(--phos-dim);
+  font: 400 12px/1 var(--mono);
+}
+.tick {
+  position: absolute;
+  left: calc(var(--x) * var(--u));
+  height: 20px;
+  padding: 10px 0 0 6px;
+  border-left: 1px solid;
+  white-space: nowrap;
+}
+.end {
+  color: var(--phos);
+  font-weight: 600;
+}
+.inside {
+  padding: 10px 7px 0 0;
+  border: solid;
+  border-width: 0 1px 0 0;
+  transform: translateX(-100%);
+}
+
+.board {
+  position: relative;
+  height: 40px;
+  padding: 0 var(--gut);
+  background: var(--night);
+  border-top: 4px solid var(--timber);
+  color: var(--phos-dim);
+  font: 400 12px/1 var(--mono);
+}
+
+/* ---------- the sleeve ----------
+   Cream stock whatever the hour, so everything on it is in the ink that is
+   printed on cream, focus rings and the browser's own drawing included. */
+
+.sleeve {
+  --side: 7px;
+  --in: clamp(20px, 2.4vw, 34px);
+  --ink: var(--press);
+  --on-ink: var(--card);
+  --ink-soft: var(--press-soft);
+  --line: var(--press);
+  --focus: var(--press);
+  color-scheme: light;
+  align-self: end;
+  display: flex;
+  flex-direction: column;
+  padding-left: var(--side);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--card) 74%, var(--press)) var(--side), var(--card) 0);
+  color: var(--ink);
+}
+.form {
+  display: contents;
+}
+.part {
+  padding: var(--in);
+}
+.blank {
+  height: clamp(72px, 10vw, 170px);
+}
+
+/* a strip of paper round the whole thing: it overhangs, and turns the corner on to the spine */
+.band,
+.slip {
+  --over: 3px;
+  --strip: var(--band-great);
+  margin: 0 calc(-1 * var(--over)) 0 calc(-1 * var(--side) - var(--over));
+  padding: calc(var(--in) - 6px) calc(var(--in) + var(--over)) var(--in) calc(var(--in) + var(--side) + var(--over));
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--strip) 74%, var(--press)) calc(var(--side) + var(--over)),
+    var(--strip) 0
+  );
+  box-shadow: 0 2px 0 color-mix(in srgb, var(--card) 45%, var(--press));
+}
+/* the same, narrow, and about what just happened: ruled, if it is something that went wrong */
+.slip:not(.good) {
+  border: solid var(--press);
+  border-width: 2px 0;
+}
+.slip {
+  padding-block: 12px 14px;
+  font: 600 19px/1.3 var(--serif);
+}
+/* it is given the keyboard only so that it is read out */
+.sleeve [data-said] {
+  outline: none;
+}
+.good {
+  --strip: var(--band-solid);
+}
+.said {
+  display: block;
+  font: 690 clamp(28px, 2.5vw, 36px) / 1.06 var(--serif);
+  letter-spacing: -0.012em;
+  text-wrap: balance;
+}
+
+/* ---------- what is written on it ---------- */
+
+.band > input[type="email"],
+.part > input,
+.band > textarea,
+.address {
+  margin-top: 12px;
+}
+.band > button,
+.part > * + button {
+  margin-top: 16px;
+}
+.band > p:not(.said) {
+  margin-top: 10px;
+  font-size: 17px;
+  line-height: 1.4;
+}
+.band > .line {
+  resize: vertical;
+  field-sizing: content;
+  min-height: calc(3lh + 24px);
+  font: 690 23px/1.2 var(--serif);
+}
+.address {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font: 500 17px/1 var(--mono);
+}
+.address input {
+  flex: 1;
+  min-width: 0;
+  font: 500 17px/1.35 var(--mono);
+}
+.foot {
+  padding: 18px var(--in) 22px;
+  color: var(--ink-soft);
+  font-size: 16px;
+  line-height: 1.4;
+  text-wrap: pretty;
+}
+
+.regions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, max-content));
+  gap: 0 32px;
+  margin-bottom: 4px;
+}
+.regions label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.regions label:has(:checked) {
+  font-weight: 700;
+}
+
+/* ---------- the providers' own buttons ----------
+   Their colours, their marks and the system face their guidelines ask for:
+   the one place the product's type steps aside. Both the same size, on one
+   left edge. The type is 43% of the height, which is Apple's rule, and its
+   logo file is as tall as the button, with its own white space in it. */
+
+.ways {
+  --tall: 44px;
+  display: grid;
+  gap: 12px;
+  padding: calc(var(--in) + 6px) var(--in) calc(var(--in) + 8px);
+}
+.provider {
+  display: flex;
+  align-items: center;
+  height: var(--tall);
+  padding: 0 8% 0 12px;
+  font-size: round(calc(var(--tall) * 0.43), 1px);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+.provider:hover span {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.18em;
+}
+.google {
+  background: var(--google);
+  color: var(--on-google);
+  box-shadow: inset 0 0 0 1px var(--google-line);
+  font-family: "Google Sans", "Google Sans Text", Roboto, system-ui, sans-serif;
+}
+.google img {
+  width: 20px;
+  height: 20px;
+  margin-right: 10px;
+}
+.apple {
+  background: var(--apple);
+  color: var(--on-apple);
+  font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+}
+.apple img {
+  --wide: calc(var(--tall) * 31 / 44);
+  width: var(--wide);
+  height: var(--tall);
+  max-width: none;
+  /* centred on the other mark, and its title level with the other title */
+  margin: 0 calc(20px - var(--wide) / 2) 0 calc(10px - var(--wide) / 2);
+}
+
+/* ---------- on a phone: the name, then the sleeve ---------- */
+
+/* the column can get too narrow for the smaller titles. anything that would come out under 9px is left off */
+@container (max-width: 590px) {
+  .kept :global(i) {
+    opacity: calc((var(--size) - 19) * 99);
+  }
+}
+@container (max-width: 460px) {
+  .kept :global(i) {
+    opacity: calc((var(--size) - 32) * 99);
+  }
+}
+@media (max-width: 740px) {
+  .stand {
+    grid-template-columns: minmax(0, 520px);
+    gap: 28px;
+    padding-top: 30px;
+  }
+  .shelved {
+    display: none;
+  }
+  .about {
+    margin: 20px 0 0;
+    gap: 8px;
+  }
+}
+
+/* the smallest phones: the longer of the two titles has to fit, and the other
+   stays the same size as it. they can still be hit 44px tall */
+@media (max-width: 360px) {
+  .ways {
+    --tall: 40px;
+  }
+  .provider {
+    position: relative;
+  }
+  .provider::after {
+    content: "";
+    position: absolute;
+    inset: -2px 0;
+  }
+}

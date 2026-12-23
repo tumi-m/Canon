@@ -1,0 +1,196 @@
+/* The front of a piece, and the band round it. Flat stock, hard edges.
+   Everything inside is measured in cqw: hundredths of the front's width. */
+
+.cover {
+  /* the line everything on the front hangs on: see Cover.tsx */
+  --in: 7cqw;
+  /* its thickness, seen from the side: the runtime again, at the shelf's own scale */
+  --side: clamp(5px, var(--t) * 0.11px, 96px);
+  position: relative;
+  padding-left: var(--side);
+  /* the spine, turned away. its cloth stops at the hinge */
+  background: var(--edge);
+}
+.front {
+  container-type: inline-size;
+  position: relative;
+  aspect-ratio: 4 / 5;
+  display: grid;
+  grid-template: "title" auto "art" minmax(auto, 1fr) "band" auto "facts" auto / minmax(0, 1fr);
+  background: var(--front);
+  color: var(--front-let);
+}
+.square .front {
+  aspect-ratio: 1;
+}
+
+/* ---------- the sleeve is theirs ---------- */
+
+.title {
+  grid-area: title;
+  padding: 6.4cqw var(--in) 4.6cqw;
+  font-family: var(--spine);
+  font-weight: 760;
+  word-spacing: 0.08em;
+  font-size: calc(var(--title) * 1cqw);
+  line-height: var(--leading);
+}
+.title a {
+  display: block;
+  text-decoration: none;
+}
+.line {
+  display: block;
+  white-space: nowrap;
+}
+.line:first-child {
+  margin-top: calc(var(--rise) * -1em);
+}
+.plainTitle {
+  display: block;
+  font-stretch: 84%;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.film .title {
+  font-family: var(--serif);
+  font-weight: 640;
+  font-variation-settings: "opsz" 30;
+}
+
+.art {
+  grid-area: art;
+  position: relative;
+  min-height: calc(var(--least) * 1cqw);
+}
+.figure {
+  position: absolute;
+  left: var(--in);
+  width: calc(100cqw - 2 * var(--in));
+  height: calc(100% - 6cqw);
+  fill: currentColor;
+}
+.second {
+  fill: var(--second);
+}
+
+/* Their picture, printed in the sleeve's own two inks, as dots.
+
+   The photograph and a field of soft dots are averaged and the result pushed
+   to black or white, which is what a halftone screen does; then black takes
+   the dark ink and white the light one. Black, white and grey here are the
+   screen working, not colours in the design. */
+.photo {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  isolation: isolate;
+}
+/* there is no picture, or not yet: the figure printed underneath is the cover */
+.absent {
+  opacity: 0;
+}
+.photo > span {
+  container-type: size;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  filter: contrast(7);
+  background: white;
+}
+/* youtube's thumbnails are 4:3 with the picture across the middle and an eighth
+   of black over and under it. What is laid over the space is the picture
+   alone, --wide of it, and if it has to be cut it is from the bottom: heads
+   are at the top. some have a pale line down each side, and the cover looked
+   notched: so it is drawn a hair wider than it is, and no taller, or it is
+   what is written along the bottom that goes */
+.photo img {
+  --wide: max(100cqw, 100cqh * 16 / 9);
+  position: absolute;
+  width: calc(var(--wide) * 1.03);
+  max-width: none;
+  height: calc(var(--wide) * 3 / 4);
+  left: calc((100cqw - var(--wide) * 1.03) / 2);
+  top: calc(var(--wide) * -3 / 32 - (var(--wide) * 9 / 16 - 100cqh) * 0.12);
+  filter: grayscale(1) contrast(1.2) brightness(1.06) blur(0.5px);
+}
+.photo > span::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0.5;
+  /* two sets of dots, one between the other: a screen at forty-five degrees */
+  --dot: radial-gradient(circle at center, black, transparent 68%);
+  background:
+    var(--dot) 0 0 / 6px 6px,
+    var(--dot) 3px 3px / 6px 6px,
+    white;
+}
+.photo::before,
+.photo::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: var(--dark);
+  mix-blend-mode: lighten;
+}
+.photo::after {
+  background: var(--light);
+  mix-blend-mode: darken;
+}
+
+.facts {
+  grid-area: facts;
+  display: flex;
+  flex-wrap: wrap;
+  padding: 2.8cqw var(--in) 3.2cqw;
+  font: 500 12px/1.35 var(--mono);
+}
+.weight {
+  margin-left: auto;
+}
+
+/* a film is in a gilt frame, a thin rule and a thick one. the band goes over it */
+.film .front::before {
+  content: "";
+  position: absolute;
+  inset: 3.6cqw;
+  border: 1px solid;
+  outline: max(2px, 0.7cqw) solid;
+  outline-offset: calc(-1 * max(2px, 0.7cqw) - 1px - 0.9cqw);
+}
+.film {
+  --in: 10cqw;
+}
+.film .title {
+  padding-top: 10.4cqw;
+}
+.film .facts {
+  padding-block: 2.4cqw 8cqw;
+}
+
+/* ---------- the band is yours ---------- */
+
+.band {
+  --over: 3px;
+  grid-area: band;
+  position: relative;
+  margin: 0 calc(-1 * var(--over)) 0 calc(-1 * var(--side) - var(--over));
+  padding: 3.8cqw calc(var(--in) + var(--over)) 4.6cqw calc(var(--side) + var(--over) + var(--in));
+  color: var(--band-let);
+  /* its lower edge, lifted off what it goes round */
+  box-shadow: 0 2px 0 color-mix(in srgb, var(--front) 45%, var(--press));
+  /* round the corner it is the same paper, turned away from the light */
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--band) 74%, var(--press)) calc(var(--side) + var(--over)),
+    var(--band) 0
+  );
+}
+.why {
+  font: 690 calc(var(--why) * 1cqw) / 1.04 var(--serif);
+  letter-spacing: -0.012em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}

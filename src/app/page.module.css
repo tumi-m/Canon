@@ -1,0 +1,233 @@
+.masthead {
+  flex: 1;
+  display: flex;
+  justify-content: flex-end;
+}
+/* a page with switches puts them under all this on a phone. this is only the one link, and it stays */
+header nav.masthead {
+  order: 0;
+}
+@media (max-width: 350px) {
+  header nav.masthead {
+    display: none;
+  }
+}
+.masthead a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.masthead a:hover {
+  color: var(--phos);
+}
+
+/* the lamp over the shelf shines down this wall, and not on the board above it */
+.page {
+  overflow: clip;
+}
+
+/* ---------- the first thing anybody sees ----------
+   The headline, and what this is, on the wall over a real shelf. The titles
+   of the pieces too thin to letter are on the wall as well, under both. */
+
+.words {
+  position: relative;
+  /* over the lamp, which hangs on the shelf */
+  z-index: 1;
+  /* nearly six ems to the measure: see HEADLINE */
+  --size: min(calc((60vw - var(--gut)) / 5.8), 17vh);
+  display: grid;
+  /* the second starts where the lettering of the last spine does */
+  grid-template-columns: 73.5vw minmax(0, 1fr);
+  /* clear of the board over it by 48px, from the tops of the letters */
+  padding: calc(48px + var(--size) * 0.085) var(--gut) calc(var(--size) * 0.2) 0;
+  pointer-events: none;
+}
+.words > * {
+  pointer-events: auto;
+}
+.headline {
+  width: fit-content;
+  padding-left: var(--gut);
+}
+.lede {
+  /* its first line is level with the bodies of the letters beside it */
+  padding-top: calc(var(--size) * 0.12);
+  font: 400 clamp(17px, 1.34vw, 24px) / 1.4 var(--serif);
+  text-wrap: pretty;
+}
+/* under the headline, on the wall over the first of the books */
+.begin {
+  grid-area: 2 / 1;
+  place-self: start;
+  margin: calc(var(--size) * 0.12) 0 0 var(--gut);
+}
+.lede {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+}
+.lede p + p {
+  margin-top: 0.75em;
+}
+.lede a {
+  padding-block: 4px;
+  font-weight: 650;
+}
+@media (pointer: coarse) {
+  .lede a {
+    padding-block: 12px;
+  }
+}
+
+/* ---------- what it is a picture of ----------
+   Each half of this is beside the half of the piece it is about. The printed
+   face says the one, and the person's says the other. */
+
+.explain {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 36px;
+  height: 100%;
+  /* where to watch it hangs below the piece; this stops where the piece does */
+  padding-bottom: 47px;
+}
+.half {
+  container-type: inline-size;
+}
+.half > p {
+  max-width: 34em;
+  margin-top: 0.7em;
+  text-wrap: balance;
+  font: 400 clamp(19px, 1.5vw, 26px) / 1.4 var(--serif);
+}
+/* the tops of its letters are level with the top of the sleeve, and not the top of its line */
+.half h2:not(.yours) {
+  margin-top: 0.085em;
+}
+/* and the other half starts where the band does, however many lines somebody wrote on it. a browser that cannot be told
+   that has the two of them at either end of the piece */
+@media (min-width: 861px) {
+  @supports (top: anchor(--theirs top)) {
+    .page [data-part="band"] {
+      anchor-name: --theirs;
+    }
+    .explain {
+      anchor-name: --said;
+      min-height: 30vw;
+    }
+    .second {
+      position: absolute;
+      top: anchor(--theirs top);
+      left: anchor(--said left);
+      right: anchor(--said right);
+    }
+  }
+}
+.yours {
+  font: 690 12.4cqw / 0.9 var(--serif);
+  margin-top: 0.02em;
+  letter-spacing: -0.022em;
+  margin-left: -0.02em;
+}
+.papers {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(14px, 1.8vw, 30px);
+  margin-top: 22px;
+}
+.paper {
+  /* it goes round something no thicker than the piece it is beside */
+  --side: 10px;
+  --front: var(--page);
+  --in: 7cqw;
+  --why: 11.5;
+  container-type: inline-size;
+  padding: 0 3px 0 13px;
+}
+/* one word, and most of one with nothing below the line: centred on its letters */
+.paper > * {
+  padding-block: 5.4cqw 3.4cqw;
+}
+
+/* ---------- the room ---------- */
+
+.room {
+  /* the lamp is on in here whatever the hour */
+  --ink: var(--card);
+  --ink-soft: color-mix(in srgb, var(--card) 78%, var(--night));
+  display: grid;
+  grid-template-columns: minmax(0, 32.5vw) minmax(0, 1fr);
+  align-items: end;
+  gap: 40px clamp(36px, 6vw, 110px);
+  padding: clamp(56px, 6vw, 104px) var(--gut) clamp(28px, 3vw, 48px);
+  background: var(--night);
+  color: var(--ink);
+}
+.enter {
+  --leading: 0.92;
+  container-type: inline-size;
+  align-self: stretch;
+}
+.enter p {
+  margin-top: 1.1em;
+  max-width: 24em;
+  font: 400 clamp(19px, 1.6vw, 28px) / 1.36 var(--serif);
+  text-wrap: pretty;
+}
+
+/* ---------- narrower ----------
+   The shelf is lying down. What is said about it is beside it while there is
+   room, which is all the way down to a phone. */
+
+@media (max-width: 860px) {
+  .words {
+    --size: calc((100vw - 2 * var(--gut)) / 4.9);
+    grid-template-columns: minmax(0, 1fr);
+    padding: calc(40px + var(--size) * 0.085) var(--gut) 30px;
+  }
+  .headline {
+    padding: 0;
+  }
+  .lede {
+    padding-top: 22px;
+    max-width: 34em;
+    font-size: 19px;
+  }
+  .lede,
+  .begin {
+    grid-area: auto;
+  }
+  .begin {
+    margin: 22px 0 0;
+    font-size: clamp(17px, 5vw, 20px);
+  }
+  .explain {
+    height: auto;
+    gap: 40px;
+    padding: 0;
+  }
+  .papers {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .paper {
+    --why: 7;
+  }
+}
+
+@media (max-width: 699px) {
+  /* the one that is out to begin with is what the next two headlines are about, and is under the pile, over them.
+     any other opens where it lies, as on every shelf. the shelf puts what is out in its own place, in a rule this has to be over */
+  .theirs li[data-rest] article {
+    order: 1 !important;
+  }
+  .explain {
+    padding-top: 6px;
+  }
+  .room {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 52px var(--gut) 28px;
+  }
+}

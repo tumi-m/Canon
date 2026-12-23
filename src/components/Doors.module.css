@@ -1,0 +1,112 @@
+/* Five ways in. They stand on whatever is put directly under them: no gap. */
+
+.doors {
+  --wall: var(--ink);
+  --opening: var(--paper-dim);
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  min-width: 0;
+  border: 0;
+}
+.night {
+  --wall: color-mix(in srgb, var(--phos-dim) 44%, var(--night));
+  --opening: var(--night);
+  color: var(--card);
+}
+/* with the lamp on it is night on every page. the only light is the one you left on */
+@media (prefers-color-scheme: dark) {
+  .doors {
+    --wall: color-mix(in srgb, var(--phos-dim) 44%, var(--night));
+    --opening: var(--night);
+  }
+}
+
+.way {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  font: 400 16px/1.12 var(--serif);
+  text-align: center;
+  cursor: pointer;
+}
+.way input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.name {
+  padding-bottom: 12px;
+  text-wrap: balance;
+}
+
+.door {
+  display: block;
+  width: 100%;
+  max-width: 156px;
+  height: auto;
+  overflow: visible;
+}
+.wall {
+  fill: var(--wall, var(--ink));
+}
+.iron {
+  fill: var(--wall, var(--ink));
+}
+.opening {
+  fill: var(--opening, var(--paper-dim));
+}
+.inside {
+  fill: var(--night);
+  opacity: 0;
+}
+.opening,
+.iron,
+.inside {
+  transition:
+    fill 0.25s,
+    opacity 0.25s;
+}
+
+.lit .opening,
+.way input:checked + .door .opening {
+  fill: var(--amber);
+}
+.lit .iron,
+.way input:checked + .door .iron {
+  opacity: 0;
+}
+.lit .inside,
+.way input:checked + .door .inside {
+  opacity: 1;
+}
+.way input:checked ~ .name {
+  font-weight: 650;
+  text-decoration: underline;
+  text-decoration-color: var(--amber);
+  text-decoration-thickness: 3px;
+  text-underline-offset: 5px;
+}
+/* the light comes up behind a door you are thinking about */
+.way:hover input:not(:checked) + .door .opening {
+  fill: color-mix(in srgb, var(--amber) 42%, var(--opening));
+}
+.way input:focus-visible + .door {
+  outline: 3px solid var(--focus);
+  outline-offset: 4px;
+}
+
+@media (max-width: 860px) {
+  .doors {
+    gap: 4px;
+  }
+  .way {
+    font-size: 15px;
+  }
+}

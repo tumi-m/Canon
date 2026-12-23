@@ -1,0 +1,108 @@
+/* the switches on the top board */
+
+.group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.where {
+  /* the last word of it ends where everything under it does */
+  margin: 0 -9px 0 auto;
+}
+.label {
+  padding-right: 8px;
+}
+
+.on,
+.off {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 54px;
+  padding: 3px 9px 0;
+  border-bottom: 3px solid transparent;
+  text-decoration: none;
+}
+.off:hover {
+  color: var(--phos);
+}
+.on {
+  color: var(--phos);
+  border-bottom-color: currentColor;
+}
+
+/* where you are, as a lit window among dark ones */
+.window {
+  width: 9px;
+  height: 12px;
+  border: 1.5px solid currentColor;
+}
+.on .window {
+  background: currentColor;
+}
+
+@media (max-width: 1360px) {
+  .label {
+    display: none;
+  }
+}
+/* somebody signed in has a longer way in beside these, and a handle can be thirty letters */
+@media (min-width: 861px) and (max-width: 1180px) {
+  .on,
+  .off {
+    padding-inline: 7px;
+  }
+  .where {
+    margin-right: -7px;
+  }
+  .where .on,
+  .where .off {
+    gap: 6px;
+    font-size: 12px;
+  }
+  .off .window {
+    display: none;
+  }
+}
+@media (max-width: 860px) {
+  /* these go to a line of their own when there is somebody signed in, and then the first of them starts on the margin */
+  .group {
+    gap: 0 18px;
+  }
+  .where {
+    flex-basis: 100%;
+    /* from one margin to the other */
+    justify-content: space-between;
+    gap: 0;
+    margin: 0;
+    border-top: 1px solid var(--night-worn);
+  }
+  /* four countries take the whole width of a phone, so what they are for goes over them */
+  .label {
+    display: block;
+    flex-basis: 100%;
+    padding: 9px 0 0;
+    margin-bottom: -6px;
+    font-size: 11.5px;
+  }
+  .on,
+  .off {
+    min-height: 46px;
+    padding-inline: 0;
+  }
+  .where .on,
+  .where .off {
+    font-size: 11.5px;
+    gap: 5px;
+  }
+  /* four countries in the width of a phone: only the lit window is worth the room */
+  .off .window {
+    display: none;
+  }
+}
+@media (max-width: 345px) {
+  .where .on,
+  .where .off {
+    flex-basis: 50%;
+  }
+}

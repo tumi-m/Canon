@@ -1,0 +1,100 @@
+/* the two boards a page hangs between */
+
+.masthead,
+.footer {
+  background: var(--night);
+  color: var(--phos-dim);
+  padding: 0 var(--gut);
+  font: 400 13px/1.4 var(--mono);
+}
+.masthead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 34px;
+  min-height: 54px;
+}
+.masthead a {
+  text-decoration: none;
+}
+.whose {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  min-height: 54px;
+}
+
+.wordmark {
+  color: var(--card);
+  font: 800 25px/1 var(--spine);
+  font-stretch: 118%;
+  letter-spacing: -0.02em;
+  text-decoration: none;
+  /* its ink, not its side bearing, on the line */
+  margin-left: -0.04em;
+  padding: 8px 0 10px;
+}
+.handle {
+  overflow: hidden;
+  color: var(--card);
+  text-overflow: ellipsis;
+}
+.miniature {
+  width: 88px;
+  height: 20px;
+}
+/* flat, and drawn at whatever size: a hairline of the board between one and the next */
+.tiny {
+  fill: var(--cloth);
+  stroke: var(--night);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+.account {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-left: auto;
+  color: var(--card);
+}
+.account:hover {
+  color: var(--phos);
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 40px;
+  padding-top: 22px;
+  padding-bottom: 24px;
+  /* and nothing under it but more of it, when the page is shorter than the window */
+  box-shadow: 0 50vh 0 50vh var(--night);
+}
+.footer .wordmark {
+  font-size: 20px;
+}
+
+@media (max-width: 1360px) {
+  .masthead {
+    gap: 0 20px;
+  }
+  .miniature {
+    display: none;
+  }
+}
+/* no room for it beside four countries and the way in, and the name is under it in letters two inches high */
+@media (min-width: 861px) and (max-width: 980px) {
+  .handle {
+    display: none;
+  }
+}
+/* the way in stays beside whose this is, and the switches go under them both */
+@media (max-width: 860px) {
+  .masthead nav {
+    order: 1;
+  }
+}

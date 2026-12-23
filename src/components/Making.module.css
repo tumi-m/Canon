@@ -1,0 +1,185 @@
+/* The spine being made, beside the form it is made with. Standing where there
+   is a table to stand it on, and lying in the form itself where there is not. */
+
+.standing {
+  /* a unit is a pixel, until there is less room than that */
+  --u: calc(var(--beside) / 360);
+  /* it stands in the dark the lights went down to */
+  --ink: var(--card);
+  --focus: var(--phos);
+  width: var(--beside);
+  color: var(--card);
+}
+.wall {
+  position: relative;
+  height: calc(380 * var(--u));
+}
+.place {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: calc(170 * var(--u));
+  height: calc(340 * var(--u));
+  padding: 16px 18px;
+  border: 2px dashed var(--phos-dim);
+  border-bottom: 0;
+  color: var(--card);
+  font: 400 20px/1.25 var(--serif);
+  text-wrap: balance;
+}
+.piece {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: max(1.5px, calc(var(--t) * var(--u)));
+  height: calc(var(--tall) * var(--u));
+  /* black cloth in a dark room still has an edge */
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--card) 18%, transparent);
+  transition:
+    width 0.34s var(--ease),
+    height 0.34s var(--ease);
+  animation: arrive 0.34s var(--ease) both;
+}
+/* what it is called, on the wall over it, and all of it: a long one goes on in another line, away from the form */
+.over {
+  position: absolute;
+  bottom: calc(100% + 9px);
+  /* the middle of the first line is over the middle of the piece */
+  left: calc(50% - 9px);
+  max-height: 250px;
+  writing-mode: vertical-rl;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  unicode-bidi: plaintext;
+  font: 700 16px/18px var(--spine);
+  font-stretch: 66%;
+  word-spacing: 0.08em;
+}
+/* and there is so little of one of these that its edge is most of what is seen */
+.piece:has(.over) {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--card) 46%, transparent);
+}
+.over::before,
+.tick::before,
+.end::before,
+.note span::before,
+.hour::before {
+  content: attr(data-t);
+  content: attr(data-t) / "";
+}
+.aside {
+  position: absolute;
+  left: calc(var(--t) * var(--u) + 18px);
+  bottom: 14px;
+  width: 8.5em;
+  font: 400 19px/1.25 var(--serif);
+}
+
+/* the board, with its own ruler */
+.ledge {
+  position: relative;
+  height: 40px;
+  background: var(--night);
+  border-top: 4px solid var(--timber);
+  color: var(--phos-dim);
+  font: 400 12px/1 var(--mono);
+}
+.tick,
+.end {
+  position: absolute;
+  left: calc(var(--x, 0) * var(--u));
+  top: 0;
+  height: 20px;
+  padding: 10px 0 0 6px;
+  border-left: 1px solid;
+  white-space: nowrap;
+}
+.end {
+  left: calc(var(--t) * var(--u));
+  color: var(--phos);
+  font-weight: 600;
+  transition: left 0.34s var(--ease);
+}
+.inside {
+  padding: 10px 7px 0 0;
+  border-width: 0 1px 0 0;
+  border-right-style: solid;
+  transform: translateX(-100%);
+}
+.unmeasured {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(var(--t) * var(--u));
+  background: repeating-linear-gradient(135deg, var(--phos-dim) 0 1px, var(--night) 1px 6px);
+}
+
+/* ---------- on its side ---------- */
+
+.lying {
+  --upright: 40px;
+  position: relative;
+  /* as many units as there is room for, and never more than a pixel to one */
+  container-type: inline-size;
+  border-bottom: 4px solid var(--timber);
+}
+.laid {
+  --pu: min(1px, calc((100cqw - var(--upright) - 8px) / 300));
+  position: relative;
+  display: block;
+  height: max(2px, calc(var(--t) * var(--pu)));
+  transition: height 0.34s var(--ease);
+  animation: arrive 0.34s var(--ease) both;
+}
+.note {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  height: 25px;
+  margin-right: calc(var(--upright) + 8px);
+  font: 660 14px/1.15 var(--spine);
+  font-stretch: 84%;
+  white-space: nowrap;
+}
+.note span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  unicode-bidi: plaintext;
+}
+.note span:last-child {
+  flex: none;
+  font: 400 12px/1.2 var(--mono);
+}
+.upright {
+  --pu: min(1px, calc((100cqw - var(--upright) - 8px) / 300));
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: var(--upright);
+  overflow: hidden;
+  background: var(--night);
+  border-left: 3px solid var(--timber);
+}
+.hatched {
+  background: repeating-linear-gradient(135deg, var(--phos-dim) 0 1px, var(--night) 1px 6px);
+}
+.hour {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(100% - (var(--t) - var(--at)) * var(--pu));
+  color: var(--phos-dim);
+  font: 400 11px/1 var(--mono);
+  border-top: 1px solid;
+}
+.hour::before {
+  position: absolute;
+  top: 4px;
+  left: 6px;
+}
+
+@keyframes arrive {
+  from {
+    transform: translateY(-26px);
+    opacity: 0;
+  }
+}

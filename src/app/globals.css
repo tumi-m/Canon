@@ -1,0 +1,263 @@
+@import "tailwindcss";
+
+/* ============================================================
+   CANON — design system
+   a canon is a shelf, seen straight on and drawn to scale.
+
+   type:  Anybody (what is printed on the pieces) / Newsreader (the
+          person) / IBM Plex Mono (the machine: rulers, switches)
+   avoid: gradients, gloss, rounded cards, a second meaning for red
+
+   Every colour in the product is a custom property declared here.
+   Components use the token, never a hex. Two kinds of them:
+
+   - what the light changes: --paper is the wall, --ink is what is
+     written on it. Both turn over in lamplight.
+   - what things are made of: --card is cream stock whatever the hour,
+     --night is the dark of the boards, --press is the ink printed on
+     cream. Text on --card is --press, never --ink.
+
+   Red cloth means "changed me". It is not a link, an error, a focus
+   ring or a selection.
+   Amber is lamplight, and means the room. Mint is the one that is
+   chosen, or out. Anything else that is pressed is a block of --ink
+   lettered in --on-ink.
+   ============================================================ */
+
+:root {
+  color-scheme: light dark;
+
+  /* the wall, and what is written on it */
+  --paper: #a9c3b0;
+  --paper-lit: #bdd2c0;
+  --paper-dim: #8dab97;
+  --ink: #14201b;
+  --ink-soft: #31443a;
+  --line: #4f695b;
+  --focus: #14201b;
+  /* what is lettered on a block of --ink */
+  --on-ink: #f1ead8;
+
+  /* stock and cloth */
+  --card: #f1ead8;
+  --card-worn: #e2d6ba;
+  --wrap: #c6a676;
+  --stone: #4d6759;
+  --night: #14201b;
+  --night-worn: #2a3b32;
+  /* bookcloth, not the dark: the two part company when the lamp comes on */
+  --black: #14201b;
+  --press: #14201b;
+  --press-soft: #3d4f45;
+  --red: #c2261b;
+  --red-deep: #a31b14;
+  --red-soft: #efc9bd;
+
+  /* under every board is the page, with what is said about what is on it: paper by day, and the part of the wall the lamp does not reach */
+  --page: #f1ead8;
+
+  /* the band, by what the piece did to you: changed me is --red */
+  --band-great: #fcf6e7;
+  --band-solid: #d3decb;
+
+  /* the lamp, which is the way into the room, and the machine. phosphor is only legible on --night */
+  --amber: #f0b04a;
+  --gilt: #f6cf86;
+  --lamp: #e8923a;
+  --timber: #8a5426;
+  --phos: #6fe8a9;
+  --phos-dim: #8bb79f;
+
+  /* the light over a shelf: only the lamp makes one */
+  --pool: none;
+
+  /* the two sign-in buttons wear their providers' colours, as both
+     providers' guidelines require: Apple black, Google white with its rule */
+  --apple: #000000;
+  --on-apple: #ffffff;
+  --google: #ffffff;
+  --on-google: #1f1f1f;
+  --google-line: #747775;
+
+  --spine: var(--font-anybody), "Arial Narrow", system-ui, sans-serif;
+  --serif: var(--font-newsreader), Georgia, serif;
+  --mono: var(--font-plex-mono), ui-monospace, monospace;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --grain-opacity: 0.05;
+
+  /* the one line every left edge hangs on. past 1840px the shelf stops growing */
+  --gut: max(56px, (100vw - 1728px) / 2);
+}
+@media (max-width: 1180px) {
+  :root {
+    --gut: 36px;
+  }
+}
+@media (max-width: 860px) {
+  :root {
+    --gut: 20px;
+  }
+}
+
+/* the same room at night: the wall goes bottle green, the lamp comes on
+   over the shelves, and what was cream is a little warmer for it */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #17271f;
+    --paper-lit: #22372c;
+    --paper-dim: #101c16;
+    --ink: #f0e4c6;
+    --ink-soft: #b9c2a8;
+    --line: #6d8574;
+    --focus: #6fe8a9;
+    --on-ink: #14201b;
+
+    --page: #101c16;
+    --card: #f3e4c3;
+    --card-worn: #dccba4;
+    --wrap: #b8925d;
+    --stone: #516c5b;
+    --night: #0b120e;
+    --night-worn: #1d2a23;
+    --black: #2b3f35;
+    --red: #c4271b;
+    --band-great: #fbeccb;
+    --band-solid: #c3cfb4;
+    --timber: #a5692f;
+
+    /* a lit wall is a lighter wall, not an orange one. thin enough that a word
+       under it reads as it did, and gone before any side of what it is painted on */
+    --lit: color-mix(in srgb, var(--phos-dim) 72%, var(--lamp));
+    --pool: radial-gradient(
+      closest-side,
+      color-mix(in srgb, var(--lit) 17%, transparent),
+      color-mix(in srgb, var(--lit) 11%, transparent) 40%,
+      color-mix(in srgb, var(--lit) 3.5%, transparent) 74%,
+      transparent
+    );
+  }
+}
+
+/* expose the tokens to Tailwind so `bg-paper` / `text-ink` resolve to them */
+@theme inline {
+  --color-paper: var(--paper);
+  --color-paper-lit: var(--paper-lit);
+  --color-paper-dim: var(--paper-dim);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-line: var(--line);
+  --color-red: var(--red);
+  --color-red-soft: var(--red-soft);
+  --color-phos: var(--phos);
+  --color-amber: var(--amber);
+  --color-card: var(--card);
+  --color-night: var(--night);
+  --color-press: var(--press);
+  --font-spine: var(--spine);
+  --font-serif: var(--serif);
+  --font-mono: var(--mono);
+}
+
+/* ============================================================
+   VENUES
+   The room itself is drawn by three.js, whose materials are painted
+   from each venue's palette in venues.ts. What is left here is the
+   css that sits on top of it: the dark behind the curtain while a
+   building is put up, and the colour its labels are set in.
+   ============================================================ */
+:root,
+[data-venue="den"] {
+  --room-void: radial-gradient(ellipse at 50% 55%, #2a2018 0%, #150f0b 60%, #0a0706 100%);
+}
+
+[data-venue="library"] {
+  --room-void: radial-gradient(ellipse at 50% 55%, #1d2320 0%, #0e1211 60%, #060908 100%);
+}
+
+[data-venue="vault"] {
+  --room-void: radial-gradient(ellipse at 50% 55%, #1b1f24 0%, #0d1013 60%, #050708 100%);
+}
+
+[data-venue="seedbank"] {
+  --room-void: radial-gradient(ellipse at 50% 55%, #1e2a33 0%, #0e161c 60%, #060b0e 100%);
+}
+
+[data-venue="cinema"] {
+  --room-void: radial-gradient(ellipse at 50% 55%, #17100f 0%, #0a0605 60%, #040202 100%);
+}
+
+html {
+  scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+/* boards run off both sides of the page; they may not make it scroll sideways */
+html,
+body {
+  overflow-x: clip;
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--serif);
+  font-size: 18px;
+  line-height: 1.5;
+  font-optical-sizing: auto;
+}
+
+::selection {
+  background: var(--phos);
+  color: var(--press);
+}
+
+/* film grain over everything — the one texture the design leans on */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 120;
+  opacity: var(--grain-opacity);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='0.6'/%3E%3C/svg%3E");
+}
+
+a {
+  color: inherit;
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+a:hover {
+  text-decoration-thickness: 3px;
+}
+
+button {
+  font-family: inherit;
+  cursor: pointer;
+  background: none;
+  border: none;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+/* anything standing on the dark boards is ringed in phosphor instead */
+[data-on="night"] {
+  --focus: var(--phos);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
