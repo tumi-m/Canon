@@ -569,12 +569,13 @@ function fabricOf(venue: Venue, scans: Scans, keep: <T extends { dispose(): void
     case "vault": {
       const steel = satin(keep);
       return {
-        floor: mirrors(cut("power-floated", p.floor, { relief: 0.35, rough: 0.52, extra: { ior: 1.75 } }), { floor: true }),
+        floor: mirrors(cut("power-floated", p.floor, { relief: 0.35, rough: 0.42, extra: { ior: 1.75 } }), { floor: true }),
         wall: cut("board-marked", p.wall, { relief: 2 }),
         ceiling: cut("poured-wall", p.ceiling, { relief: 1.4 }),
         timber: steel(p.timber),
         back: steel(dim(p.timber, 0.45), { rough: 0.6 }),
-        crate: cut("worn-timber", "#a08058", { relief: 1.2 }),
+        // nothing: the loose ones are in a steel trolley, and vault.ts stands it where a crate would be
+        crate: keep(passesLight(new THREE.MeshStandardMaterial({ visible: false, transparent: true, opacity: 0 }))),
       };
     }
     case "seedbank": {
@@ -1083,6 +1084,8 @@ export function buildStage(
   scene.add(glow);
 
   /* ---------- the air ---------- */
+  // a building older than flat panels hangs a screen of its own, in this one's place
+  fitted?.hangs?.(tv, screen, channelCount, glow);
   tv.updateMatrixWorld(true);
   const air: Air = buildAir({
     world,
@@ -1572,7 +1575,9 @@ export function buildStage(
     // its own smoothing is for that small scene too: at this size it left a grain down the side of anything seen edge on
     ao.updatePdMaterial({ depthPhi: 8, normalPhi: 3, lumaPhi: 10, radius: 9, radiusExponent: 1.5, rings: 3, samples: 16 });
     // only what is brighter than anything a lamp can light blooms: the lamps themselves
-    const bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.32, 0.7, 2.2);
+    // a tube's glow keeps close to it: spread as wide as a candle's, a strip in a hood fogged the shelf under it
+    const tight = venue.fixture === "strip";
+    const bloom = new UnrealBloomPass(new THREE.Vector2(w, h), tight ? 0.22 : 0.32, tight ? 0.25 : 0.7, 2.2);
     const output = new OutputPass();
     // the air goes after the occlusion, which would shade the beam, and before the bloom, which lights the embers
     for (const pass of [frame, ao, new AirPass(scene, camera), bloom, output]) composer.addPass(pass);
@@ -1666,7 +1671,7 @@ export function buildStage(
         glow.color.set("#9fd4ff");
         glow.intensity = GLOW;
         // film has no lines
-        air.setScreen(!set.projected);
+        air.setScreen(!set.projected && !fitted?.hangs);
       }
       screenMat.needsUpdate = true;
     },

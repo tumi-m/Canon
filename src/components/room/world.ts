@@ -275,6 +275,23 @@ export type Plan = {
   readonly start?: Partial<Pose>;
   /** how high the roof is, +y down like the rest, where it is higher than G.ceilY */
   readonly ceiling?: number;
+  /**
+   * What is built on to the walls. You cannot get close enough to walk into any
+   * of it, but a thing being pushed back against that wall would, and so would a
+   * picture being hung on it. What a wall is lined with from the floor up has a
+   * key that begins with `boxes`.
+   */
+  readonly fixed?: readonly (Standing & Pick<Thing, "label" | "height" | "from">)[];
+  /** the flat faces of walls that are not the four outside ones, each part of something in `standing` */
+  readonly walls?: readonly Wall[];
+};
+
+/** A flat upright face a picture could hang on: a place on it, the way it faces, and how far it runs either side of that place. */
+export type Wall = Stood & {
+  readonly half: number;
+  readonly low: number;
+  /** the thing it is a face of, if it is not one of the four outside walls */
+  readonly of?: string;
 };
 
 /** The parts of a lived-in room that are architecture rather than furniture. */
@@ -364,6 +381,8 @@ export type World = {
   readonly start: Pose;
   /** the roof, where this building's is not G.ceilY */
   readonly ceiling?: number;
+  /** the walls that are inside the four outside ones, where there are any */
+  readonly walls?: readonly Wall[];
   /** everything on the floor and what is built in, where it is now */
   readonly things: readonly Thing[];
   /** the ones of those you can move */
@@ -787,6 +806,7 @@ function asItCame(
     },
     start: { x: 0, z: G.spawnZ, yaw: 0, pitch: 0, ...plan.start },
     ...(plan.ceiling === undefined ? {} : { ceiling: plan.ceiling }),
+    ...(plan.walls === undefined ? {} : { walls: plan.walls }),
   };
 }
 
@@ -1228,6 +1248,7 @@ const KNOWN: Readonly<Record<string, Pick<Thing, "label" | "height" | "built" | 
   bust: { label: "the bust", height: 300 },
   // it stands behind the stool drawn up to it
   desk: { label: "the desk", height: 232, top: { high: 158, x: 0, z: -36, width: 396, depth: 188 } },
+  chair: { label: "the green chair", height: 194 },
   pallet: { label: "the pallet", height: 185 },
   "hand-truck": { label: "the hand truck", height: 254 },
   // bolted to the floor, the way seats in a picture house are
@@ -1245,6 +1266,10 @@ const KNOWN: Readonly<Record<string, Pick<Thing, "label" | "height" | "built" | 
   "rack-left": { label: "the rack", height: 512, built: true },
   "rack-front": { label: "the rack", height: 512, built: true },
   "rack-back": { label: "the rack", height: 512, built: true },
+  "wall-left": { label: "the wall", height: UP, built: true },
+  "wall-right": { label: "the wall", height: UP, built: true },
+  "round-door": { label: "the round door", height: 494, built: true },
+  block: { label: "a wall of boxes", height: 580, built: true },
 };
 
 /**
@@ -1305,6 +1330,7 @@ function thingsIn(came: AsItCame, standing: readonly Standing[], plan: Plan): Th
   if (came.home?.furniture.some((f) => f.key === "reading-table")) {
     BOOKS.forEach((at, i) => things.push({ ...at, key: `books-${i}`, label: "a wall of books", height: UP, built: true, carries: [], boxes: [] }));
   }
+  for (const one of plan.fixed ?? []) things.push({ ...one, built: true, carries: [], boxes: [] });
   return things;
 }
 
@@ -1389,7 +1415,8 @@ function withMoved(world: World, key: string, to: Stood): World {
     },
   };
 }
-const isBooks = (thing: Thing) => thing.key.startsWith("books-");
+/** what a wall is lined with: books in one building, deposit boxes in another */
+const isBooks = (thing: Thing) => /^(books|boxes)-/.test(thing.key);
 const canMove = (thing: Thing): thing is Movable => !thing.built;
 
 /* ---------- whether it can stand there ---------- */
@@ -1521,7 +1548,7 @@ function hidden(world: World, face: Face & { readonly key: string }, from: Point
     if (thing.flat || thing.height <= Math.min(middle, EYES) || thing.key === face.key || thing.carries.includes(face.key)) continue;
     const far = Math.hypot(thing.width, thing.depth) / 2;
     if (thing.x + far < x0 || thing.x - far > x1 || thing.z + far < z0 || thing.z - far > z1) continue;
-    // not the books on the walls: the shelves you came for are let into them
+    // not the books on the walls, or the boxes: the shelves you came for are let into them
     if (isBooks(thing)) continue;
     const [you, centre, edge] = [into(thing, from.x, from.z), into(thing, face.fx, face.fz), into(thing, end.x, end.z)];
     for (const across of [0, -0.8, -0.4, 0.4, 0.8]) {
@@ -1574,9 +1601,6 @@ function whyItCannot(world: World, key: string, to: Stood, you?: Point): string 
 
 /* ---------- the walls ---------- */
 
-/** A flat upright face a picture could hang on: a place on it, the way it faces, and how far it runs either side of that place. */
-type Wall = Stood & { readonly half: number; readonly low: number; readonly breast?: true };
-
 const MIDDLE = (G.frontZ + G.backZ) / 2;
 /** no lower than this off the floor, which clears a chair rail and what stands under it */
 const LOW = 165;
@@ -1586,9 +1610,12 @@ const WALLED: readonly Wall[] = [
   { x: 0, z: G.backZ, rot: 0, half: G.roomX, low: LOW },
   { x: 0, z: G.frontZ, rot: 180, half: G.roomX, low: LOW },
 ];
-/** the four walls, and the chimney breast over the mantel */
-const wallsOf = ({ hearth }: World): readonly Wall[] =>
-  hearth ? [{ x: hearth.fx, z: hearth.fz, rot: hearth.rot, half: hearth.width / 2 + 30, low: 235, breast: true }, ...WALLED] : WALLED;
+/** the four walls, any there are inside those, and the chimney breast over the mantel */
+const wallsOf = ({ hearth, walls = [] }: World): readonly Wall[] => [
+  ...(hearth ? [{ x: hearth.fx, z: hearth.fz, rot: hearth.rot, half: hearth.width / 2 + 30, low: 235, of: "fireplace" }] : []),
+  ...walls,
+  ...WALLED,
+];
 
 /**
  * The nearest place for it with its back to a wall, turned to face the room, if
@@ -1599,12 +1626,16 @@ export function sidle(world: World, key: string, to: Stood): Stood {
   const thing = world.movable.find((m) => m.key === key);
   if (!thing || !somewhere(to)) return to;
   let best: { gap: number; at: Stood } | null = null;
-  for (const wall of thing.flat ? [] : WALLED) {
+  for (const wall of thing.flat ? [] : [...(world.walls ?? []), ...WALLED]) {
     const { x: along, z: out } = into(wall, to.x, to.z);
+    // one inside the room has a far side and two ends, and is only a wall to what is in front of it
+    if (wall.of && (out < 0 || Math.abs(along) > wall.half)) continue;
     // where the wall is lined with books, it is the books it goes up against
     const lined = world.things.reduce((most, t) => {
       if (!isBooks(t) || t.rot !== wall.rot) return most;
-      return Math.abs(into(wall, t.x, t.z).x - along) < (t.width + thing.width) / 2 ? Math.max(most, t.depth) : most;
+      const on = into(wall, t.x, t.z);
+      // on this wall, and not on another that faces the same way
+      return Math.abs(on.z - t.depth / 2) < 20 && Math.abs(on.x - along) < (t.width + thing.width) / 2 ? Math.max(most, t.depth) : most;
     }, 0);
     const gap = out - lined - thing.depth / 2;
     if (gap <= 60 && (!best || gap < best.gap)) best = { gap, at: { ...outOf(wall, along, lined + thing.depth / 2 + 2), rot: wall.rot } };
@@ -1710,7 +1741,7 @@ function wontHang(world: World, piece: Locus): string | null {
     const door = world.home?.door ?? DOOR;
     if (Math.abs(piece.x - door.x) < (door.width + mine.width) / 2 + 36 && mine.from < door.height + 60) return "the door is there";
   }
-  const other = world.things.find((t) => !t.flat && !(wall.breast && t.key === "fireplace") && level(mine, t) && overlaps(mine, t));
+  const other = world.things.find((t) => !t.flat && t.key !== wall.of && level(mine, t) && overlaps(mine, t));
   return other ? there(other.label) : null;
 }
 

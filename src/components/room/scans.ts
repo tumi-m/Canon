@@ -36,8 +36,6 @@ export type ModelName =
   | "basket"
   | "steel-desk"
   | "steel-stool"
-  | "security-camera"
-  | "extinguisher"
   | "wall-clock"
   | "carton"
   | "hand-truck"
@@ -114,7 +112,7 @@ export function wantedFor(venue: VenueId): Wanted {
       };
     case "vault":
       return {
-        models: ["steel-desk", "steel-stool", "security-camera", "extinguisher", "wall-clock"],
+        models: ["steel-desk", "steel-stool", "projector", "wall-clock", "hand-truck", "reading-chair"],
         surfaces: ["power-floated", "board-marked", "poured-wall", "worn-timber", "linen"],
         night: false,
       };

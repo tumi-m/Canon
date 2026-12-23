@@ -617,21 +617,31 @@ describe("the vault", () => {
     return nx === x && nz === z;
   };
 
-  it("stands its desk in nothing else, however much there is to shelve", () => {
+  it("stands its desk and its walls in nothing else, however much there is to shelve", () => {
     for (const n of [1, 5, 10, 40]) {
       const canon = ([3, 2, 1] as const).flatMap((w) => Array.from({ length: n }, () => entry(w)));
       const { boxes } = build([...canon, ...Array.from({ length: n }, () => entry(3, true))]);
+      // two things are meant to meet: the round door hangs on the wall, and the canon's own case is let into its block
+      const [wall, , door, block] = boxes.slice(-venue.standing!.length);
+      const own = new Set([wall, door]);
       for (const desk of boxes.slice(-venue.standing!.length)) {
         for (const box of boxes) {
-          if (box === desk) continue;
+          if (box === desk || (own.has(box) && own.has(desk))) continue;
+          if ((desk === block || box === block) && (desk === boxes[0] || box === boxes[0])) continue;
           expect(desk.x0 < box.x1 && desk.x1 > box.x0 && desk.z0 < box.z1 && desk.z1 > box.z0, `in ${JSON.stringify(box)} with ${n}`).toBe(false);
         }
       }
     }
   });
 
-  it("leaves a clear walk from the door to the bookcase", () => {
-    for (let z = G.spawnZ; z > world.bounds.zMin; z -= 40) expect(stands(0, z), `pushed aside at z=${z}`).toBe(true);
+  it("leaves a clear walk from where you come in, through the round door, to the case in the middle", () => {
+    const { start } = world;
+    for (let z = start.z; z > viewpointFor(world.units[0]!, world).z; z -= 40) expect(stands(start.x, z), `pushed aside at z=${z}`).toBe(true);
+  });
+
+  it("lets nobody through the wall between its two rooms but by the hole in it", () => {
+    const { bounds } = world;
+    for (let x = bounds.xMin; x <= bounds.xMax; x += 10) if (Math.abs(x) > 40) expect(stands(x, -155), `through the concrete at x=${x}`).toBe(false);
   });
 
   it("can walk you to every shelf, the crate, the set, the capsule and the board", () => {
@@ -879,6 +889,7 @@ describe("what can be moved", () => {
       "the crate", "the armchair", "the sofa", "the coffee table", "the lamp table", "the tall clock", "the wireless and its table", "the plant", "the plant", "the capsule", "the rug", "the rug", "the rug",
     ]);
     expect(called("library")).toEqual(["the armchair", "the reading table", "the globe", "the lectern", "the tall clock", "the carved chair", "the bust", "the capsule", "the rug"]);
+    expect(called("vault")).toEqual(["the trolley", "the desk", "the green chair", "the hand truck", "the capsule"]);
     for (const v of VENUES) {
       const { movable, units, hearth } = venueWorld(v.id, canonOf(16));
       const keys = movable.map((m) => m.key);
@@ -1205,6 +1216,24 @@ describe("pointing at somewhere to put a piece", () => {
       for (let z = -1500; z < 700; z += 50) for (const side of [-1, 1]) if (put(world, [side * G.roomX, 60, z], [-side, 0, 0], from).ok) hung++;
       expect(hung, v.id).toBeGreaterThan(0);
     }
+  });
+
+  it("knows a wall in the middle of a building for a wall, and a wall of boxes for boxes", () => {
+    const vault = venueWorld("vault", canon);
+    const [out, inside] = [{ x: 200, y: 0, z: 420 }, { x: 0, y: 0, z: -330 }];
+    // in the first room, on the wall with the round door in it
+    expect(placed(vault, [620, 60, -100], [0, 0, 1], out)).toEqual({ x: 620, y: -60, z: -96, rot: 0, mount: "wall" });
+    // the other side of the same wall is boxes, and so is all of the strongroom
+    expect(refused(vault, [620, 60, -250], [0, 0, -1], inside)).toBe("there is no hanging it on a wall of boxes");
+    expect(refused(vault, [1046, 60, -1300], [-1, 0, 0], inside)).toBe("there is a wall of boxes there");
+    expect(refused(vault, [-600, 0, 756], [0, 0, -1], out)).toBe("the key cupboard is there");
+    // a thing is pushed back against the wall from the front of it, and not through it from behind
+    const chair = thingIn(vault, "chair");
+    expect(sidle(vault, "chair", { x: 700, z: -100 + chair.depth / 2 + 40, rot: 30 })).toEqual({ x: 700, z: -100 + chair.depth / 2 + 2, rot: 0 });
+    const behind = { x: 500, z: -330, rot: 30 };
+    expect(sidle(vault, "chair", behind)).toBe(behind);
+    // and against the boxes, not into them
+    expect(sidle(vault, "chair", { x: 940, z: -1200, rot: 0 })).toEqual({ x: 1050 - 48 - chair.depth / 2 - 2, z: -1200, rot: -90 });
   });
 });
 

@@ -54,8 +54,6 @@ const MODELS = {
   basket: { from: "wicker_basket_01", tris: 9000, size: 512 },
   "steel-desk": { from: "metal_office_desk", tris: 6400, size: 1024 },
   "steel-stool": { from: "metal_stool_02", tris: 4600, size: 512 },
-  "security-camera": { from: "security_camera_01", tris: 3600, size: 512 },
-  extinguisher: { from: "korean_fire_extinguisher_01", tris: 6500, size: 1024 },
   "wall-clock": { from: "wall_clock", size: 512, parts: /hand$/, drop: /glass/ },
   bust: { from: "marble_bust_01", tris: 7000, size: 1024 },
   "reading-chair": { from: "GreenChair_01", size: 1024 },

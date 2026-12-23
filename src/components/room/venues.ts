@@ -169,18 +169,70 @@ export const VENUES: readonly Venue[] = [
     shelves: ["sealed", "held", "deposited", "loose"],
     noun: "vault",
     palette: {
-      floor: "#73736f", wall: "#a6a39d", ceiling: "#a6a39d", timber: "#b4b8ba",
-      rugA: "#2c3136", rugB: "#33383d", light: "#f3f7ff", ambient: 0.42,
+      floor: "#4d4f4b", wall: "#a6a39d", ceiling: "#96938d", timber: "#b4b8ba",
+      rugA: "#2c3136", rugB: "#33383d", light: "#edf6f4", ambient: 0.42,
     },
     fixture: "strip",
-    exposure: 1.4,
+    exposure: 1.5,
     rug: false,
     floor: "stone",
     furnished: false,
     standing: [
+      // the wall between the two rooms, either side of the hole in it, and the door that shuts it standing open
+      { key: "wall-left", x: -600, z: -160, rot: 0, width: 900, depth: 120 },
+      { key: "wall-right", x: 600, z: -160, rot: 0, width: 900, depth: 120 },
+      { key: "round-door", x: -462, z: 200, rot: 62, width: 504, depth: 150 },
+      // the block of boxes the canon's own case is let into
+      { key: "block", x: 0, z: -1008, rot: 0, width: 946, depth: 294 },
       // a steel desk and the stool drawn up to it
-      { key: "desk", x: 425, z: -318, rot: 0, width: 398, depth: 262 },
+      { key: "desk", x: 426, z: -452, rot: 0, width: 398, depth: 262 },
+      // somewhere to wait while they fetch your box, and what the boxes are fetched on
+      { key: "chair", x: 610, z: 17, rot: -16, width: 122, depth: 122 },
+      { key: "hand-truck", x: 850, z: -344, rot: 203, width: 108, depth: 126 },
     ],
+    /* Two rooms. You are let in to the first; through a round hole in the wall
+       is the strongroom, with the canon's own case in the middle of it where
+       you see it from outside, and the others let into the walls of boxes. */
+    plan: {
+      ceiling: -380,
+      spots: {
+        changed: { x: 0, z: -950, maxWidth: 780 },
+        played: { z: -746, maxWidth: 700 },
+        good: { z: -746, maxWidth: 690 },
+        // on a trolley, with the rail you push it by at one end
+        odds: { x: -430, z: -470, rot: 24, maxWidth: 440, casing: { label: "the trolley", wider: 82, depth: 108 } },
+      },
+      set: { x: G.roomX - 90, z: 296 },
+      capsule: { fx: -756, fz: G.backZ + 184, rot: 16 },
+      board: { fz: 610 },
+      start: { x: -34, z: 640, yaw: 0, pitch: 1 },
+      // in the first room, either side of the round door
+      walls: [
+        { x: -715, z: -100, rot: 0, half: 335, low: 165, of: "wall-left" },
+        { x: 685, z: -100, rot: 0, half: 365, low: 165, of: "wall-right" },
+      ],
+      fixed: [
+        // deposit boxes: three walls of the strongroom and both sides of the way out of it, and the old ones by the door
+        { key: "boxes-left", label: "a wall of boxes", x: -G.roomX + 24, z: -874, rot: 90, width: 1300, depth: 48, height: 580 },
+        { key: "boxes-right", label: "a wall of boxes", x: G.roomX - 24, z: -874, rot: -90, width: 1300, depth: 48, height: 580 },
+        { key: "boxes-back", label: "a wall of boxes", x: 0, z: G.backZ + 24, rot: 0, width: 2020, depth: 48, height: 580 },
+        { key: "boxes-by-left", label: "a wall of boxes", x: -643, z: -234, rot: 180, width: 694, depth: 48, height: 580 },
+        { key: "boxes-by-right", label: "a wall of boxes", x: 643, z: -234, rot: 180, width: 694, depth: 48, height: 580 },
+        { key: "boxes-front", label: "a wall of boxes", x: 650, z: G.frontZ - 24, rot: 180, width: 566, depth: 48, height: 580 },
+        { key: "keys", label: "the key cupboard", x: -681, z: G.frontZ - 10, rot: 180, width: 480, depth: 20, from: 200, height: 384 },
+        { key: "lamp-left", label: "the lamp", x: -204, z: G.frontZ - 22, rot: 180, width: 58, depth: 44, from: 360, height: 670 },
+        { key: "lamp-right", label: "the lamp", x: 204, z: G.frontZ - 22, rot: 180, width: 58, depth: 44, from: 360, height: 670 },
+        { key: "lamp-board", label: "the light over the noticeboard", x: -G.roomX + 26, z: 610, rot: 90, width: 140, depth: 52, from: 440, height: 476 },
+        { key: "extinguisher", label: "the fire extinguisher", x: G.roomX - 20, z: 708, rot: -90, width: 46, depth: 40, from: 90, height: 206 },
+        { key: "projector", label: "the projector", x: -G.roomX + 42, z: 420, rot: 90, width: 88, depth: 84, from: 480, height: 612 },
+        // where what runs along under the ceiling goes through a wall, and where some of it comes down one
+        { key: "duct", label: "the duct", x: -735, z: -88, rot: 0, width: 96, depth: 24, from: 560, height: 670 },
+        { key: "duct-front", label: "the duct", x: -735, z: G.frontZ - 12, rot: 180, width: 96, depth: 24, from: 560, height: 670 },
+        { key: "pipes", label: "the pipes", x: 790, z: -88, rot: 0, width: 210, depth: 24, from: 586, height: 670 },
+        { key: "conduit", label: "a pipe", x: G.roomX - 9, z: -52, rot: -90, width: 40, depth: 18, from: 86, height: 630 },
+        { key: "conduit-front", label: "a pipe", x: G.roomX - 9, z: 650, rot: -90, width: 40, depth: 18, from: 280, height: 630 },
+      ],
+    },
   },
   {
     id: "seedbank",
