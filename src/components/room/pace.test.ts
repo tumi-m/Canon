@@ -63,6 +63,23 @@ describe("the room's pace", () => {
     expect(pace.picture.dpr).toBeLessThanOrEqual(1.7);
   });
 
+  it("draws more than an ordinary screen has only on a machine with time to spare", () => {
+    const quick = createPace({ sharpest: 1, software: false, quality: 2, spare: 1.5 });
+    expect(quick.picture.dpr).toBe(1);
+    expect(run(quick, 60, () => 1 / 60)).toEqual([{ quality: 2, dpr: 1.5 }]);
+    // a screen as dense as that already is left alone
+    const dense = createPace({ sharpest: 2, software: false, quality: 2, spare: 1.5 });
+    expect(run(dense, 60, () => 1 / 60)).toEqual([]);
+  });
+
+  it("gives the extra back before anything else, and does not keep asking for it", () => {
+    const pace = createPace({ sharpest: 1, software: false, quality: 2, spare: 1.5 });
+    const changes = run(pace, 120, ({ dpr }) => (dpr > 1 ? 1 / 40 : 1 / 60));
+    expect(changes.every(({ quality }) => quality === 2)).toBe(true);
+    expect(changes.length).toBeLessThanOrEqual(6);
+    expect(pace.picture).toEqual({ quality: 2, dpr: 1 });
+  });
+
   it("does not take a hitch for a slow machine", () => {
     const pace = createPace({ sharpest: 2, software: false, quality: 2 });
     let n = 0;

@@ -9,7 +9,7 @@ import { isDraft } from "@/lib/drafts";
 import type { Entry } from "@/lib/schema";
 import { draw as spineOf } from "@/lib/spine";
 import { channelsFrom, MISSING, posterForEntry, thumbnailForEntry } from "@/lib/youtube";
-import { G, GAP, hash, lensFor, lying, LYING, PILED, reach, SET, signOf, type Accepts, type Unit, type World } from "./world";
+import { G, GAP, hash, HUNG, lensFor, lying, LYING, PILED, reach, SET, signOf, type Accepts, type Unit, type World } from "./world";
 import type { Palette, Venue } from "./venues";
 import {
   boardTexture,
@@ -22,6 +22,7 @@ import {
   plaqueTexture,
   rugTexture,
   screenTexture,
+  slideTexture,
   stillTexture,
   wallpaperTexture,
 } from "./textures";
@@ -33,7 +34,7 @@ import { axminster, coveLight } from "./cinema";
 import { AIR, buildAir, type Air } from "./atmosphere";
 import type { Quality } from "./pace";
 import { coneLamp, createRoomLight, EXPAND, EYE, flatBounce, type RoomLight } from "./light";
-import { finished, newBatch, put, rod, sheet, slab, turned, weld } from "./joinery";
+import { finished, newBatch, PAINTED, put, rod, sheet, slab, turned, weld } from "./joinery";
 import { METRE, NO_SCANS, type Scans } from "./scans";
 import { onStand, onWall, type Bench, type Piece } from "./placed";
 import { createArms } from "./carry";
@@ -279,8 +280,6 @@ const DRAWN = 0.075 * METRE;
 const STOP = 1.6;
 /** How far past its edges the shadow it throws on them goes. */
 const SHADE = 34;
-/** Drawn in the picture and nowhere else: not when it is asked how far away things are, or what they reflect. */
-const PAINTED = 2;
 
 type Shade = THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
 
@@ -543,6 +542,9 @@ async function drawn(gl: WebGL2RenderingContext) {
 
 /** The set's own light, in candela at this room's scale. */
 const GLOW = 420_000;
+/** The same for a slide thrown on a white screen, and how bright the slide itself is. */
+const SLIDE_GLOW = 230_000;
+const SLIDE = 1.15;
 
 /** What each building is cut from: photographed, and stained to the palette. */
 function fabricOf(venue: Venue, scans: Scans, keep: <T extends { dispose(): void }>(thing: T) => T) {
@@ -551,6 +553,8 @@ function fabricOf(venue: Venue, scans: Scans, keep: <T extends { dispose(): void
   const cut = (name: Make[1], colour: string, rest: Omit<Make[2], "colour"> = {}) => keep(finished(scans, name, { colour, ...rest }));
   /** the same stuff out of the light: the back of a bookcase */
   const dim = (colour: string, by: number) => `#${new THREE.Color(colour).multiplyScalar(by).getHexString()}`;
+  /** nothing: for a building that makes its own shelves, and stands them where these would be */
+  const gone = keep(passesLight(new THREE.MeshStandardMaterial({ visible: false, transparent: true, opacity: 0 })));
   switch (venue.id) {
     case "library":
       return {
@@ -574,7 +578,6 @@ function fabricOf(venue: Venue, scans: Scans, keep: <T extends { dispose(): void
       };
     }
     case "seedbank": {
-      const gone = keep(passesLight(new THREE.MeshStandardMaterial({ visible: false, transparent: true, opacity: 0 })));
       // where the rock is frosted and where the floor is dirty is in the vertex colours seedbank.ts gives them
       return {
         floor: cut("frosted-floor", p.floor, { rough: 0.7, extra: { vertexColors: true } }),
@@ -589,13 +592,21 @@ function fabricOf(venue: Venue, scans: Scans, keep: <T extends { dispose(): void
     }
     case "cinema":
       return {
-        floor: cut("carpet", p.floor, { pattern: keep(axminster(p)), relief: 1.4, extra: { specularIntensity: 0.3 } }),
-        // cloth has next to no gloss: any more and oxblood goes pink by a lamp
+        // how it is worn, and what stands on it, is in the vertex colours cinema.ts gives it
+        floor: cut("carpet", p.floor, {
+          pattern: keep(axminster(p)),
+          relief: 0.9,
+          // pile: soft where the light comes across it, and no shine at all
+          extra: { specularIntensity: 0.1, sheen: 0.55, sheenRoughness: 0.75, sheenColor: new THREE.Color("#54483a"), vertexColors: true },
+        }),
+        // cloth has next to no gloss: any more and it goes pale by a lamp
         wall: cut("jacquard", p.wall, { relief: 1.4, rough: 1.3, extra: { specularIntensity: 0.12 } }),
         ceiling: cut("plaster", p.ceiling, { extra: coveLight(p, keep) }),
-        timber: cut("mahogany", p.timber, { rough: 1.35, relief: 0.6, extra: { specularIntensity: 0.55 } }),
-        back: cut("mahogany", dim(p.timber, 0.5), { rough: 2 }),
-        crate: cut("mahogany", p.timber, { rough: 2 }),
+        timber: cut("oak", p.timber, { rough: 1, relief: 0.6, scale: 0.7, extra: { specularIntensity: 0.55 } }),
+        // its shelves are lit cases with brass round them, and cinema.ts makes those
+        cases: gone,
+        back: gone,
+        crate: gone,
       };
     default: {
       const paper = wallpaperTexture(p.wall);
@@ -680,7 +691,8 @@ export function buildStage(
   const light = keep(createRoomLight(renderer, bounce ?? flatBounce(new THREE.Color(p.light), new THREE.Color(p.floor), p.ambient * 5)));
 
   /* ---------- what the building is made of ---------- */
-  const { floor: floorMat, wall: wallMat, ceiling: ceilMat, timber: timberMat, back: backMat, crate: crateMat } = fabricOf(venue, scans, keep);
+  const fabric = fabricOf(venue, scans, keep);
+  const { floor: floorMat, wall: wallMat, ceiling: ceilMat, timber: timberMat, back: backMat, crate: crateMat } = fabric;
   const metal = keep(new THREE.MeshStandardMaterial({ color: venue.id === "cinema" ? "#c2a669" : world.home ? "#c1924c" : "#8d9298", roughness: 0.3, metalness: 1 }));
   const black = keep(new THREE.MeshStandardMaterial({ color: "#101112", roughness: 0.42 }));
 
@@ -858,7 +870,8 @@ export function buildStage(
   /** the name board that stands up out of the crate, where there is one */
   let inCrate: THREE.Mesh | null = null;
   for (const unit of world.units) {
-    const group = fitted?.shelved && unit.furniture === "shelf" ? new THREE.Group() : buildUnit(unit, { timber: timberMat, back: backMat, crate: crateMat, metal });
+    const cased = ("cases" in fabric && fabric.cases) || null;
+    const group = fitted?.shelved && unit.furniture === "shelf" ? new THREE.Group() : buildUnit(unit, { timber: cased ?? timberMat, back: backMat, crate: crateMat, metal: cased ?? metal });
     group.position.set(unit.fx, up(unit.fy), unit.fz);
     group.rotation.y = (unit.rot * Math.PI) / 180;
     group.rotation.x = up(unit.tilt * Math.PI) / 180;
@@ -981,64 +994,92 @@ export function buildStage(
 
   /* ---------- the set ----------
      A flat panel on two feet, on a long low cabinet, at the height you would
-     sit and watch it. */
+     sit and watch it. Or, where there is a projector, the light it throws: a
+     slide while nobody is watching, on a white screen the building hangs. */
+  const { set } = world;
+  const { width: wide, height: high, foot } = set.picture;
   const channelCount = channelsFrom(entries).length;
   const standby = keep(
-    screenTexture(
-      channelCount
-        ? [
-            { text: "the set", size: 64, colour: "#7fa892", font: "spine" },
-            { text: `${channelCount} channels of ${entries.length ? "this canon" : "nothing"}`, size: 24, colour: "#56705f", gap: 14 },
-            { text: "press T to watch", size: 24, colour: "#9fd4b8", gap: 26 },
-          ]
-        : [
-            { text: "no signal", size: 64, colour: "#56705f", font: "spine" },
-            { text: "nothing on this canon plays on a screen", size: 24, colour: "#3e5246", gap: 14 },
-          ],
-      false,
-    ),
+    set.projected
+      ? slideTexture(
+          channelCount
+            ? [
+                { text: "take a seat", size: 118, colour: "#1f0d08", font: "spine" },
+                { text: `${channelCount} channels of this canon`, size: 34, colour: "#26160e", gap: 6 },
+                { text: "press T to watch", size: 34, colour: "#26160e", gap: 30 },
+              ]
+            : [
+                { text: "no picture", size: 112, colour: "#1f0d08", font: "spine" },
+                { text: "nothing on this canon plays on a screen", size: 32, colour: "#26160e", gap: 14 },
+              ],
+        )
+      : screenTexture(
+          channelCount
+            ? [
+                { text: "the set", size: 64, colour: "#7fa892", font: "spine" },
+                { text: `${channelCount} channels of ${entries.length ? "this canon" : "nothing"}`, size: 24, colour: "#56705f", gap: 14 },
+                { text: "press T to watch", size: 24, colour: "#9fd4b8", gap: 26 },
+              ]
+            : [
+                { text: "no signal", size: 64, colour: "#56705f", font: "spine" },
+                { text: "nothing on this canon plays on a screen", size: 24, colour: "#3e5246", gap: 14 },
+              ],
+          false,
+        ),
   );
-  // the picture is light, not paint — behind glass that gives a little of the room back
-  const screenMat = keep(lightSource("#ffffff", 1.15, { emissiveMap: standby, roughness: 0.12 }));
+  // the picture is light, not paint — behind glass that gives a little of the room back, or on matte white cloth
+  const screenMat = keep(
+    set.projected
+      ? lightSource("#ffffff", SLIDE, { emissiveMap: standby, color: "#26241f", roughness: 1 })
+      : lightSource("#ffffff", 1.15, { emissiveMap: standby, roughness: 0.12 }),
+  );
   // lit by tubes, it shows you tubes, as much as a set lets anything show
   if (venue.fixture === "strip") mirrors(screenMat, { dull: 0.4 });
-  const { set } = world;
   const tv = new THREE.Group();
-  tv.add(put(slab(SET.width + 14, SET.height + 14, 13, { ease: 3 }), black));
-  const screen = new THREE.Mesh(new THREE.PlaneGeometry(SET.width, SET.height), screenMat);
-  screen.position.z = 6.8;
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(wide, high), screenMat);
   tv.add(screen);
-  for (const s of [-1, 1]) {
-    tv.add(put(slab(9, SET.foot + 4, 9, { ease: 2 }), black, s * SET.width * 0.36, -SET.height / 2 - SET.foot / 2 - 5, 0));
-    tv.add(put(slab(9, 4, 78, { ease: 1.6 }), black, s * SET.width * 0.36, -SET.height / 2 - SET.foot + 1, 0));
-  }
-  // the standby light: the one sign a switched-off set is plugged in
-  const led = new THREE.Mesh(new THREE.SphereGeometry(1.8, 10, 8), keep(lightSource("#ff3b2a", 6)));
-  led.position.set(SET.width / 2 - 16, -SET.height / 2 - 3, 7);
-  tv.add(led);
-  weld(tv);
-  const TV_Y = up(G.floorY) + SET.sideboard + SET.foot + SET.height / 2;
+  const TV_Y = up(G.floorY) + foot + high / 2;
   /** out from the wall the set stands against */
   const facing = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), (set.rot * Math.PI) / 180);
-  tv.position.set(set.x, TV_Y, set.z).addScaledVector(facing, 8);
+  tv.position.set(set.x, TV_Y, set.z).addScaledVector(facing, set.projected ? HUNG - set.depth / 2 : 8);
   tv.rotation.y = (set.rot * Math.PI) / 180;
   tv.userData["hit"] = {
-    kind: "tv", key: "__tv", entry: null, label: "the television", shelf: world.screen.label,
+    kind: "tv", key: "__tv", entry: null, label: set.projected ? "the screen" : "the television", shelf: world.screen.label,
   } satisfies Hit;
   scene.add(tv);
   targets.push(tv);
 
-  // and what it stands on
-  const cabinet =
-    scans.model("cabinet", [1.45, SET.sideboard / (0.68 * METRE), 1.6]) ??
-    new THREE.Group().add(put(slab(set.length, SET.sideboard - 24, set.depth - 14, { ease: 3 }), timberMat, 0, SET.sideboard / 2 + 12, 0));
-  cabinet.position.set(set.x, up(G.floorY), set.z).addScaledVector(facing, -6);
-  cabinet.rotation.y = (set.rot * Math.PI) / 180;
-  scene.add(cabinet);
+  if (!set.projected) {
+    screen.position.z = 6.8;
+    tv.add(put(slab(wide + 14, high + 14, 13, { ease: 3 }), black));
+    for (const s of [-1, 1]) {
+      tv.add(put(slab(9, SET.foot + 4, 9, { ease: 2 }), black, s * wide * 0.36, -high / 2 - SET.foot / 2 - 5, 0));
+      tv.add(put(slab(9, 4, 78, { ease: 1.6 }), black, s * wide * 0.36, -high / 2 - SET.foot + 1, 0));
+    }
+    // the standby light: the one sign a switched-off set is plugged in
+    const led = new THREE.Mesh(new THREE.SphereGeometry(1.8, 10, 8), keep(lightSource("#ff3b2a", 6)));
+    led.position.set(wide / 2 - 16, -high / 2 - 3, 7);
+    tv.add(led);
+    weld(tv);
 
-  // the screen is its own light source, the way a television actually is
+    // and what it stands on
+    const cabinet =
+      scans.model("cabinet", [1.45, SET.sideboard / (0.68 * METRE), 1.6]) ??
+      new THREE.Group().add(put(slab(set.length, SET.sideboard - 24, set.depth - 14, { ease: 3 }), timberMat, 0, SET.sideboard / 2 + 12, 0));
+    cabinet.position.set(set.x, up(G.floorY), set.z).addScaledVector(facing, -6);
+    cabinet.rotation.y = (set.rot * Math.PI) / 180;
+    scene.add(cabinet);
+  }
+
+  // the screen is its own light source, the way a television actually is; one with a slide on it is never quite dark
   const glow = new THREE.PointLight(new THREE.Color("#9fd4ff"), 0, 3000, 2);
-  glow.position.set(set.x, TV_Y, set.z).addScaledVector(facing, 150);
+  glow.position.set(set.x, TV_Y, set.z).addScaledVector(facing, set.projected ? 330 : 150);
+  const slideGlow = () => {
+    // an arc behind clear film: whiter than any lamp in the house
+    glow.color.set("#fbf1e2");
+    glow.intensity = SLIDE_GLOW;
+  };
+  if (set.projected) slideGlow();
   scene.add(glow);
 
   /* ---------- the air ---------- */
@@ -1053,9 +1094,10 @@ export function buildStage(
       // a hair in front of the glass
       position: screen.localToWorld(new THREE.Vector3(0, 0, 0.6)),
       quaternion: screen.getWorldQuaternion(new THREE.Quaternion()),
-      width: SET.width,
-      height: SET.height,
+      width: wide,
+      height: high,
     },
+    beam: fitted?.beam ?? null,
     still,
   });
   const glass = homeParts?.glass ?? fitted?.glass;
@@ -1115,9 +1157,10 @@ export function buildStage(
   const label = put(new THREE.PlaneGeometry(118, 74), keep(new THREE.MeshStandardMaterial({ map: keep(plaqueTexture()), roughness: 0.8, side: THREE.DoubleSide })), 78, 38, 106);
   label.rotation.x = -0.2;
   const wax = put(
-    turned([[0, 0], [15, 0], [16.5, 2.4], [14, 4.6], [11, 3.6], [0, 3.2]], 26),
+    // on the corner, clear of what the card says
+    turned([[0, 0], [10.4, 0], [11.4, 1.8], [9.7, 3.4], [7.6, 2.6], [0, 2.3]], 26),
     keep(new THREE.MeshPhysicalMaterial({ color: "#2c5644", roughness: 0.35, clearcoat: 0.8, clearcoatRoughness: 0.25 })),
-    114, 16, 111,
+    128, 11.6, 111.8,
   );
   wax.rotation.x = Math.PI / 2 - 0.2;
   wax.scale.set(1, 1, 0.94);
@@ -1526,6 +1569,8 @@ export function buildStage(
        and fifty tall. The defaults are for a scene a few units wide and
        would occlude nothing but the pores of the wood. */
     ao.updateGtaoMaterial({ radius: 46, distanceExponent: 1.5, thickness: 30, scale: 1, samples: 12 });
+    // its own smoothing is for that small scene too: at this size it left a grain down the side of anything seen edge on
+    ao.updatePdMaterial({ depthPhi: 8, normalPhi: 3, lumaPhi: 10, radius: 9, radiusExponent: 1.5, rings: 3, samples: 16 });
     // only what is brighter than anything a lamp can light blooms: the lamps themselves
     const bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.32, 0.7, 2.2);
     const output = new OutputPass();
@@ -1602,6 +1647,7 @@ export function buildStage(
         screenOn = false;
         screenMat.emissiveMap = standby;
         glow.intensity = 0;
+        if (set.projected) slideGlow();
         air.setScreen(false);
       } else {
         screenOn = true;
@@ -1617,8 +1663,10 @@ export function buildStage(
               true,
             );
         screenMat.emissiveMap.colorSpace = THREE.SRGBColorSpace;
+        glow.color.set("#9fd4ff");
         glow.intensity = GLOW;
-        air.setScreen(true);
+        // film has no lines
+        air.setScreen(!set.projected);
       }
       screenMat.needsUpdate = true;
     },

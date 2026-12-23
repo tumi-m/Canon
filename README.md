@@ -334,9 +334,9 @@ Three deliberate constraints:
   lights the room the way a screen does; the playing happens full size.
 
 A link with no video — a Wikipedia page, a film — gets no channel. Switched
-off, the set's glass says what it is for and how many channels it has; a
-canon with nothing embeddable says "no signal" and the watch controls say
-why they are unavailable.
+off, the set's glass says what it is for and how many channels it has (in the
+cinema, a slide on the screen does); a canon with nothing embeddable says "no
+signal" and the watch controls say why they are unavailable.
 
 ### Where you keep it
 
@@ -350,7 +350,8 @@ you go in, or change without leaving.
 - **the seed bank** — a tunnel blasted in rock and sprayed white, racked with
   labelled boxes, kept well below freezing.
 - **the cinema** — a private screening room of about 1950 with the lights at
-  half: velvet seats, figured carpet, sconces.
+  half: a white screen between velvet curtains with a slide thrown on it from
+  the booth, rows of seats, and the canon up beside it in lit cases.
 
 The four weight tiers are renamed in the building's own words — *the ones that
 changed me* in the den is *sealed* in the vault and *the seed stock* in the

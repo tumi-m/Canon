@@ -57,6 +57,8 @@ export type Finish = {
   /** scales the photographed roughness: under 1 is polished */
   readonly rough?: number;
   readonly metal?: number;
+  /** how large it is cut, against life: under 1 for the fine stuff that goes on small things */
+  readonly scale?: number;
   readonly extra?: THREE.MeshPhysicalMaterialParameters;
 };
 
@@ -77,7 +79,7 @@ export function finished(scans: Scans, name: SurfaceName, f: Finish): THREE.Mesh
     });
   }
   const { tile, average } = SURFACE[name];
-  for (const map of [surface.colour, surface.relief, surface.finish]) map.repeat.setScalar(1 / tile);
+  for (const map of [surface.colour, surface.relief, surface.finish]) map.repeat.setScalar(1 / (tile * (f.scale ?? 1)));
   if (!f.pattern) colour.setRGB(colour.r / average[0], colour.g / average[1], colour.b / average[2]);
   const depth = f.relief ?? 1;
   return new Material({
@@ -166,6 +168,12 @@ export function rod(radius: number, length: number, sides = 16, taper = 1): THRE
   for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * radius * Math.PI * 2) / METRE, (uv.getY(i) * length) / METRE);
   return geometry;
 }
+
+/**
+ * The layer for shade that is painted on: drawn in the picture and nowhere
+ * else, not when it is asked how far away things are, or what they reflect.
+ */
+export const PAINTED = 2;
 
 /** Placed, and in the light like everything else. */
 export function put(geometry: THREE.BufferGeometry, material: THREE.Material, x = 0, y = 0, z = 0): THREE.Mesh {

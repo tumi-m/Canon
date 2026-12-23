@@ -23,18 +23,30 @@ export type Picture = { readonly quality: Quality; readonly dpr: number };
 const SLOW = 1 / 28;
 /** at least this quick and there is room to be sharper */
 const QUICK = 1 / 55;
+/** past this many pixels to one of the screen's there is nothing left to see */
+const DENSEST = 2;
 
 export function createPace({
   sharpest,
   software,
   quality,
   gently = false,
+  spare = 1,
 }: {
+  /** the screen's own pixels to one of the page's */
   sharpest: number;
   software: boolean;
   quality: Quality;
   /** the card has just given up on this room: start from the least it can be, and let it earn more */
   gently?: boolean;
+  /**
+   * How many times the screen's own pixels a machine with nothing better to do
+   * may draw. On an ordinary display a shelf across the room is a pixel or two
+   * thick and its edge is a flight of steps that move when you do; drawn half
+   * as large again and brought down to size, it is an edge. It is earned, never
+   * started with, and the moment it costs a frame it goes back.
+   */
+  spare?: number;
 }) {
   // a software rasteriser is seconds a frame at full size: there, blocks are the better trade
   const least = software ? 0.6 : 1;
@@ -48,6 +60,8 @@ export function createPace({
   let tooSharp = Infinity;
   let retry = 0;
   let patience = 20;
+
+  const finest = () => Math.max(sharpest, Math.min(DENSEST, sharpest * spare));
 
   const change = (next: Picture, rest: number) => {
     picture = next;
@@ -94,6 +108,13 @@ export function createPace({
       spent = 0;
 
       const { quality, dpr } = picture;
+      // more than the screen has is only worth having for nothing
+      if (dpr > sharpest && typical > QUICK) {
+        tooSharp = Math.min(tooSharp, dpr);
+        retry = patience;
+        patience *= 2;
+        return change({ quality, dpr: sharpest }, 1);
+      }
       if (typical > SLOW) {
         if (quality === 2) return change({ quality: 1, dpr }, 1);
         const floor = Math.min(sharpest, least);
@@ -105,8 +126,9 @@ export function createPace({
         }
         return quality === 1 ? change({ quality: 0, dpr }, 1) : null;
       }
-      if (typical < QUICK && dpr < sharpest) {
-        const next = Math.min(sharpest, dpr * 1.2);
+      if (typical < QUICK && dpr < finest()) {
+        // the last of it in one go: every change of size is a frame somebody might notice
+        const next = dpr < sharpest ? Math.min(sharpest, dpr * 1.2) : finest();
         // it could not hold this a moment ago: going back and forth is worse than either
         if (next >= tooSharp && retry > 0) return null;
         return change({ quality, dpr: next }, 3);

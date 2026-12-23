@@ -667,6 +667,68 @@ export function screenTexture(lines: readonly Line[], lit: boolean): THREE.Textu
 }
 
 /**
+ * The same, as a slide: lamplight through a piece of glass with the words on
+ * it, thrown across a room. Brightest in the middle, the way a lamp behind a
+ * condenser is, with the soft round corners of the gate, and whatever had
+ * settled on the glass, forty times life size.
+ */
+export function slideTexture(lines: readonly Line[]): THREE.Texture {
+  const w = 1024;
+  const h = 576;
+  const ctx = surface(w, h);
+  ctx.fillStyle = "#000000";
+  ctx.fillRect(0, 0, w, h);
+  const lamp = ctx.createRadialGradient(w * 0.49, h * 0.52, 30, w * 0.5, h * 0.5, w * 0.62);
+  lamp.addColorStop(0, "#fdf6e6");
+  lamp.addColorStop(0.45, "#e6d9bd");
+  lamp.addColorStop(1, "#8f7d62");
+  ctx.fillStyle = lamp;
+  ctx.shadowColor = "#b09c7c";
+  ctx.shadowBlur = 5;
+  ctx.beginPath();
+  ctx.roundRect(7, 7, w - 14, h - 14, 20);
+  ctx.fill();
+  ctx.shadowColor = "transparent";
+  // two thin rules, a hand's breadth in: the house's own title card
+  ctx.strokeStyle = "rgba(58,28,16,0.75)";
+  for (const [inset, wide] of [[38, 4], [48, 1.5]] as const) {
+    ctx.lineWidth = wide;
+    ctx.strokeRect(inset, inset, w - inset * 2, h - inset * 2);
+  }
+  // a lens is never quite as sharp as type
+  ctx.filter = "blur(0.7px)";
+  setLines(ctx, lines, w, h);
+  ctx.filter = "none";
+  const r = rand(29);
+  for (let i = 0; i < 46; i++) {
+    ctx.fillStyle = `rgba(60,34,18,${0.1 + r() * 0.3})`;
+    ctx.beginPath();
+    ctx.ellipse(r() * w, r() * h, 0.6 + r() * 2.2, 0.6 + r() * 1.4, r() * 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  /* The grain of the film it was copied on to. Without it so gentle a slope,
+     from the middle to the corners, comes out in rings, one for every shade
+     there is between them. */
+  const image = ctx.getImageData(0, 0, w, h);
+  for (let i = 0; i < image.data.length; i += 4) {
+    const grain = (r() + r() - 1) * 7;
+    for (let k = 0; k < 3; k++) if (image.data[i]! > 30) image.data[i + k]! += grain;
+  }
+  ctx.putImageData(image, 0, 0);
+  // and one hair in the gate
+  ctx.strokeStyle = "rgba(40,22,12,0.55)";
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(w * 0.79, h - 8);
+  ctx.bezierCurveTo(w * 0.8, h - 34, w * 0.772, h - 40, w * 0.783, h - 58);
+  ctx.stroke();
+  const texture = new THREE.CanvasTexture(ctx.canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+/**
  * The noticeboard by the door: cork, a pinned card, and what to do with it.
  */
 export function boardTexture(): THREE.Texture {

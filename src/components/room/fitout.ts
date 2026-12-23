@@ -41,6 +41,8 @@ export type Site = {
 };
 
 export type Fitted = {
+  /** where a picture on a screen is thrown from, if it is thrown: the air between is lit */
+  readonly beam?: THREE.Vector3;
   /** what moves, if anything does */
   tick?(t: number, dt: number): void;
   /** the bookcases are built into the building, and it has drawn them: scene.ts only stands the cases on their boards */

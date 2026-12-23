@@ -125,7 +125,7 @@ export function wantedFor(venue: VenueId): Wanted {
         night: false,
       };
     case "cinema":
-      return { models: ["cabinet", "chest", "projector", "plant"], surfaces: ["carpet", "jacquard", "velvet", "plaster", "mahogany", "veneer", "linen"], night: false };
+      return { models: ["chest", "projector", "plant"], surfaces: ["carpet", "jacquard", "velvet", "plaster", "oak", "veneer", "linen"], night: false };
   }
 }
 

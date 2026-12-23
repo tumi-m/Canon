@@ -1,27 +1,33 @@
 import * as THREE from "three";
 import { mergeGeometries, toCreasedNormals } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Fitted, Site } from "./fitout";
-import { finished, put, rod, slab, turned } from "./joinery";
+import { finished, PAINTED, put, rod, slab, turned } from "./joinery";
 import { coneLamp } from "./light";
-import { METRE } from "./scans";
+import { METRE, type Scans } from "./scans";
 import { lightSource, passesLight } from "./trace";
-import { venueById, type Palette } from "./venues";
-import { G, type Unit } from "./world";
+import type { Palette } from "./venues";
+import { G, HUNG, type Face, type Thing, type Unit } from "./world";
 
 /**
  * The cinema: a private screening room of about 1950, with the house lights
  * at half.
  *
- * The walls are walnut to the waist and oxblood brocade above it, the set
- * hangs between velvet curtains, two short rows of seats face it, and across
- * the room the projector looks out of its own window. The lamps are where a
- * room like this has them: fans of opal glass on the walls and two bowls of it
- * overhead, brass over the shelves, a few small lights let into the ceiling,
- * and a warm line of light hidden along the top of a lower ceiling hung inside
- * the real one.
+ * It is laid out round the screen: matte white cloth in a black border on a low
+ * stage, velvet either side of it, a slide on it thrown from a lit window in
+ * the wall at the other end, and three short rows of seats between the two.
+ * Down the aisle beside them is the programme, up the way what is showing is
+ * up outside a picture house, in lit cases with brass round them; the other
+ * shelves are the same. The walls are walnut to the waist and tobacco brocade
+ * above it, and the velvet is bottle green: a picture house is red, and in this
+ * one red is said of a piece, and only of a piece. The lamps are where a room like this has them: fans of opal glass
+ * on the walls and two bowls of it over the aisle, brass cans aimed at the
+ * cases, footlights, a few small lights let into the ceiling, and a warm line
+ * of light hidden along the top of a lower ceiling hung inside the real one.
  *
- * What stands on the floor is in venues.ts, which is where the seats, the
- * bench, the plants and the rope get their places from.
+ * Where it all goes, and what stands on the floor, is in venues.ts. The seats
+ * are bolted down. The bench, the plants, the rope, the case of short films and
+ * the chest are not: each is one object with its origin on the floor, and
+ * nothing of it is part of the building. See `movable`.
  */
 
 /** world.ts is +y down; three.js is +y up. See scene.ts. */
@@ -141,21 +147,73 @@ function draped(
   return shaded(geometry, shade);
 }
 
+/** What cloth hangs from, seen from above: how long it is, and for a place along it where that is and which way out is. */
+type Track = { readonly long: number; at(s: number, spot: THREE.Vector2, out: THREE.Vector2): void };
+
+const straight = (from: number, to: number, z: number): Track => ({
+  long: to - from,
+  at(s, spot, out) {
+    spot.set(from + s, z);
+    out.set(0, 1);
+  },
+});
+
+/** Out from the wall at `x0`, round a corner of `r`, and along to `x1`. */
+const cornered = (x0: number, x1: number, z: number, r: number): Track => {
+  const side = z - r;
+  const bend = (r * Math.PI) / 2;
+  return {
+    long: side + bend + x1 - x0 - r,
+    at(s, spot, out) {
+      const a = THREE.MathUtils.clamp((s - side) / r, 0, Math.PI / 2);
+      out.set(-Math.cos(a), Math.sin(a));
+      spot.set(x0 + r + out.x * r + Math.max(0, s - side - bend), side + out.y * r - Math.max(0, side - s));
+    },
+  };
+};
+
+type Hanging = {
+  /** from one fold to the next, near enough, and how deep one is */
+  pitch: number;
+  deep: number;
+  seed: number;
+  cuts?: readonly [number, number];
+  /** long enough to reach the floor and break on it */
+  breaks?: boolean;
+  /** how far in front of its track it is sewn */
+  proud?: number;
+  /** only this much of the way down it, nought to one: a trimming, which has to fold as what it is sewn to does */
+  only?: readonly [number, number];
+};
+
 /**
- * A curtain. Its folds are round at the front and pinched behind, stand
- * nearly free of each other, and wander on their way to the floor: no two the
- * same depth, and none quite where it started.
+ * Cloth hung in folds. Each is round and broad at the front and pinched
+ * behind; no two are one width or one depth, and none ends up under quite
+ * where it started. What reaches the floor breaks on it.
  */
-function curtain(width: number, height: number, folds: number, deep: number, seed: number, cuts: readonly [number, number] = [18, 24]) {
-  const pitch = width / folds;
-  return draped(Math.round(folds * cuts[0]), cuts[1], (u, v, p, uv) => {
+function hung(track: Track, height: number, { pitch, deep, seed, cuts = [16, 24], breaks = false, proud = 0, only = [0, 1] }: Hanging): THREE.BufferGeometry {
+  const { smoothstep } = THREE.MathUtils;
+  const folds = Math.max(2, Math.round(track.long / pitch));
+  const edges = [0];
+  for (let i = 0; i < folds; i++) edges.push(edges[i]! + 0.66 + 0.68 * lump(i * 1.7 + seed));
+  const scale = track.long / edges[folds]!;
+  const [spot, out] = [new THREE.Vector2(), new THREE.Vector2()];
+  return draped(folds * cuts[0], cuts[1], (u, v, p, uv) => {
     const along = u * folds;
-    const turn = along * Math.PI * 2 + (wander(along * 0.7, seed) - 0.5) * 3.4 + (wander(along * 0.5 + v * 1.7, seed + 1) - 0.5) * 3 * v;
-    const depth = deep * (0.6 + 0.4 * Math.min(1, v * 2.4)) * (0.7 + 0.55 * wander(along + v * 0.7, seed + 2));
-    const crest = Math.cos(turn);
-    p.set(u * width - width / 2 + Math.sin(turn * 2) * pitch * 0.068, height * (0.5 - v), crest * depth + Math.cos(turn * 2) * depth * 0.12 + (wander(along * 2.3 + v * 1.1, seed + 3) - 0.5) * deep * 0.22);
-    uv.set(u * width * 2.3, -v * height);
-    return (0.36 + 0.64 * THREE.MathUtils.smoothstep(crest, -1.1, 0.75)) * (0.35 + 0.65 * brushed(u * width * 0.8, v * height * 0.3, seed + 5));
+    const i = Math.min(folds - 1, Math.floor(along));
+    const f = along - i;
+    const wide = (edges[i + 1]! - edges[i]!) * scale;
+    const down = breaks ? 1 - (1 - v) ** 1.7 : THREE.MathUtils.lerp(...only, v);
+    const open = Math.sin(f * Math.PI);
+    const loose = (wander(along * 0.8 + down * 1.4, seed + 1) - 0.5) * pitch * 0.5 * down;
+    const s = edges[i]! * scale + wide * (f - (0.5 * Math.sin(f * Math.PI * 2)) / (Math.PI * 2)) + loose * Math.sin(u * Math.PI) ** 0.3;
+    const lying = breaks ? smoothstep(down, 0.965, 1) : 0;
+    const depth = deep * (0.7 + 0.6 * lump(i * 2.3 + seed + 9)) * (0.74 + 0.26 * down) * (0.9 + 0.2 * wander(along + down * 2.2, seed + 2));
+    const z = proud + depth * open ** 1.35 + lying * lying * 5 * open;
+    track.at(THREE.MathUtils.clamp(s, 0, track.long), spot, out);
+    p.set(spot.x + out.x * z, height * (0.5 - down) + lying * 1.6 * wander(along * 1.6, seed + 4), spot.y + out.y * z);
+    uv.set(s * 1.7, -down * height);
+    return (0.34 + 0.66 * smoothstep(open, 0.02, 0.8)) * (0.45 + 0.55 * brushed(s * 0.8, down * height * 0.3, seed + 5));
   });
 }
 
@@ -213,7 +271,7 @@ const at = (x: number, y: number, z: number, turn = 0, tip = 0) =>
 /* ---------- the hung ceiling, and the light along its edge ---------- */
 
 /** A lower ceiling hung inside the real one, clear of every bookcase. Heights are the room's own. */
-const RAFT = { x0: -600, x1: 600, z0: -1020, z1: 300, lip: 262, under: 226 } as const;
+const RAFT = { x0: -600, x1: 600, z0: -1060, z1: 360, lip: 262, under: 226 } as const;
 /** the lamps lie this far in from its edge, just below the top of its lip */
 const TUBE = { inset: 16, y: 258 } as const;
 
@@ -261,7 +319,8 @@ export function coveLight(p: Palette, keep: Keep): THREE.MeshStandardMaterialPar
   map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
   map.repeat.set(METRE / width, METRE / depth);
   map.needsUpdate = true;
-  return { emissive: new THREE.Color(p.light), emissiveMap: map, emissiveIntensity: 1 };
+  // lamps run low, and a coat of cream on the plaster they shine at: warmer than anything on the walls
+  return { emissive: new THREE.Color(p.light).multiply(new THREE.Color("#ffcf9c")), emissiveMap: map, emissiveIntensity: 0.5 };
 }
 
 /* ---------- things that are drawn ---------- */
@@ -288,7 +347,7 @@ function drawn(w: number, h: number, draw: (ctx: CanvasRenderingContext2D) => vo
 /**
  * The carpet: roses on a dark ground, tied to each other by vines that sway
  * one way and then the other, the way the floor of every picture house was
- * once. A stride and a half to a repeat and no flower brighter than the next,
+ * once, in browns and a bottle green. A stride and a half to a repeat and no flower brighter than the next,
  * so across a room it is a floor and not a row of dots. Drawn as dyed wool
  * rather than as lines, and a little uneven the way a floor that has been
  * walked on is.
@@ -298,7 +357,7 @@ export function axminster(p: Palette): THREE.Texture {
   const across = 3;
   const cell = n / across;
   const texture = drawn(n, n, (ctx) => {
-    const [ground, under, wine, rust, gold, straw, leaf, moss] = [p.floor, "#1e1214", "#5c1f20", "#6b3324", "#6d5030", "#836945", "#33433a", "#434d3d"];
+    const [ground, under, umber, ochre, gold, straw, leaf, moss] = [p.floor, "#15110d", "#4d3b22", "#6d5230", "#77592e", "#907648", "#2b4838", "#49603f"];
     ctx.fillStyle = ground;
     ctx.fillRect(0, 0, n, n);
     const dot = (x: number, y: number, r: number, colour: string) => {
@@ -356,8 +415,8 @@ export function axminster(p: Palette): THREE.Texture {
         ctx.stroke();
       }
       for (const [t, side, length, body, light] of [
-        [0.24, 1, 96, leaf, moss], [0.3, -1, 112, wine, rust], [0.44, 1, 74, gold, straw],
-        [0.56, 1, 74, gold, straw], [0.7, -1, 112, wine, rust], [0.76, 1, 96, leaf, moss],
+        [0.24, 1, 96, leaf, moss], [0.3, -1, 112, umber, ochre], [0.44, 1, 74, gold, straw],
+        [0.56, 1, 74, gold, straw], [0.7, -1, 112, umber, ochre], [0.76, 1, 96, leaf, moss],
       ] as const) {
         // the far half is the near half seen from the other flower
         const back = t > 0.5 ? Math.PI : 0;
@@ -373,9 +432,9 @@ export function axminster(p: Palette): THREE.Texture {
     each((x, y) => {
       for (let k = 0; k < 8; k++)
         placed(x + cell / 2, y, (k * Math.PI) / 4 + 0.2, k & 1 ? 1 : -1, () => {
-          placed(50, 0, 0.1, 1, () => frond(150, 30, 64, "#4c1f20"));
-          placed(96, 16, -0.7, 1, () => frond(80, 20, 34, "#4c1f20"));
-          placed(70, 2, 0.12, 1, () => frond(110, 8, 52, "#32191d"));
+          placed(50, 0, 0.1, 1, () => frond(150, 30, 64, "#3a2e1f"));
+          placed(96, 16, -0.7, 1, () => frond(80, 20, 34, "#3a2e1f"));
+          placed(70, 2, 0.12, 1, () => frond(110, 8, 52, "#201a13"));
         });
     });
     each((x, y) => {
@@ -392,50 +451,85 @@ export function axminster(p: Palette): THREE.Texture {
             placed(20, 0, -0.42, -1, () => sprig(60, 14, 20, leaf, moss));
             placed(26, 0, 0, 1, () => {
               dot(46, 0, 15, under);
-              dot(46, 0, 11, rust);
+              dot(46, 0, 11, ochre);
               dot(46, 0, 4, gold);
             });
           });
-        ring(5, 34, 0.32, 0, wine);
-        ring(5, 20, 0.34, 0.5, rust);
+        ring(5, 34, 0.32, 0, umber);
+        ring(5, 20, 0.34, 0.5, ochre);
         dot(0, 0, 6, straw);
       });
       placed(x, y, open ? 0 : 0.3, 1, () => {
         for (let k = 0; k < 8; k++) placed(0, 0, (k * Math.PI) / 4 + 0.39, k & 1 ? 1 : -1, () => placed(44, 0, 0, 1, () => sprig(58, 15, 12, k & 1 ? moss : leaf, moss)));
-        ring(8, 88, 0.29, 0, open ? wine : rust);
-        ring(8, 64, 0.26, 0.5, open ? rust : wine);
+        ring(8, 88, 0.29, 0, open ? umber : ochre);
+        ring(8, 64, 0.26, 0.5, open ? ochre : umber);
         ring(6, 40, 0.3, 0, gold);
         dot(0, 0, 13, under);
-        dot(0, 0, 9, rust);
+        // the one thread of it there is
+        dot(0, 0, 9, "#6a3022");
         for (let k = 0; k < 6; k++) dot(Math.cos((k * Math.PI) / 3) * 16, Math.sin((k * Math.PI) / 3) * 16, 3, straw);
       });
     });
-    // every tuft leans, no two hanks took the dye alike, and feet have been over it
+    /* Woven, a tuft at a time. Each is one colour, whatever it falls on, and
+       stands four millimetres from the next with the dark of the backing
+       between them; it leans, so it is bright on one side; no two took the
+       dye alike, and feet have been over all of them. */
     const from = ctx.getImageData(0, 0, n, n);
     const to = ctx.createImageData(n, n);
     let seed = 7;
     const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    const lean = () => Math.round((r() + r() - 1) * 4.4);
+    const TUFT = 4;
+    const across_ = n / TUFT;
     const step = 16;
     const wide = n / step;
     const worn = Float32Array.from({ length: wide * wide }, (_, i) => {
       const [u, v] = [((i % wide) / wide) * Math.PI * 2, (Math.floor(i / wide) / wide) * Math.PI * 2];
       return 0.05 * Math.sin(u + 2 * v + 1) + 0.045 * Math.sin(3 * u - v) + 0.04 * Math.sin(2 * u + 5 * v + 2) + 0.03 * Math.sin(7 * u + 3 * v);
     });
-    for (let y = 0; y < n; y++) {
-      const furrow = y % 4 === 0 ? -0.08 : 0;
-      for (let x = 0; x < n; x++) {
-        const read = (((y + lean() + n) % n) * n + ((x + lean() + n) % n)) * 4;
-        const write = (y * n + x) * 4;
-        const k = 1 + furrow + worn[Math.floor(y / step) * wide + Math.floor(x / step)]! + (r() - 0.5) * 0.32;
-        for (let c = 0; c < 3; c++) to.data[write + c] = from.data[read + c]! * k;
-        to.data[write + 3] = 255;
+    for (let row = 0; row < across_; row++)
+      for (let column = 0; column < across_; column++) {
+        const [cx, cy] = [column * TUFT + (row & 1 ? TUFT / 2 : 0), row * TUFT];
+        // it takes its colour from where the pattern was when it was set, give or take a thread
+        const [sx, sy] = [(cx + Math.round((r() - 0.5) * 3) + n) % n, (cy + Math.round((r() - 0.5) * 3) + n) % n];
+        const read = (sy * n + sx) * 4;
+        const dye = 1 + worn[Math.floor(cy / step) * wide + (Math.floor(cx / step) % wide)]! + (r() - 0.5) * 0.34;
+        const [ox, oy] = [(r() - 0.5) * 1.1, (r() - 0.5) * 1.1];
+        for (let y = 0; y < TUFT; y++)
+          for (let x = 0; x < TUFT; x++) {
+            const [dx, dy] = [(x - 1.5 - ox) / 2, (y - 1.5 - oy) / 2];
+            const round = 1.24 - 0.42 * (dx * dx + dy * dy) - 0.1 * dy;
+            const write = ((((cy + y) % n) * n + ((cx + x) % n)) * 4);
+            for (let c = 0; c < 3; c++) to.data[write + c] = from.data[read + c]! * dye * round;
+            to.data[write + 3] = 255;
+          }
       }
-    }
     ctx.putImageData(to, 0, 0);
   });
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
   texture.repeat.setScalar(1 / 1.6);
+  /* From across the room it is one dark brown, as a carpet is: each
+     smaller copy of it is a little nearer to its own average. Left to
+     itself the far half was a fine noise that changed with every step. */
+  const sizes: HTMLCanvasElement[] = [texture.image as HTMLCanvasElement];
+  const small = (size: number, from: HTMLCanvasElement) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext("2d")!;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(from, 0, 0, size, size);
+    return canvas;
+  };
+  for (let size = n >> 1; size >= 1; size >>= 1) sizes.push(small(size, sizes[sizes.length - 1]!));
+  const average = sizes[sizes.length - 1]!;
+  texture.mipmaps = sizes.map((canvas, level) => {
+    const faded = level ? small(canvas.width, canvas) : canvas;
+    const ctx = faded.getContext("2d")!;
+    ctx.globalAlpha = [0, 0.1, 0.22, 0.38, 0.55, 0.72, 0.88][level] ?? 1;
+    if (level) ctx.drawImage(average, 0, 0, faded.width, faded.height);
+    return faded;
+  });
+  texture.generateMipmaps = false;
+  texture.anisotropy = 6;
   return texture;
 }
 
@@ -447,6 +541,8 @@ const PLATES = {
   2: [384, 0, 128, 128],
   3: [512, 0, 128, 128],
   4: [640, 0, 128, 128],
+  5: [768, 0, 128, 128],
+  c: [896, 0, 128, 128],
   projection: [0, 128, 1024, 128],
 } as const;
 const SHEET = { w: 1024, h: 256 } as const;
@@ -519,8 +615,9 @@ const posters = () =>
       say(["tonight"], 44, 610, 40, "#d9a441", "serif", 400);
       say(["the one you", "keep going", "back to."], 44, 690, 84, "#f0e4c8");
     });
-    bill(1, "#a82a1c", () => {
-      ctx.fillStyle = "#f2dca8";
+    // ochre and not red: there is one red in here, and it is on what changed somebody
+    bill(1, "#b07c30", () => {
+      ctx.fillStyle = "#f4e3b8";
       ctx.beginPath();
       ctx.moveTo(600, 70);
       ctx.lineTo(0, 330);
@@ -528,13 +625,13 @@ const posters = () =>
       ctx.fill();
       ctx.fillStyle = "#1a0f0c";
       ctx.fillRect(520, 36, 80, 68);
-      say(["one more,", "then bed."], 44, 706, 104, "#fbeed0");
-      say(["the late show. every night, somehow."], 46, 876, 27, "#fbeed0", "mono", 500);
+      say(["one more,", "then bed."], 44, 706, 104, "#1a0f0c");
+      say(["the late show. every night, somehow."], 46, 876, 27, "#1a0f0c", "mono", 500);
     });
     bill(2, "#e6d6b4", () => {
       for (let row = 0; row < 4; row++)
         for (let k = 0; k < 5; k++) {
-          ctx.fillStyle = row === 1 && k === 2 ? "#d9942e" : "#7c1c20";
+          ctx.fillStyle = row === 1 && k === 2 ? "#d9942e" : "#5f2620";
           ctx.beginPath();
           ctx.roundRect(52 + k * 102, 60 + row * 112, 86, 92, [38, 38, 12, 12]);
           ctx.fill();
@@ -542,7 +639,7 @@ const posters = () =>
       say(["keep the", "middle seat for", "someone you", "like."], 46, 610, 76, "#231714");
     });
     bill(3, "#17130f", () => {
-      for (let k = 6; k > 0; k--) disc(300, 292, k * 40, k % 2 ? "#17130f" : ["#b8862f", "#c9a25a", "#8f2a22"][k / 2 - 1]!);
+      for (let k = 6; k > 0; k--) disc(300, 292, k * 40, k % 2 ? "#17130f" : ["#b8862f", "#c9a25a", "#7d4a26"][k / 2 - 1]!);
       say(["coming soon"], 46, 636, 40, "#c9a25a", "serif", 400);
       say(["whatever you", "press play", "on next."], 46, 716, 82, "#f0e4c8");
     });
@@ -621,6 +718,32 @@ function handled(): THREE.Texture {
   return texture;
 }
 
+/** The shade something `w` by `d` keeps the floor under it in, reaching `soft` past its edges and `much` of the way to black. */
+function shadow(w: number, d: number, soft: number, much: number): THREE.BufferGeometry {
+  const [RINGS, TURNS] = [6, 5];
+  const round = 4 * (TURNS + 1);
+  const [spots, dark, index]: [number[], number[], number[]] = [[0, 0, 0], [0, 0, 0, much], []];
+  for (let ring = 0; ring <= RINGS; ring++) {
+    const far = ring / RINGS;
+    for (const [i, [sx, sz]] of ([[1, 1], [-1, 1], [-1, -1], [1, -1]] as const).entries())
+      for (let turn = 0; turn <= TURNS; turn++) {
+        const angle = (Math.PI / 2) * (i + turn / TURNS);
+        spots.push((sx * w) / 2 + Math.cos(angle) * far * soft, 0, (sz * d) / 2 + Math.sin(angle) * far * soft);
+        dark.push(0, 0, 0, much * (1 - far) ** 1.7);
+      }
+    for (let i = 0; i < round; i++) {
+      const [a, b, next] = [1 + (ring - 1) * round, 1 + ring * round, (i + 1) % round];
+      if (ring === 0) index.push(0, b + next, b + i);
+      else index.push(a + i, b + next, b + i, a + i, a + next, b + next);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(spots, 3));
+  geometry.setAttribute("color", new THREE.Float32BufferAttribute(dark, 4));
+  geometry.setIndex(index);
+  return geometry;
+}
+
 /** Light through frosted glass: most in the middle. */
 const frosted = () =>
   drawn(128, 128, (ctx) => {
@@ -632,10 +755,64 @@ const frosted = () =>
     ctx.fillRect(0, 0, 128, 128);
   });
 
+/** How many times as tall as it is wide one leaf of the photographed veneer is, opened out with its neighbour. */
+const LEAF = 6.4;
+
+/**
+ * One pair of leaves off a walnut log, opened like a book: the whole width of a
+ * door. The photograph is of six pairs side by side, and laid as it came the
+ * same flame marched across every door four times. One of them is cut out and
+ * made the size it would be; what the photograph is too small to have in it at
+ * that size, the pores, is drawn in.
+ */
+function flitch(scans: Scans): THREE.Texture | null {
+  const image = scans.surface("veneer")?.colour.image as ImageBitmap | undefined;
+  if (!image) return null;
+  const big = image.width > 512;
+  const [w, h] = big ? [512, 2048] : [256, 1024];
+  const px = image.width / 1024;
+  const texture = drawn(w, h, (ctx) => {
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(image, 331 * px, 0, 159 * px, image.height, 0, 0, w, h);
+    const print = ctx.getImageData(0, 0, w, h);
+    const { data } = print;
+    // the fibre: every one its own shade, and no longer than a finger
+    for (let x = 0; x < w; x++) {
+      const start = lump(x) * 90;
+      for (let y = 0; y < h; y++) {
+        const at = (y * w + x) * 4;
+        const k = 0.93 + 0.14 * wander((y + start) * 0.02, x * 0.73);
+        for (let c = 0; c < 3; c++) data[at + c] = data[at + c]! * k;
+      }
+    }
+    ctx.putImageData(print, 0, 0);
+    ctx.fillStyle = "#2a130b";
+    for (let k = 0; k < (big ? 15_000 : 4000); k++) {
+      ctx.globalAlpha = 0.08 + 0.26 * lump(k + 0.3);
+      ctx.fillRect(lump(k) * w, lump(k + 0.6) * h, 1, 3 + lump(k + 0.9) * 15);
+    }
+    ctx.globalAlpha = 1;
+  });
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  return texture;
+}
+
+/** Veneer laid on something: `wide` is how much of it one pair of leaves covers, and `from` how far up the log it was cut. */
+function veneered<T extends THREE.BufferGeometry>(geometry: T, wide: number, from = 0, aside = 0): T {
+  const [position, normal] = [geometry.getAttribute("position"), geometry.getAttribute("normal")];
+  const uv = geometry.getAttribute("uv") as THREE.BufferAttribute;
+  for (let i = 0; i < uv.count; i++) {
+    const across = Math.abs(normal.getX(i)) > 0.7 ? position.getZ(i) : position.getX(i);
+    uv.setXY(i, (across + aside) / wide + 0.5, position.getY(i) / (wide * LEAF) + from);
+  }
+  return geometry;
+}
+
 /* ---------- all of it ---------- */
 
 export function fitCinema({ scene, world, palette: p, scans, keep, timber, metal: brass }: Site): Fitted {
-  const spot = (key: string) => venueById("cinema").standing!.find((s) => s.key === key)!;
+  // where the world has it, which is not always where the building put it
+  const spot = (key: string) => world.things.find((s) => s.key === key);
 
   /* ---------- materials ---------- */
   // velvet: nearly black straight on, and bright where it turns away
@@ -650,30 +827,112 @@ export function fitCinema({ scene, world, palette: p, scans, keep, timber, metal
     );
   // cloth that hangs has a back to it, and you can stand under the pelmet and see it
   const hanging = { side: THREE.DoubleSide, shadowSide: THREE.BackSide } as const;
-  const seatVelvet = velvet("#33060b", "#9a1f2a", 0.35);
-  const curtainVelvet = velvet("#38070c", "#8c1b26", 0.4, { ...hanging, sheenRoughness: 0.55 });
+  const seatVelvet = velvet("#18261f", "#50786a", 0.35, { sheenRoughness: 0.5 });
+  const curtainVelvet = velvet("#192620", "#4a7062", 0.4, { ...hanging, sheenRoughness: 0.6 });
   const braid = keep(new THREE.MeshStandardMaterial({ map: keep(fringe()), roughness: 0.75, vertexColors: true, ...hanging }));
-  // french polished, a good while ago
-  const shell = keep(finished(scans, "veneer", { colour: "#5c3520", rough: 1.3, extra: { clearcoat: 0.35, clearcoatRoughness: 0.32 } }));
-  const stick = keep(finished(scans, "mahogany", { colour: "#4c2d1c", rough: 1.8, relief: 0.6, extra: { specularIntensity: 0.5 } }));
+  /* French polished, a good while ago. Polish is flat, and one thing all over,
+     so only the figure is the photograph's: there is next to nothing in the rest
+     of it but the squares it was packed in, and a lamp near it shows them. */
+  const leaf = flitch(scans);
+  if (leaf) keep(leaf);
+  // rubbed back to satin: with a gloss on it the wall behind the seats had the screen in it, cut off in a line at its foot
+  const polish = { roughness: 0.6, roughnessMap: null, normalMap: null, aoMap: null, ...(leaf && { map: leaf }) } as const;
+  const shell = keep(finished(scans, "veneer", { colour: "#543622", extra: polish }));
+  const stick = keep(finished(scans, "oak", { colour: "#46301f", rough: 1.25, relief: 0.5, scale: 0.7, extra: { specularIntensity: 0.3 } }));
   // brass that has been polished every week for years, and pushed every night
   const plate = keep(new THREE.MeshStandardMaterial({ color: "#b59b62", metalness: 1, roughness: 1, roughnessMap: keep(handled()) }));
   const tarnished = keep(new THREE.MeshStandardMaterial({ color: "#54462a", metalness: 1, roughness: 0.55 }));
   const iron = keep(new THREE.MeshStandardMaterial({ color: "#2b2623", roughness: 0.55, metalness: 0.35 }));
   const plaster = keep(finished(scans, "plaster", { colour: "#c9b798", relief: 0.45 }));
   // leaf, not metal: it was laid on plaster, and shines like it
-  const gilt = keep(new THREE.MeshStandardMaterial({ color: "#a98d55", metalness: 0.85, roughness: 0.52 }));
+  const gilt = keep(new THREE.MeshStandardMaterial({ color: "#a98d55", metalness: 0.85, roughness: 0.62 }));
   const dark = keep(new THREE.MeshStandardMaterial({ color: "#171310", roughness: 0.9 }));
   const plates = keep(new THREE.MeshStandardMaterial({ map: keep(engraved()), roughness: 0.34, metalness: 0.9 }));
   const bills = keep(posters());
   const card = keep(new THREE.MeshStandardMaterial({ map: bills, roughness: 0.7, side: THREE.DoubleSide }));
   const lens = keep(lightSource(p.light, 5));
+  // what a case is framed in: the same metal, dusted and not polished, and no smears big enough to read as a pattern
+  const bronze = keep(new THREE.MeshStandardMaterial({ color: "#957947", metalness: 1, roughness: 0.4 }));
+  // black cloth on the border of the screen: it gives nothing back, so the picture has an edge
+  const masking = keep(new THREE.MeshPhysicalMaterial({ color: "#0c0b0a", roughness: 1, specularIntensity: 0.05 }));
+  // what a travelling case is made of, and what comes in it
+  const fibre = keep(finished(scans, "linen", { colour: "#26211d", rough: 0.75, scale: 0.7 }));
+  const zinc = keep(new THREE.MeshStandardMaterial({ color: "#8b8780", metalness: 0.9, roughness: 0.48 }));
+  const tin = keep(new THREE.MeshStandardMaterial({ color: "#7d7a72", metalness: 0.92, roughness: 1, roughnessMap: plate.roughnessMap }));
+  const hide = keep(new THREE.MeshPhysicalMaterial({ color: "#4a2814", roughness: 0.6, clearcoat: 0.2, clearcoatRoughness: 0.5 }));
+  const stencil = keep(
+    new THREE.MeshStandardMaterial({
+      map: keep(
+        drawn(512, 128, (ctx) => {
+          ctx.clearRect(0, 0, 512, 128);
+          ctx.fillStyle = "#cfc4a8";
+          ctx.font = `600 62px ${face("mono")}`;
+          ctx.textBaseline = "middle";
+          ctx.letterSpacing = "6px";
+          ctx.fillText("reels 1-4", 12, 44, 480);
+          ctx.font = `600 36px ${face("mono")}`;
+          ctx.fillText("this side up, please", 14, 100, 480);
+          // the bridges in the card, and where the paint has rubbed off since
+          ctx.globalCompositeOperation = "destination-out";
+          for (let k = 0; k < 420; k++) {
+            ctx.globalAlpha = 0.25 + 0.6 * lump(k + 11);
+            ctx.fillRect(lump(k) * 512, lump(k + 0.5) * 128, 1 + lump(k + 3) * 7, 1 + lump(k + 7) * 3);
+          }
+        }),
+      ),
+      transparent: true,
+      roughness: 0.9,
+      depthWrite: false,
+    }),
+  );
   // the ones by the floor: low enough to look at
-  const glimmer = keep(lightSource(p.light, 0.38));
+  const glimmer = keep(
+    lightSource("#ffb877", 0.62, {
+      emissiveMap: keep(
+        drawn(128, 40, (ctx) => {
+          const glow = ctx.createRadialGradient(64, 16, 3, 64, 20, 66);
+          for (const [k, v] of [[0, "#fff4e0"], [0.25, "#e0b98a"], [0.6, "#8a5d38"], [1, "#3d2414"]] as const) glow.addColorStop(k, v);
+          ctx.fillStyle = glow;
+          ctx.fillRect(0, 0, 128, 40);
+        }),
+      ),
+    }),
+  );
+
+  // paper: a ticket, and under it on the same sheet the label off a can
+  const stub = keep(
+    new THREE.MeshStandardMaterial({
+      map: keep(
+        drawn(256, 224, (ctx) => {
+          ctx.fillStyle = "#d9b27c";
+          ctx.fillRect(0, 0, 256, 128);
+          ctx.fillStyle = "#cfc6ad";
+          ctx.fillRect(0, 128, 256, 96);
+          ctx.strokeStyle = ctx.fillStyle = "#5a2a1c";
+          ctx.lineWidth = 3;
+          ctx.strokeRect(12, 12, 232, 104);
+          ctx.textAlign = "center";
+          ctx.font = `700 40px ${face("spine")}`;
+          ctx.fillText("admit one", 128, 62);
+          ctx.font = `500 22px ${face("mono")}`;
+          ctx.fillText("no 004417", 128, 96);
+          // typed, and then somebody has added to it by hand
+          ctx.fillStyle = "#2a2420";
+          ctx.fillText("shorts, reel 4", 118, 162);
+          ctx.font = `italic 400 26px ${face("serif")}`;
+          ctx.fillText("rewound", 150, 200);
+          ctx.fillRect(18, 172, 220, 1.5);
+        }),
+      ),
+      roughness: 0.85,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const PAPER = { w: 256, h: 224 } as const;
 
   /* Everything fixed is cut a piece at a time and hung as one: a mesh for each
      material, whatever it is part of. */
-  const heap = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  let heap = new Map<THREE.Material, THREE.BufferGeometry[]>();
   const fix = (material: THREE.Material, geometry: THREE.BufferGeometry, ...places: THREE.Matrix4[]) => {
     const piece = geometry.index ? geometry.toNonIndexed() : geometry;
     if (piece !== geometry) geometry.dispose();
@@ -683,6 +942,43 @@ export function fitCinema({ scene, world, palette: p, scans, keep, timber, metal
     heap.set(material, pieces);
     places.forEach((place, i) => pieces.push((i === places.length - 1 ? piece : piece.clone()).applyMatrix4(place)));
   };
+  const flat = new Set<THREE.Material>();
+  /** everything cut so far, hung in one place */
+  const join = (into: THREE.Object3D) => {
+    for (const [material, pieces] of heap) {
+      const mesh = put(mergeGeometries(pieces), material);
+      if (flat.has(material)) mesh.castShadow = false;
+      if (material === gloom) mesh.layers.set(PAINTED);
+      into.add(mesh);
+      for (const piece of pieces) piece.dispose();
+    }
+  };
+  /**
+   * Something that can be picked up and stood somewhere else. Inside `make` it
+   * is cut and placed as if it stood in the middle of the floor facing you, the
+   * floor being nought; what it is made of is joined up by itself, and goes
+   * where it goes.
+   */
+  const movable = (key: string, make: (into: THREE.Group, stood: Thing) => void) => {
+    const stood = spot(key);
+    if (!stood) return;
+    const thing = new THREE.Group();
+    thing.position.set(stood.x, FLOOR, stood.z);
+    thing.rotation.y = (stood.rot * Math.PI) / 180;
+    thing.userData["movable"] = key;
+    const building = heap;
+    heap = new Map();
+    make(thing, stood);
+    join(thing);
+    heap = building;
+    scene.add(thing);
+  };
+  /* The dark under a thing goes with the thing. What is bolted down has its own
+     painted into the carpet; under the rest it is a patch of nothing but shade,
+     darkest where it stands and gone a hand or two out. */
+  const gloom = passesLight(keep(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })));
+  flat.add(gloom);
+  const under = (w: number, d: number, soft: number, much: number, x = 0, z = 0) => fix(gloom, shadow(w, d, soft, much), at(x, 0.5, z));
 
   /* ---------- the walls ----------
      `along` runs left to right as you face a wall, from its middle; `out` is
@@ -735,11 +1031,10 @@ export function fitCinema({ scene, world, palette: p, scans, keep, timber, metal
     dado(wall, -length / 2, length / 2);
     cornice(wall, -length / 2, length / 2);
   }
-  const DOOR = { width: 284, height: 446 } as const;
-  for (const s of [-1, 1]) {
-    const edge = DOOR.width / 2 + 26;
-    dado(WALLS.front, s > 0 ? edge : -G.roomX, s > 0 ? G.roomX : -edge);
-  }
+  /** the doors, a little left of the aisle as you come in: `along` is measured the way you face that wall */
+  const DOOR = { width: 284, height: 446, along: 560 } as const;
+  dado(WALLS.front, -G.roomX, DOOR.along - DOOR.width / 2 - 26);
+  dado(WALLS.front, DOOR.along + DOOR.width / 2 + 26, G.roomX);
   cornice(WALLS.front, -G.roomX, G.roomX);
 
   /** how far along its wall a shelf reaches, with a hand to spare: nothing is hung where one stands */
@@ -814,12 +1109,15 @@ export function fitCinema({ scene, world, palette: p, scans, keep, timber, metal
     lamp.position.copy(from);
     scene.add(lamp);
   };
-  for (const s of [-1, 1]) sconce(WALLS.back, s * 560);
-  // on the side walls `along` is measured from the middle of the room: turned back into z here
-  // this one has the projection box next to it, and would shine straight through to the noticeboard
-  sconce(WALLS.left, midZ + 335, 640);
-  sconce(WALLS.right, 660 - midZ);
-  for (const s of [-1, 1]) sconce(WALLS.front, s * 236);
+  // `along` a side wall is measured from the middle of the room: turned back into z here
+  sconce(WALLS.back, -118);
+  sconce(WALLS.left, midZ + 1290);
+  sconce(WALLS.left, midZ - 24);
+  sconce(WALLS.right, -1020 - midZ);
+  sconce(WALLS.right, -470 - midZ);
+  sconce(WALLS.right, 596 - midZ, 900);
+  sconce(WALLS.front, -160);
+  sconce(WALLS.front, 330);
 
   /* ---------- the hung ceiling ---------- */
   const bowl = (x: number, z: number, from: number) => {
@@ -848,29 +1146,34 @@ export function fitCinema({ scene, world, palette: p, scans, keep, timber, metal
     // and underneath, a flat border for the lamps to be let into, round shallow coffers
     const field = { w: wide - 112, d: long - 112, border: 112 };
     const inner = { w: field.w - field.border * 2, d: field.d - field.border * 2 };
-    const strip = (w: number, h: number, d: number, dx: number, y: number, dz: number, ease = 2.4, of: THREE.Material = plaster) =>
-      fix(of, slab(w, h, d, { ease, grain: w > d ? "x" : "z" }), at(x + dx, RAFT.under + y, z + dz));
+    const strip = (w: number, h: number, d: number, dx: number, y: number, dz: number, ease = 2.4) =>
+      fix(plaster, slab(w, h, d, { ease, grain: w > d ? "x" : "z" }), at(x + dx, RAFT.under + y, z + dz));
     for (const s of [-1, 1]) {
       strip(field.border, 12, field.d, s * (field.w - field.border) / 2, 6, 0, 3);
-      strip(inner.w + 2, 12, field.border, 0, 7.5, s * (field.d - field.border) / 2, 3);
+      // skimmed over where they meet: one flat border, and no line across it
+      strip(inner.w + 5, 12, field.border, 0, 6.05, s * (field.d - field.border) / 2, 0.2);
     }
     const [columns, rows] = [3, 4];
     const bay = { w: inner.w / columns, d: inner.d / rows };
-    for (let i = 1; i < columns; i++) strip(30, 9, inner.d + 2, (i - columns / 2) * bay.w, 7.5, 0);
-    for (let i = 1; i < rows; i++) strip(inner.w + 2, 9, 30, 0, 9, (i - rows / 2) * bay.d);
-    // a bead inside each
+    for (let i = 1; i < columns; i++) strip(30, 9, inner.d + 16, (i - columns / 2) * bay.w, 7.5, 0, 0.9);
+    // the cross pieces come down to the same skim, or there is a hairline over every crossing
+    for (let i = 1; i < rows; i++) strip(inner.w + 16, 9, 30, 0, 7.55, (i - rows / 2) * bay.d, 0.9);
+    /** What is left open between two beams, one way: a bay against the border has half a beam fewer to give up. */
+    const open = (n: number, of: number, size: number) => {
+      const [from, to] = [(n - of / 2) * size + (n ? 15 : 0), (n + 1 - of / 2) * size - (n < of - 1 ? 15 : 0)];
+      return [(from + to) / 2, to - from] as const;
+    };
+    // a gilt bead inside each, all in one piece, and a finer one inside that
     for (let i = 0; i < columns; i++)
       for (let k = 0; k < rows; k++) {
-        const [dx, dz] = [(i + 0.5 - columns / 2) * bay.w, (k + 0.5 - rows / 2) * bay.d];
-        const [w, d] = [bay.w - 44 - (i === 1 ? 0 : -8), bay.d - 44];
-        for (const s of [-1, 1]) {
-          strip(9, 5, d - 18, dx + s * (w / 2 - 4.5), 9.6, dz, 2.2, gilt);
-          strip(w, 5, 9, dx, 9.7, dz + s * (d / 2 - 4.5), 2.2, gilt);
-        }
+        const [[dx, w], [dz, d]] = [open(i, columns, bay.w), open(k, rows, bay.d)];
+        // its outer edge is run into the plaster: left on show it was a line too fine to draw, and glittered
+        fix(gilt, framed(w, d, 3, 11, 5, 2).rotateX(Math.PI / 2), at(x + dx, RAFT.under + 9.6, z + dz));
+        fix(gilt, framed(w - 21, d - 21, 0, 4.4, 3.4, 1.4).rotateX(Math.PI / 2), at(x + dx, RAFT.under + 10.6, z + dz));
       }
-    // a bowl of opal glass in every other one down the middle: most of its light goes up, and the ceiling gives it back.
-    // none in the row nearest the programme, where from the door it would hang in front of it
-    for (const k of [1, 3]) bowl(x, z + (k + 0.5 - rows / 2) * bay.d, RAFT.under + 10);
+    // a bowl of opal glass in every other one over the aisle: most of its light goes up, and the ceiling gives it back.
+    // none over the seats, where it would hang in the way of the picture
+    for (const k of [1, 3]) bowl(x + open(0, columns, bay.w)[0], z + open(k, rows, bay.d)[0], RAFT.under + 10);
     // the lip that keeps the lamps out of sight
     for (const s of [-1, 1]) {
       fix(plaster, slab(6, RAFT.lip - RAFT.under - 30, long, { ease: 1.5, grain: "z" }), at(x + s * (wide / 2 - 3), (RAFT.lip + RAFT.under + 30) / 2, z));
@@ -879,7 +1182,7 @@ export function fitCinema({ scene, world, palette: p, scans, keep, timber, metal
   }
   /** a small light let into the hung ceiling: a brass ring with a lens in it */
   const recessed = (x: number, z: number) => {
-    fix(brass, turned([[15, 0], [22, -0.4], [24, -2.2], [21, -4], [17, -3.4], [15, -1]], 28), at(x, RAFT.under, z));
+    fix(brass, turned([[15, -1], [17, -3.4], [21, -4], [24, -2.2], [22, -0.4], [15, 0]], 28), at(x, RAFT.under, z));
     fix(lens, new THREE.CircleGeometry(15.6, 32).rotateX(Math.PI / 2), at(x, RAFT.under - 0.8, z));
   };
   const downlight = (x: number, z: number, candela: number, to: readonly [number, number], angle: number) => {
@@ -887,42 +1190,255 @@ export function fitCinema({ scene, world, palette: p, scans, keep, timber, metal
     const lamp = coneLamp({ colour: p.light, candela, at: new THREE.Vector3(x, RAFT.under - 7, z), to: new THREE.Vector3(to[0], FLOOR, to[1]), size: 15, angle, soft: 0.75, map: 2048 });
     scene.add(lamp, lamp.target);
   };
-  downlight(488, 70, 560_000, [510, 70], 0.9);
-  downlight(-170, 188, 640_000, [-250, 90], 0.86);
-  downlight(0, -908, 820_000, [-150, -890], 1);
+  /* The seats have one of their own, turned down; the other is over the case
+     of short films, and lights the end of the aisle on its way. */
+  downlight(490, -330, 300_000, [490, -560], 0.95);
+  downlight(-30, -930, 420_000, [-70, -1190], 0.62);
+  // and one over the aisle as you come in, on nothing but carpet, so with no shadow to throw
+  {
+    recessed(-196, 190);
+    const lamp = new THREE.SpotLight(new THREE.Color(p.light), 260_000, 900, 0.86, 1, 2);
+    lamp.position.set(-196, RAFT.under - 7, 190);
+    lamp.target.position.set(-196, FLOOR, 60);
+    scene.add(lamp, lamp.target);
+  }
 
-  /* ---------- a lamp over each bookcase, and a small one over the noticeboard ---------- */
-  const overShelf = (unit: Pick<Unit, "fx" | "fy" | "fz" | "rot" | "width" | "height">, front = 75, reachOut = 66, candela = 135_000) => {
+  /* ---------- lit cases ----------
+     The canon is up the way what is showing is up outside a picture house: in
+     shallow cases let into walnut, a brass frame round each and a lamp in its
+     head, pale inside. The boards are where world.ts stands the pieces. */
+  const lining = keep(
+    new THREE.MeshStandardMaterial({
+      color: "#a8977a",
+      roughness: 0.95,
+      emissive: new THREE.Color(p.light),
+      // the strip in the head of it, going down the back: bright under the lamp and gone by the shelf
+      emissiveMap: keep(
+        drawn(8, 128, (ctx) => {
+          const down = ctx.createLinearGradient(0, 0, 0, 128);
+          for (const [k, v] of [[0, 1], [0.08, 0.92], [0.3, 0.5], [0.65, 0.2], [1, 0.09]] as const) down.addColorStop(k, `rgb(${255 * v},${238 * v},${214 * v})`);
+          ctx.fillStyle = down;
+          ctx.fillRect(0, 0, 8, 128);
+        }),
+      ),
+      emissiveIntensity: 0.42,
+    }),
+  );
+  const MOUTH = 75;
+  const BACK = 6;
+  const vitrine = (unit: Unit) => {
     const from = at(unit.fx, up(unit.fy), unit.fz, (unit.rot * Math.PI) / 180);
     const place = (x: number, y: number, z: number, tip = 0) => from.clone().multiply(at(x, y, z, 0, tip));
-    const y = Math.min(unit.height / 2 + 40, ROOF - 26 - up(unit.fy));
-    const out = front + reachOut;
-    const length = Math.min(unit.width * 0.62, 460);
-    const trough = new THREE.CylinderGeometry(9.5, 9.5, length, 24, 1, true, -Math.PI * 0.62, Math.PI * 1.1).rotateZ(Math.PI / 2);
-    fix(hood, trough, place(0, y, out));
-    for (const s of [-1, 1]) {
-      fix(brass, new THREE.CylinderGeometry(9.8, 9.8, 3, 24).rotateZ(Math.PI / 2), place((s * length) / 2, y, out));
-      // the arm that holds it, from the top of the case
-      const reach = new THREE.Vector3(0, y + 5 - (unit.height / 2 - 2), out - front);
-      fix(brass, rod(2.6, reach.length(), 10).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), reach.clone().normalize())), place(s * length * 0.32, unit.height / 2 - 2 + reach.y / 2, front + reach.z / 2));
+    const { width: w, height: h, rows } = unit;
+    const tier = h / rows;
+    const deep = MOUTH - BACK;
+    const wall = -30; // the wall is this far behind its middle
+    // inside: a pale back, cheeks to match, and a strip lamp over each row
+    for (let r = 0; r < rows; r++) {
+      const top = h / 2 - tier * r;
+      fix(lining, new THREE.PlaneGeometry(w, tier), place(0, top - tier / 2, BACK));
+      for (const s of [-1, 1]) fix(lining, new THREE.PlaneGeometry(deep, tier).rotateY((-s * Math.PI) / 2), place(s * (w / 2 - 4), top - tier / 2, BACK + deep / 2));
+      // the tube is up behind the nosing: what you see is what it lights
+      fix(strip, rod(2.4, w - 26, 10).rotateZ(Math.PI / 2), place(0, top - (r ? 9.4 : 9), MOUTH - 8));
+      if (r) fix(timber, slab(w - 8, 12, deep, { ease: 1, grain: "x" }), place(0, top, BACK + deep / 2 - 1));
+      fix(bronze, slab(w - 8, 20, 3, { ease: 1.3, grain: "x" }), place(0, top - 3.4, r ? MOUTH : MOUTH - 2.4));
     }
-    fix(lens, rod(4.6, length - 10, 14).rotateZ(Math.PI / 2), place(0, y - 1.5, out));
-    // a long lamp is more than one point: a wide case gets two
-    const points = unit.width > 480 ? [-0.27, 0.27] : [0];
-    for (const k of points) {
-      const lamp = new THREE.SpotLight(new THREE.Color(p.light), candela, 900, 1.12, 0.7, 2);
-      lamp.position.setFromMatrixPosition(place(k * unit.width, y - 6, out + 26));
-      lamp.target.position.setFromMatrixPosition(place(k * unit.width * 0.9, -unit.height * 0.44, front - 30));
-      scene.add(lamp, lamp.target);
+    for (const s of [-1, 1]) fix(timber, slab(w, 16, deep, { ease: 1, grain: "x" }), place(0, (s * h) / 2, BACK + deep / 2 - 1));
+    // round it: brass, then walnut
+    const EDGE = 11;
+    const round = 30;
+    fix(bronze, framed(w, h, EDGE, 6, 11, 3.6), place(0, 0, MOUTH + 1));
+    fix(tarnished, framed(w - 14, h - 14, 0, 2.4, 4, 1), place(0, 0, MOUTH - 1));
+    const [ow, oh] = [w + EDGE * 2, h + EDGE * 2];
+    const front = MOUTH + 3;
+    for (const s of [-1, 1]) {
+      fix(timber, slab(round, oh, front - wall, { ease: 4, grain: "y" }), place(s * (ow / 2 + round / 2 - 1), 0, (front + wall) / 2));
+      fix(timber, slab(5, oh - 8, 3, { ease: 1.2, grain: "y" }), place(s * (ow / 2 + round / 2 - 1), 0, front + 0.8));
+    }
+    const full = ow + round * 2 - 2;
+    fix(timber, slab(full, 22, front - wall, { ease: 4, grain: "x" }), place(0, oh / 2 + 10, (front + wall) / 2));
+    fix(timber, slab(full + 12, 7, front - wall + 8, { ease: 3, grain: "x" }), place(0, oh / 2 + 24, (front + wall) / 2 + 4));
+    // and under it, panelled to the floor, where its name goes
+    const foot = G.floorY - unit.fy - h / 2 - EDGE;
+    const under = -oh / 2 - foot / 2;
+    const face = 83;
+    fix(timber, slab(full, 8, face - wall + 8, { ease: 3, grain: "x" }), place(0, -oh / 2 - 3, (face + wall) / 2 + 4));
+    fix(timber, slab(full - 6, foot - 5, face - wall, { ease: 2, grain: "x" }), place(0, under - 2.5, (face + wall) / 2));
+    fix(timber, slab(full + 2, 20, 6, { ease: 2.4, grain: "x" }), place(0, -oh / 2 - foot + 10, face + 1.6));
+    // where there is height for them, two cupboard doors below the name
+    const door = foot - 116;
+    if (door > 40) {
+      const wide = (full - 40) / 2;
+      const middle = -oh / 2 - foot + 26 + door / 2;
+      for (const s of [-1, 1]) {
+        fix(timber, framed(wide - 6, door - 2, 0, 17, 5, 1.6), place((s * wide) / 2, middle, face + 1.6));
+        fix(timber, slab(wide - 52, door - 48, 4, { ease: 1.8, grain: "x" }), place((s * wide) / 2, middle, face + 0.8));
+        fix(brass, new THREE.SphereGeometry(4.6, 14, 10), place(s * 14, middle + door * 0.18, face + 8));
+      }
     }
   };
-  const hood = keep(new THREE.MeshStandardMaterial({ color: "#c2a669", roughness: 0.32, metalness: 1, side: THREE.DoubleSide }));
-  for (const unit of world.units) if (unit.furniture === "shelf") overShelf(unit);
-  overShelf(world.board, 5, 58, 52_000);
+  const strip = keep(lightSource("#ffcf9a", 1.7));
+
+  /* What lights the fronts of them is out in the room: brass cans hung from the
+     ceiling. Two far enough off to reach the top row and the bottom alike, and
+     one between them turned down at the bottom row, which is further away. They
+     used to hang close in and be aimed at the foot, and the names along the top,
+     which are what anybody reads first, were the darkest thing in the case. */
+  const can = (pivot: THREE.Vector3, to: THREE.Vector3, roof: number, candela: number, angle: number, shadow: boolean) => {
+    const aim = to.clone().sub(pivot).normalize();
+    const turn = new THREE.Matrix4().compose(pivot, new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, -1, 0), aim), new THREE.Vector3(0.8, 0.8, 0.8));
+    fix(plate, turned([[12.4, -14], [13, -18.4], [14.8, -18], [14.8, -16], [14, -14], [14, 15], [12, 21], [6, 24.6], [0, 25]], 28), turn);
+    fix(strip, new THREE.CircleGeometry(12, 24).rotateX(Math.PI / 2), turn.clone().multiply(at(0, -13, 0)));
+    fix(brass, rod(2, roof - pivot.y, 10), at(pivot.x, (pivot.y + roof) / 2, pivot.z));
+    fix(brass, turned([[0, -4], [9, -3.6], [11, -1.4], [11, 0], [0, 0]], 24), at(pivot.x, roof, pivot.z));
+    const lit = pivot.clone().addScaledVector(aim, 24);
+    const lamp = shadow
+      ? coneLamp({ colour: p.light, candela, at: lit, to, size: 13, angle, soft: 1, map: 2048 })
+      : new THREE.SpotLight(new THREE.Color(p.light), candela, 0, angle, 1, 2);
+    lamp.position.copy(lit);
+    lamp.target.position.copy(to);
+    scene.add(lamp, lamp.target);
+  };
+  /** a place in front of something on a wall, from its middle */
+  const before = (face: Pick<Face, "fx" | "fz" | "rot">, x: number, y: number, z: number) => new THREE.Vector3(x, 0, z).applyMatrix4(at(face.fx, 0, face.fz, (face.rot * Math.PI) / 180)).setY(y);
+  const washers = (unit: Unit) => {
+    const { width: w } = unit;
+    const wide = w > 480;
+    // a narrow one can do with one can, and less of a run at it, which keeps that clear of the bowl over the aisle
+    const [middle, off, high] = [up(unit.fy), MOUTH + (wide ? 560 : 440), RAFT.under - 42];
+    for (const [i, k] of (wide ? [-0.27, 0.27] : [0]).entries()) can(before(unit, k * w, high, off), before(unit, k * w * 0.92, middle - 110, MOUTH), RAFT.under, wide ? 330_000 : 300_000, 0.95, i === 0);
+    if (wide) can(before(unit, 0, high, off), before(unit, 0, middle - 500, MOUTH), RAFT.under, 125_000, 0.6, false);
+  };
+  for (const unit of world.units) {
+    if (unit.furniture !== "shelf") continue;
+    vitrine(unit);
+    washers(unit);
+  }
+  // the noticeboard has brass round it too, and a small one of the same
+  {
+    const { fx, fy, fz, rot, width: w, height: h } = world.board;
+    fix(plate, framed(w, h, 8, 5, 13, 2.6), at(fx, up(fy), fz, (rot * Math.PI) / 180).multiply(at(0, 0, 2)));
+    can(before(world.board, 0, ROOF - 44, 195), before(world.board, 0, up(fy) - h * 0.46, 5), ROOF, 90_000, 0.62, false);
+    // a drawing pin has a head on it. where they are printed is in boardTexture
+    for (const [px, py] of [[120, 95], [520, 85]] as const)
+      fix(brass, turned([[0, 3.6], [2.4, 3.2], [4.4, 1.6], [5.2, 0]], 20).rotateX(Math.PI / 2), at(fx, up(fy), fz, (rot * Math.PI) / 180).multiply(at((px / 640 - 0.5) * (w - 18), (0.5 - py / 470) * (h - 18), 5.3)));
+  }
+
+  /* ---------- the short films ----------
+     A travelling case, the kind prints went round the country in: black fibre
+     over ply, steel at every corner, a strap to do it up with. The lid is off
+     it. The cans that came in it are on the end of the stage. */
+  movable("crate", (_, { width: across, depth: along_ }) => {
+    const unit = world.units.find((u) => u.furniture === "crate")!;
+    under(across, along_, 52, 0.75);
+    const from = at(0, G.floorY - unit.fy, 0);
+    const place = (x: number, y: number, z: number, tip = 0, turn = 0) => from.clone().multiply(at(x, y, z, turn, tip));
+    const { width: w, height: h } = unit;
+    const deep = 104;
+    // its floor is a false one: what is in it stands high enough for all that is said on it to be read over the front
+    const raised = G.floorY - unit.fy - h / 2;
+    const [wide, foot] = [w + 22, -h / 2 - raised];
+    const tall = h - 34 + raised;
+    const lip = raised + 21;
+    const board = (bw: number, bh: number, bd: number, x: number, y: number, z: number) => fix(fibre, slab(bw, bh, bd, { ease: 2.2 }), place(x, y, z));
+    board(wide, tall, 8, 0, foot + tall / 2, -deep / 2);
+    board(wide, lip, 8, 0, foot + lip / 2, deep / 2);
+    // the lid stands open behind, and what is in it is written on a card held off that by two steel arms
+    board(wide - 20, h + 50 - 60, 7, 0, 55, -deep / 2 + 9);
+    for (const s of [-1, 1]) {
+      fix(zinc, slab(8, 3, 74, { ease: 0.8 }), place(s * (Math.min(w - 30, 300) / 2 - 12), h / 2 + 24, -9));
+      fix(zinc, slab(13, h - 14, 2, { ease: 0.7 }), place(s * (wide / 2 - 17), 55, -deep / 2 + 13.4));
+    }
+    board(wide - 8, 9, deep - 6, 0, -h / 2 + 1, 0);
+    // its sides come down from the back to the front in one slope
+    const cheek = new THREE.Shape().moveTo(-deep / 2, 0).lineTo(deep / 2, 0).lineTo(deep / 2, lip).lineTo(-deep / 2 + 26, tall).lineTo(-deep / 2, tall).closePath();
+    for (const s of [-1, 1]) fix(fibre, sawn(cheek, 8, 2).rotateY(-Math.PI / 2), place(s * (wide / 2 - 4), foot, 0));
+    // angle steel along what gets knocked, and a rivet every hand's breadth
+    const rivet = (x: number, y: number, z: number, turn = 0) => fix(zinc, new THREE.SphereGeometry(2.3, 10, 6).scale(1, 1, 0.5), place(x, y, z, 0, turn));
+    const strap = (bw: number, bh: number, x: number, y: number, z: number) => fix(zinc, slab(bw, bh, 2, { ease: 0.7 }), place(x, y, z));
+    const face = deep / 2 + 4.6;
+    strap(wide + 2, 13, 0, foot + 7, face);
+    strap(wide + 2, 11, 0, foot + lip - 5, face);
+    for (const s of [-1, 1]) {
+      strap(15, lip, s * (wide / 2 - 6.6), foot + lip / 2, face + 0.5);
+      fix(zinc, slab(2, lip, 15, { ease: 0.7 }), place(s * (wide / 2 + 0.8), foot + lip / 2, deep / 2 - 3));
+      fix(zinc, slab(2, tall, 13, { ease: 0.7 }), place(s * (wide / 2 + 0.8), foot + tall / 2, -deep / 2 + 3));
+      fix(zinc, slab(2, 12, deep, { ease: 0.7 }), place(s * (wide / 2 + 0.6), foot + 6.5, 0));
+      for (const y of [12, lip - 12]) rivet(s * (wide / 2 - 6.6), foot + y, face + 1.8);
+    }
+    const along = Math.max(2, Math.round(wide / 58));
+    for (let i = 1; i < along; i++) for (const y of [7, lip - 5]) rivet((i / along - 0.5) * wide, foot + y, face + 1.2);
+    // stencilled on, through card, a long time ago
+    fix(stencil, print(112, 28, [0, 0, 512, 128], { w: 512, h: 128 }), place(-wide / 2 + 92, foot + lip / 2, deep / 2 + 4.3));
+    // a leather strap over the front, and its buckle
+    fix(hide, slab(17, lip + 1, 3, { ease: 1.2 }), place(wide / 2 - 62, foot + lip / 2 + 0.5, face + 1.4, 0));
+    fix(plate, framed(18, 14, 3, 1, 3, 1), place(wide / 2 - 62, foot + lip * 0.6, face + 3.6));
+  });
+
+  /* ---------- the carpet ----------
+     The same roses from wall to wall, but not the same carpet: walked pale and
+     flat from the doors down the aisle, still dark under the seats and along
+     the skirting where no foot goes, and darker again where anything stands. */
+  {
+    const shell_ = scene.children.filter((o): o is THREE.Mesh => (o as THREE.Mesh).geometry?.type === "PlaneGeometry");
+    const bare = shell_.find((m) => m.rotation.x < -1)!;
+    const [columns, lines] = [120, 132];
+    const { x0, x1, z0, z1 } = { x0: -G.roomX, x1: G.roomX, z0: G.backZ, z1: G.frontZ };
+    const laid = new THREE.PlaneGeometry(x1 - x0, z1 - z0, columns, lines);
+    const position = laid.getAttribute("position");
+    const uv = laid.getAttribute("uv") as THREE.BufferAttribute;
+    const colour = new Float32Array(position.count * 3);
+    const smooth = THREE.MathUtils.smoothstep;
+    // the way people go: in at the doors, along the aisle to the programme, across to the screen, and into the back row
+    const trail: readonly (readonly [number, number, number, number])[] = [
+      [-560, 760, -330, 330], [-330, 330, -190, -300], [-190, -300, -430, -900], [-430, -900, -560, -1250],
+      [-250, -500, 60, -960], [60, -960, 640, -1120], [-330, 330, 420, 260], [-560, -700, -860, -640], [420, 260, 820, 170],
+    ];
+    const from = (x: number, z: number) => {
+      let near = Infinity;
+      for (const [ax, az, bx, bz] of trail) {
+        const t = THREE.MathUtils.clamp(((x - ax) * (bx - ax) + (z - az) * (bz - az)) / ((bx - ax) ** 2 + (bz - az) ** 2), 0, 1);
+        near = Math.min(near, Math.hypot(x - ax - (bx - ax) * t, z - az - (bz - az) * t));
+      }
+      return near;
+    };
+    /** what is bolted to it, how far its shade spreads, and how dark it is underneath */
+    const stands = world.things
+      .filter((s) => s.built && s.key !== "board")
+      .map((s) => {
+        if (s.key.startsWith("row")) return { ...s, soft: 74, much: 0.62 };
+        const shelf = world.units.some((u) => u.key === s.key);
+        return { ...s, width: s.width + (shelf ? 90 : 0), depth: s.depth + (shelf ? 22 : 0), soft: 58, much: 0.74 };
+      });
+    const shade = (x: number, z: number) => {
+      let left = 1;
+      for (const s of stands) {
+        const t = (s.rot * Math.PI) / 180;
+        const [dx, dz] = [x - s.x, z - s.z];
+        const [u, v] = [dx * Math.cos(t) - dz * Math.sin(t), dx * Math.sin(t) + dz * Math.cos(t)];
+        const out = Math.hypot(Math.max(0, Math.abs(u) - s.width / 2), Math.max(0, Math.abs(v) - s.depth / 2));
+        left *= 1 - s.much * (1 - Math.min(1, out / s.soft)) ** 1.7;
+      }
+      return left;
+    };
+    for (let i = 0; i < position.count; i++) {
+      const [x, z] = [position.getX(i), (z0 + z1) / 2 - position.getY(i)];
+      uv.setXY(i, (x - x0) / METRE, (z1 - z) / METRE);
+      const trod = smooth(105 + 95 * wander(x * 0.011 + z * 0.007, 21) - from(x, z), 0, 130);
+      const edge = Math.min(G.roomX - Math.abs(x), z - z0, z1 - z);
+      const stain = 0.86 + 0.28 * wander(x * 0.006 + wander(z * 0.008, 22) * 2, 23) * wander(z * 0.005 + wander(x * 0.007, 24) * 2, 25) + 0.1 * wander(x * 0.031 + z * 0.027, 26);
+      const k = stain * 0.92 * (0.7 + 0.3 * smooth(edge, 6, 120)) * shade(x, z);
+      // what comes off on it is the grey of the street, so where it is worn it is paler and less brown
+      colour.set([k * (1.62 + 1.2 * trod), k * (1.6 + 1.5 * trod), k * (1.56 + 1.75 * trod)], i * 3);
+    }
+    laid.setAttribute("color", new THREE.BufferAttribute(colour, 3));
+    bare.geometry.dispose();
+    bare.geometry = laid;
+  }
 
   /* ---------- the seats ---------- */
   const PITCH = 110;
-  const COUNT = 4;
+  const COUNT = 5;
   type Part = [THREE.Material, THREE.BufferGeometry];
   const HINGE = at(0, 73, -17);
   const LEAN = at(0, 60, -27, 0, -0.2);
@@ -953,7 +1469,8 @@ export function fitCinema({ scene, world, palette: p, scans, keep, timber, metal
     });
     return [
       [seatVelvet, stuffed.translate(0, h / 2 + 4, 0).applyMatrix4(LEAN)],
-      [shell, veneer.translate(0, h / 2 - 8, -9).applyMatrix4(LEAN)],
+      // no two from the same height up the tree
+      [shell, veneered(veneer, w + 4, (seed * 0.381) % 1).translate(0, h / 2 - 8, -9).applyMatrix4(LEAN)],
     ];
   };
   /** the cushion, sprung to tip up when nobody is on it */
@@ -988,24 +1505,25 @@ export function fitCinema({ scene, world, palette: p, scans, keep, timber, metal
   // drawn from the side, front to the right: turned so the front is the way the seat faces
   const side = (outline: THREE.Shape, thick: number, ease?: number) => sawn(outline, thick, ease).rotateY(-Math.PI / 2);
 
-  for (const [letter, key] of [["a", "row-a"], ["b", "row-b"]] as const) {
-    const { x, z, rot } = spot(key);
+  /** the ones left down, as if somebody has only just got up */
+  const LEFT_DOWN = { "row-a": [1], "row-b": [2, 3], "row-c": [0] } as const;
+  for (const [n, [letter, key]] of ([["a", "row-a"], ["b", "row-b"], ["c", "row-c"]] as const).entries()) {
+    const { x, z, rot } = spot(key)!;
     const row = at(x, FLOOR, z, (rot * Math.PI) / 180);
     const put_ = (dx: number, dy: number, dz: number, turn = 0) => row.clone().multiply(at(dx, dy, dz, turn));
     for (let i = 0; i < COUNT; i++) {
       const across = (i - (COUNT - 1) / 2) * PITCH;
-      // two have been left down, as if somebody has only just got up
-      const down = key === "row-a" ? i === 1 || i === 2 : i === 2;
-      const seed = i * 7 + (key === "row-a" ? 100 : 0);
+      const down = (LEFT_DOWN[key] as readonly number[]).includes(i);
+      const seed = i * 7 + n * 100;
       // and one of them left the programme behind
-      if (key === "row-a" && i === 2) fix(card, leaflet(3), put_(across, 0, 0).multiply(HINGE).multiply(at(0, 0, 0, 0, -0.05)).multiply(at(-9, 25, 40, 0.5)));
+      if (key === "row-b" && i === 3) fix(card, leaflet(3), put_(across, 0, 0).multiply(HINGE).multiply(at(0, 0, 0, 0, -0.05)).multiply(at(-9, 25, 40, 0.5)));
       for (const [material, piece] of [...back(seed), ...cushion(!down, seed + 3)]) {
-        // no two shells from the same stretch of tree
+        // and no two of the rest from the same stretch of cloth, or board
         const uv = piece.getAttribute("uv") as THREE.BufferAttribute;
-        for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) + i * 0.31 + (key === "row-a" ? 0.17 : 0), uv.getY(k) + i * 0.23);
+        if (material !== shell) for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) + i * 0.31 + n * 0.17, uv.getY(k) + i * 0.23 + n * 0.11);
         fix(material, piece, put_(across, 0, 0));
       }
-      const number = String(i + 1) as "1" | "2" | "3" | "4";
+      const number = String(i + 1) as "1" | "2" | "3" | "4" | "5";
       const tag = put_(across, 0, 0).multiply(LEAN).multiply(at(0, 86, -12.4, Math.PI));
       fix(brass, new THREE.CylinderGeometry(8, 8.4, 2, 32).rotateX(Math.PI / 2), tag);
       fix(plates, token(7.6, PLATES[number]), tag.clone().multiply(at(0, 0, 1.4)));
@@ -1019,13 +1537,18 @@ export function fitCinema({ scene, world, palette: p, scans, keep, timber, metal
         fix(stick, side(end, 13, 3), put_(out, 0, 0));
         fix(seatVelvet, side(inset, 4, 1.8), put_(out + way * 7, 0, 0));
         // a light down by the floor on the ends you come to first, so nobody has to feel for the step
-        if (way < 0) {
-          const low = put_(out + way * 6.5, 21, 6, (way * Math.PI) / 2);
-          fix(brass, slab(30, 13, 7, { ease: 2.4 }), low.clone().multiply(at(0, 5, 3.4)));
-          fix(glimmer, slab(24, 7, 3.4, { ease: 1.4 }), low.clone().multiply(at(0, -3.6, 3.6)));
-          const pool = new THREE.SpotLight(new THREE.Color(p.light), 9_500, 260, 1.15, 0.9, 2);
-          pool.position.setFromMatrixPosition(low.clone().multiply(at(0, -2, 8)));
-          pool.target.position.setFromMatrixPosition(low.clone().multiply(at(0, -21, 24)));
+        if (put_(way, 0, 0).elements[12]! < x) {
+          const low = put_(out + way * 6.5, 25, 6, (way * Math.PI) / 2);
+          // a brass plate with a hooded slot in it, and behind the slot a lens nobody has cleaned lately. the hood is
+          // painted, and slopes: bright metal laid flat was a white bar as far off as you could see it
+          fix(plate, slab(38, 22, 2.4, { ease: 1 }), low.clone().multiply(at(0, 0, 1.4)));
+          fix(glimmer, new THREE.PlaneGeometry(26, 7.5), low.clone().multiply(at(0, -2.6, 2.8)));
+          fix(dark, slab(30, 1.8, 9, { ease: 0.8 }), low.clone().multiply(at(0, 1.4, 5.6, 0, 0.62)));
+          for (const t of [-1, 1]) fix(dark, slab(1.8, 8.4, 5, { ease: 0.7 }), low.clone().multiply(at(t * 14.4, -2.4, 4.4)));
+          for (const t of [-1, 1]) fix(brass, new THREE.SphereGeometry(1.3, 8, 6).scale(1, 1, 0.5), low.clone().multiply(at(t * 16.4, 7.6, 2.7)));
+          const pool = new THREE.SpotLight(new THREE.Color("#ffbf80"), 11_000, 240, 1.25, 1, 2);
+          pool.position.setFromMatrixPosition(low.clone().multiply(at(0, -2, 6)));
+          pool.target.position.setFromMatrixPosition(low.clone().multiply(at(0, -24, 30)));
           scene.add(pool, pool.target);
         }
         // the row's letter, where you can read it from the aisle
@@ -1037,80 +1560,122 @@ export function fitCinema({ scene, world, palette: p, scans, keep, timber, metal
     }
   }
 
-  /* ---------- the curtains round the set ----------
-     A velvet box above it, folds to the floor either side, and more of the
-     same behind, so the set hangs in cloth rather than on a wall. */
+  /* ---------- the screen ----------
+     Matte white cloth laced into a black border, on a low stage, in a mouth
+     of velvet: folds to the boards either side of it, a gathered heading
+     above, and shaded lamps along the edge of the stage to light the cloth
+     from its feet. What is on it is thrown from the other end of the room. */
   {
     const { set } = world;
-    const wall = WALLS.right;
-    const along = (z: number) => z - midZ;
-    const shelf = world.units.find((u) => u.furniture === "shelf" && u.rot === -90);
-    // up to the bookcase, wherever this canon's stops, and as far the other way
-    const from = Math.max(set.z - set.length / 2 - 142, shelf ? shelf.fz + shelf.width / 2 + 34 : -Infinity);
-    const to = set.z + set.length / 2 + 170;
-    const inner = [set.z - set.length / 2 - 6, set.z + set.length / 2 + 8] as const;
-    const top = TALL - 4;
-    const drop = (a: number, b: number, folds: number, depth: number, seed: number, out: number, foot: number, cuts?: readonly [number, number]) =>
-      fix(curtainVelvet, curtain(b - a, top - foot, folds, depth, seed, cuts), on(wall, along((a + b) / 2), (top + foot) / 2, out));
-    drop(from + 4, inner[0], 5, 17, 3, 46, 2);
-    drop(inner[1], to - 4, 6, 17, 11, 46, 2);
-    drop(inner[0] - 12, inner[1] + 12, 24, 7, 19, 15, 130, [8, 6]);
-    // the pelmet: short folds round three sides of a board, with braid along the hem
-    const front = 122;
-    const hem = 534; // clear of the top of the set, by a hand
-    const gathers = (length: number, seed: number) => curtain(length, top - hem, Math.round(length / 21), 4.6, seed, [12, 6]);
-    const trim = (length: number, seed: number) => {
-      // a fringe hangs straighter than the cloth it is sewn to, and just proud of it
-      const strip = curtain(length, 17, Math.round(length / 21), 1.5, seed, [12, 2]);
-      const position = strip.getAttribute("position") as THREE.BufferAttribute;
-      const uv = strip.getAttribute("uv") as THREE.BufferAttribute;
-      for (let i = 0; i < position.count; i++) {
-        position.setZ(i, position.getZ(i) + 6.6);
-        uv.setXY(i, (position.getX(i) + length / 2) / 18, position.getY(i) / 17 + 0.5);
-      }
-      // too shallow to be dark in its folds
-      return shaded(strip, new Float32Array(position.count).fill(1));
-    };
-    const long = to - from;
-    const middle = along((from + to) / 2);
-    for (const [piece, y, material] of [[gathers, (top + hem) / 2, curtainVelvet], [trim, hem + 4, braid]] as const) {
-      fix(material, piece(long, 5), on(wall, middle, y, front));
-      for (const s of [-1, 1]) {
-        const corner = on(wall, middle + (s * long) / 2, y, front / 2).multiply(at(0, 0, 0, (s * Math.PI) / 2));
-        fix(material, piece(front, 5 + s), corner);
-      }
+    const { width: w, height: h, foot } = set.picture;
+    const wall = WALLS.back;
+    const S = (x: number, y: number, out: number, tip = 0) => on(wall, set.x + x, y, out, tip);
+    const half = set.length / 2;
+    const middle = foot + h / 2;
+    const STAGE = 38;
+    // nothing behind it but painted board
+    fix(dark, slab(half * 2 - 4, TALL - 8, 4), S(0, TALL / 2, 24));
+    // the border: cloth so black it has no surface, so the picture has an edge and the wall has not
+    fix(masking, framed(w, h, 46, 1.5, 7, 1.2), S(0, middle, HUNG + 2.6));
+    const inner = w / 2 + 16;
+    const [head, hem] = [TALL - 38, foot + h + 5];
+    /* The drapes stop short of the walls either side. The one on the right used
+       to hang through the rail and the panelling, and come out again below it. */
+    const edge = half - 14;
+    for (const [from, to, seed] of [[-edge, -inner, 3], [inner, edge, 12]] as const) {
+      fix(curtainVelvet, hung(straight(from, to, 0), head - STAGE - 0.6, { pitch: 27, deep: 19, seed, breaks: true }), S(0, (head + STAGE + 0.6) / 2, HUNG + 32));
+      fix(gloom, shadow(to - from - 6, 20, 15, 0.8), S((from + to) / 2, STAGE + 0.5, HUNG + 46));
     }
-    fix(timber, slab(long + 14, 11, front + 9, { ease: 3 }), on(wall, middle, TALL - 6, front / 2 + 3));
-    // each of them has a lamp of its own in the ceiling, far enough out to light the folds from the front
-    for (const [a, b, near] of [[from, inner[0], 0], [inner[1], to, -285]] as const) {
-      const z = (a + b) / 2;
-      recessed(488, z + near);
-      const lamp = new THREE.SpotLight(new THREE.Color(p.light), 400_000, 1100, 0.42, 1, 2);
-      lamp.position.set(488, RAFT.under - 7, z + near);
-      // a little past the middle of it, away from the glass of the set
-      lamp.target.position.set(G.roomX - 46, FLOOR + 250, z + Math.sign(z - set.z) * 40);
+    /* The heading: one length of cloth from the wall, round the corner of a box
+       and along to the other wall, and a fringe sewn all the way along its hem.
+       The box is what the room's own cornice turns out round, and its underside
+       is boarded over: you can stand here and look up into it. */
+    const front = 124;
+    const [left, right] = [-half + 3, G.roomX - set.x];
+    const rail = cornered(left, right - 1, front, 13);
+    const [cloth, fall] = [{ pitch: 25, deep: 9, seed: 5 }, head - hem + 6];
+    const heading = S(0, head + 4 - fall / 2, 0);
+    fix(curtainVelvet, hung(rail, fall, { ...cloth, cuts: [14, 6] }), heading);
+    // seventeen of fringe, the last third of it below the cloth
+    const trimmed = [1 - 11 / fall, 1 + 6 / fall] as const;
+    const braided = hung(rail, fall, { ...cloth, cuts: [14, 2], proud: 1.3, only: trimmed });
+    {
+      const uv = braided.getAttribute("uv") as THREE.BufferAttribute;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * METRE) / 1.7 / 18, 1 - ((-uv.getY(i) * METRE) / fall - trimmed[0]) / (trimmed[1] - trimmed[0]));
+      // gold thread, and too shallow to be dark in its folds
+      fix(braid, shaded(braided, new Float32Array(uv.count).fill(1)), heading);
+    }
+    for (const [tall, d, y] of [[15, 34, TALL - 7.5], [13, 23, TALL - 21.5], [11, 13, TALL - 33.5]] as const)
+      fix(timber, slab(right - left + d, tall, front + d, { ease: 3, grain: "x" }), S((right + left - d) / 2, y + 0.6, (front + d) / 2));
+    fix(dark, slab(right - left - 10, 3, front - 12, { ease: 0.5 }), S((right + left) / 2, hem + 20, (front - 12) / 2));
+
+    // the stage: boards along it, a rounded nosing, panels under that
+    const deep = set.depth;
+    for (let i = 0; i < 5; i++) fix(stick, slab(half * 2 - 2, 6, deep / 5 - 0.8, { ease: 0.9, grain: "x" }), S(0, STAGE - 3 - (i % 2) * 0.3, (i + 0.5) * (deep / 5) - 2));
+    fix(timber, slab(half * 2 + 6, 8, 12, { ease: 3.8, grain: "x" }), S(0, STAGE - 3.4, deep - 2));
+    fix(timber, slab(half * 2, STAGE - 8, 8, { grain: "x" }), S(0, (STAGE - 8) / 2, deep - 7));
+    fix(timber, slab(half * 2 + 2, 9, 6, { ease: 2.4, grain: "x" }), S(0, 4.5, deep - 1));
+    for (let i = 0; i < 8; i++) fix(timber, slab(108, 13, 4, { ease: 1.8, grain: "x" }), S((i - 3.5) * 133, 19.5, deep - 2.4));
+
+    /* The cans the short films came in, on the end of the stage the case is
+       nearest, between one footlight and the next: the top one put down in a
+       hurry, and one stood on its edge against the rest. */
+    const heapOf = -half + 107;
+    // from the rim down and in, and up: a profile taken the other way about is turned inside out
+    const can = (x: number, y: number, z: number, turn: number) => {
+      const where = S(heapOf + x, STAGE + y, deep - 41 + z).multiply(at(0, 0, 0, turn));
+      fix(tin, turned([[0, 0], [33.4, 0], [34.2, 0.6], [34.2, 4], [35, 4.4], [35, 7], [34.6, 8.8], [33, 9.6], [29.5, 9.6], [28, 8.4], [11, 8.4], [10, 9], [0, 9]], 52), where);
+      fix(stub, print(25, 9.4, [0, 128, 256, 96], PAPER).rotateX(-Math.PI / 2), where.clone().multiply(at(2, 9.3, 18, 0.12)));
+    };
+    for (const [k, [x, z, turn]] of ([[0, 0, 0.3], [2, -1.5, 1.4], [-1.5, 1, 2.2], [1, 2, 0.8], [6, -4, 0.2]] as const).entries()) can(x, k * 10.3, z, turn);
+
+    /* Footlights: a shell of amber glass behind each bulb, its back to the seats
+       and glowing through. The fans on the walls are the same shell, in opal. */
+    const amber = keep(lightSource("#ffae62", 0.62, { emissiveMap: opal.emissiveMap, color: "#6b4c28", roughness: 0.35, side: THREE.DoubleSide }));
+    flat.add(amber);
+    const scallop = fan.clone().scale(0.4, 0.42, 0.62);
+    const lamps = 9;
+    for (let i = 0; i < lamps; i++) {
+      const x = (i / (lamps - 1) - 0.5) * (half * 2 - 90);
+      fix(amber, scallop.clone(), S(x, STAGE - 2.4, deep - 31, -0.16));
+      fix(tarnished, slab(30, 3, 15, { ease: 1.2 }), S(x, STAGE + 1.2, deep - 26));
+      fix(strip, new THREE.SphereGeometry(2.4, 10, 8), S(x, STAGE + 5.4, deep - 33.5));
+      fix(gloom, shadow(26, 9, 9, 0.6), S(x, STAGE + 0.5, deep - 26));
+    }
+    scallop.dispose();
+    for (const s of [-1, 1]) {
+      // from between the two shells in front of it, and wide enough to have no edge anybody could find
+      const lamp = new THREE.SpotLight(new THREE.Color("#ffc58a"), 46_000, 900, 1.35, 1, 2);
+      lamp.position.setFromMatrixPosition(S(s * 436, STAGE + 12, deep - 14));
+      lamp.target.position.setFromMatrixPosition(S(s * 452, 170, HUNG + 30));
       scene.add(lamp, lamp.target);
     }
   }
 
   /* ---------- the projection room ----------
-     A walnut box on the long wall with a window in it, and the projector
-     behind the glass looking straight across at the set. */
+     A walnut box on the wall behind the seats with a window in it, and the
+     projector behind the glass looking over their heads at the screen. */
+  const throat = new THREE.Vector3();
   {
-    const place = spot("projection");
-    const box: Wall = { x: -G.roomX, z: place.z, turn: Math.PI / 2 };
+    const place = spot("projection")!;
     const { width, depth } = place;
-    const front: Wall = { ...box, x: box.x + depth };
-    const port = { w: 168, h: 112, y: 350 };
+    const box: Wall = { x: place.x, z: G.frontZ, turn: Math.PI };
+    const front: Wall = { ...box, z: box.z - depth };
+    const port = { w: 168, h: 112, y: 362 };
     const thick = 9;
-    const boards = (w: number, h: number, along: number, y: number) => fix(shell, slab(w, h, thick, { ease: 2.2, grain: "y" }), on(front, along, y, -thick / 2));
+    /* Two leaves of veneer, each opened out as wide as half the wall, and the
+       window cut through where they meet: above it, below it and either side the
+       figure runs on. */
+    const boards = (w: number, h: number, along: number, y: number) =>
+      fix(shell, veneered(slab(w, h, thick, { ease: 0.05, grain: "y" }), width / 2, y / ((width / 2) * LEAF) + 0.3, along + width / 4), on(front, along, y, -thick / 2));
     boards(width, port.y - port.h / 2, 0, (port.y - port.h / 2) / 2);
     boards(width, TALL - port.y - port.h / 2, 0, (TALL + port.y + port.h / 2) / 2);
     for (const s of [-1, 1]) {
       const beside = (width - port.w) / 2;
       boards(beside, port.h, (s * (port.w + beside)) / 2, port.y);
-      fix(shell, slab(thick, TALL, depth - thick, { ease: 1, grain: "y" }), on(box, s * (width / 2 - thick / 2), TALL / 2, (depth - thick) / 2));
-      const placed: Wall = { x: box.x + depth / 2, z: box.z - s * (width / 2), turn: s > 0 ? Math.PI : 0 };
+      fix(shell, veneered(slab(thick, TALL, depth - thick, { ease: 1, grain: "y" }), depth, 0.1), on(box, s * (width / 2 - thick / 2), TALL / 2, (depth - thick) / 2));
+      const beside_ = new THREE.Vector3().setFromMatrixPosition(on(box, s * (width / 2), 0, depth / 2));
+      const placed: Wall = { x: beside_.x, z: beside_.z, turn: box.turn + (s * Math.PI) / 2 };
       dado(placed, -depth / 2, depth / 2);
       cornice(placed, -depth / 2, depth / 2 + 34);
       // a post up each corner, over the joint
@@ -1133,18 +1698,20 @@ export function fitCinema({ scene, world, palette: p, scans, keep, timber, metal
     const sill = port.y - port.h / 2 - 5;
     fix(dark, slab(width - 30, 3, depth - 20), on(box, 0, port.y + port.h / 2 + 26, depth / 2 - 6));
     fix(dark, slab(width - 30, 190, 3), on(box, 0, port.y, 4));
-    fix(shell, slab(width - 30, 7, depth - 22, { grain: "x" }), on(box, 0, sill, depth / 2 - 6));
+    fix(stick, slab(width - 30, 7, depth - 22, { grain: "x" }), on(box, 0, sill, depth / 2 - 6));
     const projector = scans.model("projector", 1.7);
     if (projector) {
-      // swung round on its shelf, the way it is left after the last reel
-      projector.applyMatrix4(on(box, -22, sill + 3.5, 52).multiply(at(0, 0, 0, 0.78)));
+      projector.applyMatrix4(on(box, -6, sill + 3.5, 52));
       scene.add(projector);
     }
+    // its lens, running: a disc of light the size of a coin, too bright to look at
+    throat.setFromMatrixPosition(on(box, -6, port.y - 29, 80));
+    fix(lens, new THREE.CircleGeometry(3.4, 24), on(box, -6, port.y - 29, 80));
     // cans of film, stacked as they came out of it
     for (const [k, turn] of [0, 0.4, -0.3].entries())
       fix(plate, turned([[0, 0], [23, 0], [24, 0.6], [24, 5.6], [23.4, 6.4], [21.5, 6.6], [21, 6], [6, 6], [5, 5.4], [0, 5.4]], 44), on(box, 56 + turn * 5, sill + 3.6 + k * 6.9, 60 + turn * 4));
     fix(lens, new THREE.SphereGeometry(4.5, 16, 12), on(box, -4, port.y + port.h / 2 + 10, 92));
-    fix(brass, turned([[0, 18], [3, 17], [11, 4], [12, 0], [11, 0]], 24), on(box, -4, port.y + port.h / 2 + 10, 92));
+    fix(brass, turned([[11, 0], [12, 0], [11, 4], [3, 17], [0, 18]], 24), on(box, -4, port.y + port.h / 2 + 10, 92));
     // thrown down and back by its shade: straight out, it would light the brass on the far side of the boards
     const lamp = new THREE.SpotLight(new THREE.Color("#ffc98e"), 120_000, 260, 1.12, 0.5, 2);
     lamp.position.setFromMatrixPosition(on(box, -10, port.y + port.h / 2 + 4, 98));
@@ -1157,9 +1724,10 @@ export function fitCinema({ scene, world, palette: p, scans, keep, timber, metal
     const wall = WALLS.front;
     const { width, height } = DOOR;
     const glow = keep(lightSource(p.light, 1.5, { emissiveMap: keep(frosted()), roughness: 0.25 }));
+    const { along } = DOOR;
     for (const s of [-1, 1]) {
-      const middle = (s * width) / 4;
-      fix(shell, slab(width / 2 - 2, height, 8, { ease: 1.6, grain: "y" }), on(wall, middle, height / 2, 5));
+      const middle = along + (s * width) / 4;
+      fix(shell, veneered(slab(width / 2 - 2, height, 8, { ease: 1.6, grain: "y" }), width / 2 - 2, 0.55), on(wall, middle, height / 2, 5));
       // a round window, and the foyer still lit on the other side of it
       const eye = on(wall, middle, 318, 9);
       fix(brass, new THREE.TorusGeometry(31, 4, 10, 40), eye);
@@ -1169,11 +1737,11 @@ export function fitCinema({ scene, world, palette: p, scans, keep, timber, metal
       fix(plate, slab(width / 2 - 26, 46, 1.8, { ease: 0.8 }), on(wall, middle, 30, 9.8));
       fix(plate, slab(19, 72, 1.8, { ease: 0.8 }), on(wall, middle - s * (width / 4 - 17), 214, 9.8));
       // the frame, stepped back twice
-      fix(timber, slab(16, height, 22, { ease: 3 }), on(wall, s * (width / 2 + 8), height / 2, 11));
-      fix(timber, slab(14, height + 16, 13, { ease: 3 }), on(wall, s * (width / 2 + 21), (height + 16) / 2, 6.5));
+      fix(timber, slab(16, height, 22, { ease: 3 }), on(wall, along + s * (width / 2 + 8), height / 2, 11));
+      fix(timber, slab(14, height + 16, 13, { ease: 3 }), on(wall, along + s * (width / 2 + 21), (height + 16) / 2, 6.5));
     }
-    fix(timber, slab(width + 32, 16, 22, { ease: 3 }), on(wall, 0, height + 8.5, 11.2));
-    fix(timber, slab(width + 56, 14, 13, { ease: 3 }), on(wall, 0, height + 23, 6.6));
+    fix(timber, slab(width + 32, 16, 22, { ease: 3 }), on(wall, along, height + 8.5, 11.2));
+    fix(timber, slab(width + 56, 14, 13, { ease: 3 }), on(wall, along, height + 23, 6.6));
     // the way out, for when the lights go down
     const sign = drawn(420, 120, (ctx) => {
       ctx.fillStyle = "#08261c";
@@ -1184,16 +1752,16 @@ export function fitCinema({ scene, world, palette: p, scans, keep, timber, metal
       ctx.textBaseline = "middle";
       ctx.fillText("way out", 210, 60);
     });
-    fix(brass, slab(112, 36, 16, { ease: 2.4 }), on(wall, 0, height + 58, 8));
+    fix(brass, slab(112, 36, 16, { ease: 2.4 }), on(wall, along, height + 58, 8));
     const lit = new THREE.Mesh(new THREE.PlaneGeometry(105, 30), keep(lightSource("#ffffff", 1.1, { emissiveMap: keep(sign), roughness: 0.3 })));
-    lit.applyMatrix4(on(wall, 0, height + 58, 16.6));
+    lit.applyMatrix4(on(wall, along, height + 58, 16.6));
     scene.add(lit);
   }
 
   /* ---------- what is showing ---------- */
   {
     // behind glass
-    const paper = keep(new THREE.MeshPhysicalMaterial({ map: bills, roughness: 0.75, clearcoat: 0.8, clearcoatRoughness: 0.05 }));
+    const paper = keep(new THREE.MeshPhysicalMaterial({ map: bills, roughness: 0.75, clearcoat: 0.45, clearcoatRoughness: 0.2 }));
     const sheet = { w: POSTER_PX.w * POSTER.count, h: POSTER_PX.h };
     const hang = (wall: Wall, along: number, which: number) => {
       const { w, h } = POSTER;
@@ -1202,68 +1770,100 @@ export function fitCinema({ scene, world, palette: p, scans, keep, timber, metal
       fix(paper, print(w, h, [which * POSTER_PX.w, 0, POSTER_PX.w, POSTER_PX.h], sheet), on(wall, along, y, 6.5));
       fix(brass, framed(w, h, 6, 1, 9, 1.8), on(wall, along, y, 5));
     };
-    hang(WALLS.back, 800, 0);
-    hang(WALLS.back, -800, 3);
-    hang(WALLS.front, -400, 1);
-    hang(WALLS.front, 440, 2);
-    hang(WALLS.left, midZ + 1118, 4);
+    hang(WALLS.front, -44, 1);
+    hang(WALLS.front, 124, 2);
+    hang(WALLS.front, 884, 0);
+    hang(WALLS.right, -745 - midZ, 3);
+    hang(WALLS.left, midZ - 270, 4);
   }
 
   /* ---------- somewhere to wait ---------- */
-  {
-    const { x, z, width, depth } = spot("bench");
+  movable("bench", (_, { width, depth }) => {
+    under(width - 30, depth - 24, 40, 0.6);
     const seat = pad(width - 4, 24, depth - 4, 10, [40, 5, 14], (q) => {
       const [u, v] = [q.x / (width / 2), q.z / (depth / 2)];
       if (q.y > 0) q.y += 5 * (1 - u ** 8) * (1 - v ** 4);
       return brushed(q.x, q.z, 61);
     });
-    fix(seatVelvet, seat, at(x, FLOOR + 74, z));
-    fix(card, leaflet(0), at(x + 52, FLOOR + 92, z + 4, 0.35));
-    fix(card, leaflet(4), at(x + 30, FLOOR + 93.6, z - 3, -0.2));
-    fix(stick, slab(width - 14, 10, depth - 14, { ease: 2.4 }), at(x, FLOOR + 57, z));
-    for (const s of [-1, 1]) for (const t of [-1, 1]) fix(stick, rod(5.6, 54, 16), at(x + s * (width / 2 - 22), FLOOR + 27, z + t * (depth / 2 - 20)));
-  }
+    fix(seatVelvet, seat, at(0, 74, 0));
+    fix(card, leaflet(0), at(76, 92, 4, 0.35));
+    fix(card, leaflet(4), at(54, 93.6, -3, -0.2));
+    fix(stick, slab(width - 14, 10, depth - 14, { ease: 2.4 }), at(0, 57, 0));
+    for (const s of [-1, 1]) for (const t of [-1, 1]) fix(stick, rod(5.6, 54, 16), at(s * (width / 2 - 22), 27, t * (depth / 2 - 20)));
+  });
 
   /* ---------- something green, in the two corners you do not walk through ---------- */
-  for (const [key, turn] of [["palm-back", 0.7], ["palm-front", 2.6]] as const) {
-    const { x, z } = spot(key);
-    const palm = scans.model("plant", 1.6);
-    if (!palm) continue;
-    palm.applyMatrix4(at(x, FLOOR, z, turn));
-    scene.add(palm);
+  // a leaf is one sheet with two sides to it. with only the top of it drawn, half of every one that hung over was missing
+  const leafy = new Map<THREE.Material, THREE.Material>();
+  for (const [key, turn, size] of [["palm-door", 0.7, 1.7], ["palm-side", 4.4, 1.45]] as const)
+    movable(key, (into) => {
+      const palm = scans.model("plant", size);
+      if (!palm) return;
+      palm.traverse((object) => {
+        const mesh = object as THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
+        if (!mesh.isMesh) return;
+        const both = leafy.get(mesh.material) ?? keep(mesh.material.clone());
+        both.side = THREE.DoubleSide;
+        leafy.set(mesh.material, both);
+        mesh.material = both;
+      });
+      under(44, 44, 46, 0.72);
+      palm.applyMatrix4(at(0, 0, 0, turn));
+      into.add(palm);
+    });
+  // the chest is the capsule, which every building has: only the dark under it is this one's
+  movable("capsule", (_, { width, depth }) => under(width - 40, depth - 30, 52, 0.72));
+
+  /* ---------- what gets dropped ----------
+     Half a ticket by the rope, one kicked under the bench, one nobody will
+     find until the seats are taken out. */
+  {
+    for (const [x, z, turn] of [[132, -268, 0.5], [-110, 640, -0.9], [214, -700, 2], [-30, -1080, 2.7]] as const) {
+      const ticket = new THREE.PlaneGeometry(9.5, 4.8, 6, 1).rotateX(-Math.PI / 2);
+      const position = ticket.getAttribute("position");
+      const uv = ticket.getAttribute("uv") as THREE.BufferAttribute;
+      for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - (128 / PAPER.h) * (1 - uv.getY(i)));
+      for (let i = 0; i < position.count; i++) position.setY(i, 0.5 + 0.9 * (position.getX(i) / 4.7) ** 2);
+      ticket.computeVertexNormals();
+      fix(stub, ticket, at(x, FLOOR, z, turn));
+    }
   }
 
   /* ---------- a rope, in case there is ever a queue ---------- */
-  {
-    const { x, z, width } = spot("rope");
-    const posts = [-1, 0, 1].map((k) => x + k * (width / 2 - 22));
+  movable("rope", (_, { width }) => {
+    const posts = [-1, 0, 1].map((k) => k * (width / 2 - 22));
     for (const px of posts) {
-      fix(brass, turned([[0, 0], [21, 0], [22, 2], [19, 6], [8, 10], [4, 14], [0, 15]], 30), at(px, FLOOR, z));
-      fix(brass, rod(3.6, 156, 18), at(px, FLOOR + 90, z));
-      fix(brass, turned([[0, 0], [6, 0], [6.6, 3], [4.6, 6], [7.4, 11], [7.6, 15], [5, 20], [0, 22]], 20), at(px, FLOOR + 162, z));
+      under(20, 20, 26, 0.6, px);
+      fix(brass, turned([[0, 0], [21, 0], [22, 2], [19, 6], [8, 10], [4, 14], [0, 15]], 30), at(px, 0, 0));
+      fix(brass, rod(3.6, 156, 18), at(px, 90, 0));
+      fix(brass, turned([[0, 0], [6, 0], [6.6, 3], [4.6, 6], [7.4, 11], [7.6, 15], [5, 20], [0, 22]], 20), at(px, 162, 0));
     }
     for (let i = 0; i < posts.length - 1; i++) {
-      const [a, b] = [posts[i]! + 8, posts[i + 1]! - 8];
+      const [a, b] = [posts[i]! + 11, posts[i + 1]! - 11];
       const hung = new THREE.CatmullRomCurve3(
         Array.from({ length: 13 }, (_, k) => {
           const t = k / 12;
-          return new THREE.Vector3(a + (b - a) * t, FLOOR + 152 - 46 * (1 - (2 * t - 1) ** 2), z);
+          return new THREE.Vector3(a + (b - a) * t, 152 - 46 * (1 - (2 * t - 1) ** 2), 0);
         }),
       );
       const rope = new THREE.TubeGeometry(hung, 48, 5, 14);
       const uv = rope.getAttribute("uv") as THREE.BufferAttribute;
       for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) * 1.2, uv.getY(k) * 0.17);
       fix(seatVelvet, rope, new THREE.Matrix4());
-      for (const [px, s] of [[a, 1], [b, -1]] as const) fix(brass, rod(5.8, 13, 16).rotateZ(Math.PI / 2 - s * 0.75), at(px + s * 1, FLOOR + 150, z));
+      for (const [t, s] of [[0, 1], [1, -1]] as const) {
+        // a turned ferrule, closed at its end, drawn on over the rope; and a snap hook from that to a ring on the post
+        const point = hung.getPointAt(t);
+        const run = hung.getTangentAt(t).multiplyScalar(s);
+        const along = new THREE.Matrix4().compose(point.addScaledVector(run, -5), new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), run), new THREE.Vector3(1, 1, 1));
+        fix(brass, turned([[0, 0], [2.4, 0.4], [3.4, 2.4], [5.8, 4.4], [6.1, 7], [6.1, 17], [6.5, 18], [6.5, 20], [5.4, 20.6]], 24), along);
+        fix(brass, new THREE.TorusGeometry(3, 0.85, 8, 20).scale(1, 1.4, 1), along.clone().multiply(at(0, -3.4, 0, 0.6)));
+        fix(brass, new THREE.TorusGeometry(3.2, 0.8, 8, 20).rotateX(Math.PI / 2), at(point.x - s * 4.4, point.y + 3.6, 0));
+      }
     }
-  }
+  });
 
-  for (const [material, pieces] of heap) {
-    const mesh = put(mergeGeometries(pieces), material);
-    if (material === lens || material === glimmer || material === opal || material === plates) mesh.castShadow = false;
-    scene.add(mesh);
-    for (const piece of pieces) piece.dispose();
-  }
+  for (const lit of [lens, glimmer, opal, plates]) flat.add(lit);
+  join(scene);
   fan.dispose();
-  return {};
+  return { beam: throat };
 }

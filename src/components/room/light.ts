@@ -364,6 +364,13 @@ function teach() {
   if (taught) return;
   taught = true;
   const chunks = THREE.ShaderChunk as Record<string, string>;
+  /* An edge is rounded over a few millimetres, and from across the room those
+     are less than a pixel wide. Four samples find it, but it is shaded once,
+     at the middle of the pixel, which it does not reach: the way it faces was
+     guessed at from outside it, and every such edge was a row of dots, black
+     and bright by turns. It is asked about somewhere it is. */
+  for (const side of ["normal_pars_vertex", "normal_pars_fragment"])
+    chunks[side] = chunks[side]!.replace("varying vec3 vNormal;", "#ifdef ROOM_LIGHT\n\t\tcentroid\n\t#endif\n\tvarying vec3 vNormal;");
   chunks["envmap_physical_pars_fragment"] = patchEnvironment(chunks["envmap_physical_pars_fragment"]!);
   chunks["shadowmap_pars_fragment"] = patchShadows(chunks["shadowmap_pars_fragment"]!);
   chunks["lights_fragment_begin"] = patchLamps(chunks["lights_fragment_begin"]!);

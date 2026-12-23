@@ -86,7 +86,7 @@ export const VENUES: readonly Venue[] = [
   {
     id: "den",
     name: "the den",
-    blurb: "floorboards, a rug, lamps. the room you actually watched them in.",
+    blurb: "a lit fire, a deep sofa, dusk in the window. the room you actually watched them in.",
     shelves: ["the ones that changed me", "played to death", "the good shelf", "odds and ends"],
     noun: "room",
     palette: {
@@ -111,7 +111,7 @@ export const VENUES: readonly Venue[] = [
   {
     id: "library",
     name: "the castle library",
-    blurb: "oak, stone and green shade. for a canon you expect to be read later.",
+    blurb: "books to the ceiling, a stone hearth, candles. for a canon you expect to be read later.",
     shelves: ["the canon", "annotated", "the collection", "marginalia"],
     noun: "library",
     palette: {
@@ -209,12 +209,12 @@ export const VENUES: readonly Venue[] = [
   {
     id: "cinema",
     name: "the cinema",
-    blurb: "one screen in the dark. everything else gets out of the way.",
+    blurb: "the lights at half, a slide on the screen, and what is worth showing in lit cases beside it.",
     shelves: ["the programme", "held over", "the back catalogue", "shorts"],
     noun: "cinema",
     palette: {
-      floor: "#321c1f", wall: "#641e22", ceiling: "#ab927b", timber: "#54331f",
-      rugA: "#7a1f28", rugB: "#a03040", light: "#ffd8ae", ambient: 0.18,
+      floor: "#2b241c", wall: "#5c5039", ceiling: "#ab977d", timber: "#4d3724",
+      rugA: "#2f4a3c", rugB: "#5c5039", light: "#ffd8ae", ambient: 0.18,
     },
     fixture: "sconce",
     exposure: 1.9,
@@ -222,16 +222,35 @@ export const VENUES: readonly Venue[] = [
     rug: false,
     floor: "boards",
     furnished: false,
+    /* Built round what it is for. The screen fills the right of the far wall,
+       three rows of seats look at it, and it is lit from a window in the wall
+       behind them. The programme is up beside it at the end of the aisle,
+       which is what you are walking down when you come in. */
+    plan: {
+      spots: {
+        changed: { x: -542, y: -35, z: -1530, maxWidth: 876, maxHeight: 446 },
+        played: { x: -1020, y: -35, z: -600, maxWidth: 900, maxHeight: 446 },
+        good: { x: 1020, y: -35, z: 150, maxWidth: 640, maxHeight: 446 },
+        // in the corner of your eye, between the two: a travelling case of short films
+        odds: { x: -66, z: -1190, rot: 12, maxWidth: 480, casing: { label: "the case of short films", wider: 26, depth: 116, raised: 44 } },
+      },
+      set: { x: 500, z: -1475, length: 1080, depth: 170, rot: 0, projected: true, picture: { width: 740, height: 416, foot: 88 } },
+      // out from the wall, in the way like any other trunk
+      capsule: { fx: -884, fz: 190, rot: 74, open: true },
+      start: { x: -60, z: 30, yaw: -4, pitch: -2 },
+    },
     standing: [
-      // two short rows facing the set, near enough together that nobody walks between them
-      { key: "row-a", x: 368, z: 70, rot: 90, width: 466, depth: 118 },
-      { key: "row-b", x: 176, z: 70, rot: 90, width: 466, depth: 118 },
+      // three short rows facing the screen, near enough together that nobody walks between them
+      { key: "row-a", x: 490, z: -760, rot: 180, width: 576, depth: 118 },
+      { key: "row-b", x: 490, z: -570, rot: 180, width: 576, depth: 118 },
+      { key: "row-c", x: 490, z: -380, rot: 180, width: 576, depth: 118 },
+      // and a rope behind the last of them
+      { key: "rope", x: 490, z: -215, rot: 0, width: 576, depth: 44 },
       // where the projector lives, across the room from what it points at
-      { key: "projection", x: -990, z: 70, rot: 90, width: 420, depth: 120 },
-      { key: "bench", x: 725, z: -1470, rot: 0, width: 250, depth: 92 },
-      { key: "palm-back", x: 958, z: -1464, rot: 0, width: 130, depth: 130 },
-      { key: "palm-front", x: 958, z: 664, rot: 0, width: 130, depth: 130 },
-      { key: "rope", x: 400, z: 676, rot: 0, width: 440, depth: 44 },
+      { key: "projection", x: 500, z: 700, rot: 180, width: 420, depth: 120 },
+      { key: "bench", x: -40, z: 706, rot: 180, width: 250, depth: 92 },
+      { key: "palm-door", x: -302, z: 684, rot: 0, width: 130, depth: 130 },
+      { key: "palm-side", x: 960, z: 684, rot: 0, width: 130, depth: 130 },
     ],
   },
 ];

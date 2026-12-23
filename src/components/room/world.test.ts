@@ -718,8 +718,31 @@ describe("the cinema", () => {
   it("puts you between the front row and the set, not behind the seats", () => {
     const at = viewpointFor(world.screen, world);
     const front = venue.standing!.find((s) => s.key === "row-a")!;
-    expect(at.x).toBeGreaterThan(front.x + front.depth / 2);
-    expect(at.x).toBeLessThan(world.set.x - world.set.depth / 2);
+    // the screen is on the far wall, and the seats look down the room at it
+    expect(at.z).toBeLessThan(front.z - front.depth / 2);
+    expect(at.z).toBeGreaterThan(world.set.z + world.set.depth / 2);
+  });
+
+  it("keeps its shelves out of each other and off the stage, however much there is to shelve", () => {
+    for (const count of [1, 5, 16, 60, 300]) {
+      const many = ([1, 2, 3] as const).flatMap((weight) => Array.from({ length: count }, (_, i) => entry(weight, weight === 3 && i % 2 === 0)));
+      const packed = buildWorld(many, venue.shelves, false, venue.standing, venue.plan);
+      for (const [i, p] of packed.boxes.entries())
+        for (const [j, q] of packed.boxes.entries()) {
+          if (j <= i) continue;
+          const overlap = p.x0 < q.x1 && p.x1 > q.x0 && p.z0 < q.z1 && p.z1 > q.z0;
+          expect(overlap, `${count} of each: box ${i} and box ${j} overlap`).toBe(false);
+        }
+    }
+  });
+
+  it("opens with the programme and the screen both in view, and nothing in the way of the programme", () => {
+    const { start } = world;
+    expect(free(start.x, start.z)).toBe(true);
+    const across = (x: number, z: number) => (Math.atan2(x - start.x, start.z - z) * 180) / Math.PI - start.yaw;
+    const programme = world.units[0]!;
+    for (const edge of [programme.fx - programme.width / 2, programme.fx + programme.width / 2]) expect(Math.abs(across(edge, programme.fz))).toBeLessThan(38);
+    for (const edge of [world.set.x - world.set.picture.width / 2, world.set.x + world.set.picture.width / 2]) expect(Math.abs(across(edge, world.set.z))).toBeLessThan(38);
   });
 });
 
@@ -815,7 +838,10 @@ describe("a room nobody has touched", () => {
 
   const asItWas = ({ things, movable, arrangement, already, ...rest }: World) => {
     void [things, movable, arrangement, already];
-    return rest;
+    // the day it was written down every set was the one set, and nothing said how big its picture was: now one of them is a cinema's
+    const { picture, ...set } = rest.set;
+    expect(picture).toEqual({ width: 600, height: 338, foot: 182 });
+    return { ...rest, set };
   };
   const print = (world: World) => hash(JSON.stringify(asItWas(world), (_, v) => (typeof v === "number" ? Math.round(v * 1e6) / 1e6 + 0 : v))).toString(36);
 
@@ -1259,7 +1285,9 @@ describe("an arrangement read back", () => {
 /**
  * Everything you came for that you cannot walk up to, by the slow way round.
  * On a screen of any shape you can get to where you would look at it from; on
- * the shapes people have, that is not the far end of the room either.
+ * the shapes people have, that is not the far end of the room either: unless it
+ * is a picture thrown the length of the room, which on a phone is looked at over
+ * the backs of the seats.
  */
 function allThere(world: World, odd = 1): string[] {
   const there = walk(world);
@@ -1277,7 +1305,7 @@ function allThere(world: World, odd = 1): string[] {
     for (const aspect of [16 / 9, 4 / 3, 3 / 4, 390 / 844, odd]) {
       const at = viewpointFor(face, world, aspect);
       if (!there(at.x, at.z)) trouble.push(`${face.label} at ${aspect.toFixed(2)}`);
-      else if (aspect !== odd && Math.hypot(at.x - face.fx, at.z - face.fz) > 1250) trouble.push(`${face.label} is miles off at ${aspect.toFixed(2)}`);
+      else if (aspect !== odd && Math.hypot(at.x - face.fx, at.z - face.fz) > (face === world.screen && world.set.projected ? 1500 : 1250)) trouble.push(`${face.label} is miles off at ${aspect.toFixed(2)}`);
     }
   }
   return trouble;

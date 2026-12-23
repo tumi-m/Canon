@@ -187,9 +187,11 @@ export function buildAir(options: {
   anchors: HomeAnchors | null;
   /** where the set's screen is: its centre, its facing, its size */
   screen: { position: THREE.Vector3; quaternion: THREE.Quaternion; width: number; height: number };
+  /** the lens a picture is thrown from, where one is */
+  beam?: THREE.Vector3 | null;
   still: boolean;
 }): Air {
-  const { world, light, camera, anchors, screen, still } = options;
+  const { world, light, camera, anchors, screen, beam: lens, still } = options;
   const group = new THREE.Group();
   group.name = "the air";
   const disposables: { dispose(): void }[] = [];
@@ -310,6 +312,128 @@ export function buildAir(options: {
   lines.layers.set(AIR);
   lines.visible = false;
   group.add(lines);
+
+  if (lens) {
+    /* ---------- the projector's beam ----------
+       The pyramid of lit air between a lens and the four corners of a screen.
+       Each pixel that looks through it walks its line of sight from where that
+       goes in to where it comes out, and adds up what is lit: thickest near the
+       lens, where the light has not spread yet, and in blades, because what is
+       bright on the screen is bright all the way to it. Smoke is never even,
+       and what little there is in here turns over slowly. */
+    const corner = (x: number, y: number) =>
+      new THREE.Vector3((x * screen.width) / 2, (y * screen.height) / 2, 0).applyQuaternion(screen.quaternion).add(screen.position);
+    const [bl, br, tr, tl] = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)] as const;
+    const hull = new THREE.BufferGeometry().setFromPoints([lens, bl, br, tr, tl]);
+    const heart = screen.position.clone().lerp(lens, 0.3);
+    const points = [lens, bl, br, tr, tl];
+    const facing = new THREE.Triangle();
+    hull.setIndex(
+      [[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 1], [1, 2, 3], [1, 3, 4]].flatMap(([i, j, k]) => {
+        facing.set(points[i!]!, points[j!]!, points[k!]!);
+        const out = facing.getNormal(new THREE.Vector3()).dot(facing.getMidpoint(new THREE.Vector3()).sub(heart));
+        return out > 0 ? [i!, j!, k!] : [i!, k!, j!];
+      }),
+    );
+    const forward = screen.position.clone().sub(lens);
+    const right = br.clone().sub(bl).multiplyScalar(0.5);
+    const upward = tl.clone().sub(bl).multiplyScalar(0.5);
+    const beam = new THREE.Mesh(
+      hull,
+      material(
+        new THREE.ShaderMaterial({
+          uniforms: {
+            ...shared,
+            colour: { value: light.clone() },
+            lens: { value: lens },
+            // a point in the beam is so far along it, and so far across it: these turn one into the other
+            toBeam: { value: new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().makeBasis(right, upward, forward).invert()) },
+          },
+          ...glowBlending,
+          transparent: true,
+          depthWrite: false,
+          side: THREE.BackSide,
+          vertexShader: /* glsl */ `
+            varying vec3 vWorld;
+            varying float vDistance;
+            void main() {
+              vec4 world = modelMatrix * vec4(position, 1.0);
+              vWorld = world.xyz;
+              vec4 view = viewMatrix * world;
+              vDistance = -view.z;
+              gl_Position = projectionMatrix * view;
+            }
+          `,
+          fragmentShader: /* glsl */ `
+            uniform vec3 colour;
+            uniform vec3 lens;
+            uniform mat3 toBeam;
+            uniform float time;
+            varying vec3 vWorld;
+            varying float vDistance;
+            ${depthTest}
+            float speck(vec3 p) {
+              return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453);
+            }
+            float smoke(vec3 p) {
+              vec3 i = floor(p);
+              vec3 f = p - i;
+              f = f * f * (3.0 - 2.0 * f);
+              vec2 e = vec2(0.0, 1.0);
+              return mix(
+                mix(mix(speck(i), speck(i + e.yxx), f.x), mix(speck(i + e.xyx), speck(i + e.yyx), f.x), f.y),
+                mix(mix(speck(i + e.xxy), speck(i + e.yxy), f.x), mix(speck(i + e.xyy), speck(i + e.yyy), f.x), f.y),
+                f.z);
+            }
+            float lit(vec3 at, vec3 ray) {
+              vec3 b = toBeam * (at - lens);
+              if (b.z < 0.002 || b.z > 1.0) return 0.0;
+              vec2 q = b.xy / b.z;
+              // the edge of it is only ever a guess: what is lit near it lights what is not
+              float edge = smoothstep(1.0, 0.55, abs(q.x)) * smoothstep(1.0, 0.5, abs(q.y));
+              // the words on the slide are dark, and so is the air behind them
+              float blades = 0.6 + 0.55 * smoke(vec3(q * vec2(7.0, 5.0), time * 0.05)) + 0.25 * smoke(vec3(q * vec2(19.0, 13.0), 4.0));
+              float drift = 0.55 + 0.9 * smoke(at * 0.0085 + vec3(time * 0.03, time * -0.02, 0.0));
+              /* Smoke throws most of its light on the way it was going, and
+                 little of it back. Look towards the lens and the beam is all
+                 there; look the way it is going, at the picture, and there is
+                 next to nothing between you and it. */
+              float back = dot(ray, normalize(at - lens));
+              float thrown = 0.6 * pow(1.1225 / (1.1225 + 0.7 * back), 1.5);
+              return edge * blades * drift * thrown / (0.11 + b.z * b.z);
+            }
+            void main() {
+              vec3 ray = normalize(vWorld - cameraPosition);
+              float stop = distance(vWorld, cameraPosition);
+              float room = viewZ(texture2D(roomDepth, gl_FragCoord.xy / resolution).x);
+              stop = min(stop, stop * room / vDistance);
+              /* where the sight goes in: the nearest of the four slanting sides it
+                 crosses on its way to where it comes out */
+              vec3 o = toBeam * (cameraPosition - lens);
+              vec3 d = toBeam * ray;
+              float start = 0.0;
+              vec4 at0 = vec4(o.x - o.z, -o.x - o.z, o.y - o.z, -o.y - o.z);
+              vec4 rate = vec4(d.x - d.z, -d.x - d.z, d.y - d.z, -d.y - d.z);
+              for (int i = 0; i < 4; i++) if (at0[i] > 0.0 && rate[i] < 0.0) start = max(start, -at0[i] / rate[i]);
+              if (start >= stop) discard;
+              float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+              const int STEPS = 14;
+              float pace = (stop - start) / float(STEPS);
+              float sum = 0.0;
+              for (int i = 0; i < STEPS; i++) sum += lit(cameraPosition + ray * (start + (float(i) + grain) * pace), ray);
+              // from inside it is all round you, and what the eye has got used to it stops seeing
+              float inside = o.z > 0.0 && o.z < 1.0 ? smoothstep(1.15, 0.7, max(abs(o.x), abs(o.y)) / o.z) : 0.0;
+              float a = sum * pace * 0.0000125 * (1.0 - 0.85 * inside);
+              gl_FragColor = vec4(colour * a, a);
+            }
+          `,
+        }),
+      ),
+    );
+    beam.layers.set(AIR);
+    beam.frustumCulled = false;
+    group.add(beam);
+  }
 
   if (anchors) {
     /* ---------- the moon's beam ----------

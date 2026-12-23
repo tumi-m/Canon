@@ -166,6 +166,10 @@ export type TvSet = {
   readonly depth: number;
   /** which way the picture faces, in degrees about Y */
   readonly rot: number;
+  /** the picture itself: its size, and how far off the floor its bottom edge is */
+  readonly picture: { readonly width: number; readonly height: number; readonly foot: number };
+  /** thrown on a white screen from across the room, where there is no set to stand on a sideboard */
+  readonly projected?: boolean;
 };
 
 /**
@@ -238,6 +242,14 @@ export type Spot = {
   readonly tilt: number;
   readonly maxWidth: number;
   readonly maxHeight?: number;
+  /** what stands on the floor here in place of a wooden crate: what to call it, how much wider it is than its stock, and how deep */
+  readonly casing?: {
+    readonly label: string;
+    readonly wider: number;
+    readonly depth: number;
+    /** how high its stock is held off the floor, so that what is in front of it hides none of it */
+    readonly raised?: number;
+  };
 };
 
 /**
@@ -254,7 +266,8 @@ export type Plan = {
   };
   readonly set?: Partial<TvSet>;
   readonly board?: Partial<Pick<Feature, "fx" | "fy" | "fz" | "rot" | "width" | "height">>;
-  readonly capsule?: Partial<Pick<Feature, "fx" | "fz" | "rot">>;
+  /** `open` is out in the room, where you would walk into it, and not back in a corner further than you can go */
+  readonly capsule?: Partial<Pick<Feature, "fx" | "fz" | "rot">> & { readonly open?: true };
   readonly lamps?: readonly Lamp[];
   /** for a home: its furniture, window, door and rugs */
   readonly home?: Home;
@@ -550,9 +563,14 @@ const LIVING_ROOM: Home = {
 
 /** A chest with a lid, or in the bare buildings a strongbox the same size. */
 const CAPSULE = { width: 330, height: 212 } as const;
+/** and how far it is from front to back */
+const CHEST = 180;
 
 /** The set: a picture about two metres across, its foot on the sideboard. */
 export const SET = { width: 600, height: 338, sideboard: 168, foot: 14 } as const;
+
+/** How far off its wall a projection screen hangs. */
+export const HUNG = 34;
 
 /** How far a footprint reaches along x and z once it is turned by rot. */
 export function reach(width: number, depth: number, rot: number): { dx: number; dz: number } {
@@ -638,7 +656,7 @@ function asItCame(
     if (unit.furniture === "crate") {
       // a crate stands on the floor. its height is not known until its stock is
       // laid out, so it is only here that we know where its feet go.
-      const seated = { ...unit, fy: G.floorY - unit.height / 2 };
+      const seated = { ...unit, fy: G.floorY - unit.height / 2 - (spot.casing?.raised ?? 0) };
       const drop = seated.fy - unit.fy;
       units.push({
         ...seated,
@@ -665,7 +683,15 @@ function asItCame(
     });
   }
 
-  const set: TvSet = { x: G.roomX - 90, z: 70, length: 640, depth: 170, rot: -90, ...plan.set };
+  const set: TvSet = {
+    x: G.roomX - 90,
+    z: 70,
+    length: 640,
+    depth: 170,
+    rot: -90,
+    picture: { width: SET.width, height: SET.height, foot: SET.sideboard + SET.foot },
+    ...plan.set,
+  };
 
   /* The noticeboard hangs on the wall by the door, where a house keeps the
      things it means to get round to. It used to stand on an easel in the
@@ -694,6 +720,23 @@ function asItCame(
   for (const piece of home?.furniture ?? standing) {
     const { dx, dz } = reach(piece.width, piece.depth, piece.rot);
     boxes.push({ x0: piece.x - dx - 20, x1: piece.x + dx + 20, z0: piece.z - dz - 20, z1: piece.z + dz + 20 });
+  }
+
+  const { open, ...stood } = plan.capsule ?? {};
+  const capsule: Feature = {
+    key: "capsule",
+    label: "the capsule",
+    fx: -690,
+    // standing on the floor: +y is down, so its middle is half its height up
+    fy: G.floorY - CAPSULE.height / 2,
+    fz: G.backZ + 160,
+    rot: 18,
+    ...CAPSULE,
+    ...stood,
+  };
+  if (open) {
+    const { dx, dz } = reach(capsule.width, CHEST, capsule.rot);
+    boxes.push({ x0: capsule.fx - dx - 20, x1: capsule.fx + dx + 20, z0: capsule.fz - dz - 20, z1: capsule.fz + dz + 20 });
   }
 
   /* hung high and away from where you come in: a pendant at eye level, a
@@ -725,26 +768,16 @@ function asItCame(
           height: 420,
         }
       : null,
-    capsule: {
-      key: "capsule",
-      label: "the capsule",
-      fx: -690,
-      // standing on the floor: +y is down, so its middle is half its height up
-      fy: G.floorY - CAPSULE.height / 2,
-      fz: G.backZ + 160,
-      rot: 18,
-      ...CAPSULE,
-      ...plan.capsule,
-    },
+    capsule,
     screen: {
       key: "set",
       label: "the set",
       fx: set.x,
-      fy: G.floorY - (SET.sideboard + SET.foot + SET.height / 2),
+      fy: G.floorY - (set.picture.foot + set.picture.height / 2),
       fz: set.z,
       rot: set.rot,
-      width: SET.width + 40,
-      height: SET.height + 40,
+      width: set.picture.width + 40,
+      height: set.picture.height + 40,
     },
     bounds: {
       xMin: -G.roomX + G.radius,
@@ -1197,11 +1230,14 @@ const KNOWN: Readonly<Record<string, Pick<Thing, "label" | "height" | "built" | 
   desk: { label: "the desk", height: 232, top: { high: 158, x: 0, z: -36, width: 396, depth: 188 } },
   pallet: { label: "the pallet", height: 185 },
   "hand-truck": { label: "the hand truck", height: 254 },
-  "row-a": { label: "the front row", height: 170 },
-  "row-b": { label: "the back row", height: 170 },
-  bench: { label: "the bench", height: 95 },
-  "palm-back": { label: "the palm", height: 243 },
-  "palm-front": { label: "the palm", height: 243 },
+  // bolted to the floor, the way seats in a picture house are
+  "row-a": { label: "the front row", height: 178, built: true },
+  "row-b": { label: "the middle row", height: 178, built: true },
+  "row-c": { label: "the back row", height: 178, built: true },
+  // somebody has left two leaflets at the one end of it
+  bench: { label: "the bench", height: 95, top: { high: 90, x: -46, z: 0, width: 150, depth: 80 } },
+  "palm-door": { label: "the plant", height: 243 },
+  "palm-side": { label: "the plant", height: 243 },
   rope: { label: "the rope", height: 184 },
   // the mantel, in front of the chimney breast
   fireplace: { label: "the fireplace", height: UP, built: true, top: { high: 225, x: 0, z: 23, width: 490, depth: 102 } },
@@ -1225,7 +1261,7 @@ const BOOKS: readonly Rect[] = [
 ];
 
 /** Everything on the floor and what is built in, where it came. In the order asItCame put its boxes down. */
-function thingsIn(came: AsItCame, standing: readonly Standing[]): Thing[] {
+function thingsIn(came: AsItCame, standing: readonly Standing[], plan: Plan): Thing[] {
   const box = came.boxes.values();
   const next = () => [box.next().value!];
   const things: Thing[] = [];
@@ -1234,7 +1270,8 @@ function thingsIn(came: AsItCame, standing: readonly Standing[]): Thing[] {
     const at = { x: u.fx, z: u.fz, rot: u.rot };
     if (u.furniture === "crate") {
       // with its lip, and its sign standing up out of it
-      things.push({ ...at, key: "crate", label: "the crate", width: u.width + 14, depth: 84, height: u.height + 46, carries: [u.key], boxes: next() });
+      const { label, wider, depth, raised = 0 } = plan.spots?.odds?.casing ?? { label: "the crate", wider: 14, depth: 84 };
+      things.push({ ...at, key: "crate", label, width: u.width + wider, depth, height: u.height + raised + 46, carries: [u.key], boxes: next() });
     } else {
       const label = came.home ? "a bookcase" : "a set of shelves";
       things.push({ ...at, key: u.key, label, width: u.width, depth: 150, height: G.floorY - u.fy + u.height / 2 + 28, built: true, carries: [], boxes: next() });
@@ -1256,11 +1293,11 @@ function thingsIn(came: AsItCame, standing: readonly Standing[]): Thing[] {
     things.push({ ...known, key, x, z, rot, width, depth, carries: pile ? [pile.key] : [], boxes: next() });
   }
   things.push({
-    key: "capsule", label: capsule.label, x: capsule.fx, z: capsule.fz, rot: capsule.rot, width: capsule.width, depth: 180, height: capsule.height,
+    key: "capsule", label: capsule.label, x: capsule.fx, z: capsule.fz, rot: capsule.rot, width: capsule.width, depth: CHEST, height: capsule.height,
     top: { high: capsule.height, x: 0, z: 0, width: capsule.width, depth: 176 },
     carries: [],
     // the wall behind it keeps you off it, until it is moved
-    boxes: [],
+    boxes: plan.capsule?.open ? next() : [],
   });
   came.home?.rugs.forEach(({ x, z, width, depth, rot = 0 }, i) => {
     things.push({ key: `rug-${i}`, label: "the rug", x, z, rot, width, depth, height: 5, flat: true, carries: [], boxes: [] });
@@ -1407,6 +1444,8 @@ function inTheWay(world: World, thing: Thing): string | null {
 
 /** Stood any further off than this and it is something across the room, not something you have come to look at. Nothing is, in any building as it comes. */
 const REACH = 1250;
+/** A picture thrown across the room is meant to be looked at from across the room: over the backs of the seats, on a phone. */
+const reachOf = (world: World, face: Face & { readonly key: string }) => (world.set.projected && face.key === world.screen.key ? 1500 : REACH);
 /** How high your eyes are. */
 const EYES = G.floorY;
 /** A wide screen, a tablet either way up and a phone: the nearest and the furthest you are ever stood from anything, and between. */
@@ -1431,7 +1470,7 @@ function shutOff(world: World, see = true, already = world.already): Shut | null
       const [dx, dz] = [at.x - face.fx, at.z - face.fz];
       const off = Math.hypot(dx, dz);
       const before = liesFlat(face) || dx * sin + dz * cos >= off / 2;
-      if (off > REACH || !before || !clearAt(at.x, at.z, world.boxes, world.bounds) || !ground(at.x, at.z)) return { key: face.key, how: "no way there", why: `nobody could get to ${face.label}` };
+      if (off > reachOf(world, face) || !before || !clearAt(at.x, at.z, world.boxes, world.bounds) || !ground(at.x, at.z)) return { key: face.key, how: "no way there", why: `nobody could get to ${face.label}` };
       if (see && was !== "out of sight" && hidden(world, face, at)) return { key: face.key, how: "out of sight", why: `it would hide ${face.label}` };
     }
   }
@@ -1802,7 +1841,7 @@ export function buildWorld(
   arrangement: Arrangement = NOTHING_MOVED,
 ): World {
   const came = asItCame(entries, shelfNames, furnished, standing, plan);
-  const things = thingsIn(came, standing);
+  const things = thingsIn(came, standing, plan);
   const home = owning({ ...came, things, movable: things.filter(canMove), arrangement: NOTHING_MOVED });
 
   // what is not in the room today is remembered, in case it is tomorrow: a crate that is empty, a piece not read back yet

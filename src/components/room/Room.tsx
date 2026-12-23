@@ -694,6 +694,8 @@ function RoomScene({
         software,
         quality: software || shaken ? 0 : touch.current ? 1 : 2,
         gently: shaken,
+        // a phone has pixels enough already, and a battery
+        spare: software || shaken || touch.current ? 1 : 1.5,
       });
       stage.setQuality(pace.picture.quality);
       // a new size empties the buffers: whatever was drawn last has to be drawn again
