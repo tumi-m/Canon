@@ -690,6 +690,9 @@ function Drafts({
   );
 }
 
+/** where the drafts are on the page of a canon, for whoever is sent to look at one */
+export const ON_THIS_DEVICE = "on-this-device";
+
 /**
  * On the page of a canon that is not yours, or before there are accounts: the
  * way to add something, in a line, until something has been; then what has
@@ -703,7 +706,7 @@ export function DraftShelf({ handle, shut = false }: { handle: string; shut?: bo
   if (shut && !drafts.length) return null;
 
   return (
-    <section className={styles.device} aria-label="on this device">
+    <section id={ON_THIS_DEVICE} className={styles.device} aria-label="on this device">
       <div className={drafts.length ? styles.panel : undefined}>
         <div className={drafts.length ? styles.panelHead : styles.invite}>
           {drafts.length ? (

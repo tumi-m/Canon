@@ -271,6 +271,78 @@ test.describe("the graphics being taken away", () => {
   });
 });
 
+test.describe("with no room to be seen", () => {
+  /** everything tab stops at in here, once round, by what it is called */
+  const stops = async (page: Page) => {
+    const names: string[] = [];
+    for (let i = 0; i < 40; i++) {
+      await page.keyboard.press("Tab");
+      const name = await page.evaluate(() => {
+        const at = document.activeElement;
+        return at?.matches("[data-canon-room] *") ? (at.getAttribute("aria-label") ?? at.textContent ?? "") : "";
+      });
+      if (names.includes(name)) break;
+      if (name) names.push(name);
+    }
+    return names.sort();
+  };
+  const blind = (page: Page) =>
+    page.addInitScript(() => {
+      HTMLCanvasElement.prototype.getContext = () => null;
+    });
+  const stepIn = async (page: Page) => {
+    await page.goto("/tumelo");
+    await page.getByRole("button", { name: "step into the room" }).click();
+    await expect(page.getByRole("button", { name: "let yourself out" })).toBeFocused();
+  };
+
+  test("what you steer it with is not there to be pressed, by tab or by its keys", async ({ page }) => {
+    await blind(page);
+    await stepIn(page);
+    await expect(page.getByText("this browser would not draw the room.")).toBeVisible();
+    // the keys of the television, of a shelf, of rearranging, of ray tracing
+    for (const key of ["t", "1", "r", "p", "]"]) await page.keyboard.press(key);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(await stops(page)).toEqual(["let yourself outesc", "read it as a list instead", "where you keep it"]);
+    await expect(page.getByRole("group", { includeHidden: true, name: "rearranging the room" })).toHaveCount(0);
+    await expect(page.getByRole("group", { includeHidden: true, name: "the television" })).toContainText("turn the set on");
+    await page.getByRole("button", { name: "let yourself out" }).focus();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-canon-room]")).toHaveCount(0);
+  });
+
+  test("nor while it is still being carried in", async ({ page }) => {
+    // the furniture never comes
+    await page.route("**/room/models/**", () => {});
+    await stepIn(page);
+    await page.keyboard.press("t");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(await stops(page)).toEqual(["let yourself outesc", "where you keep it"]);
+    await expect(curtain(page)).toHaveCount(1);
+  });
+
+  test("a link pasted there says where it went, and that is one press away", async ({ page }) => {
+    await blind(page);
+    await stepIn(page);
+    await expect(page.getByText("everything in it is on the list as well, and you can add a link there too.").first()).toBeVisible();
+    await page.evaluate(() => {
+      const data = new DataTransfer();
+      data.setData("text/plain", "https://example.com/pasted");
+      document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
+    });
+    const form = page.getByRole("dialog", { name: "add something to the shelves" });
+    await form.getByLabel("what it is called").fill("pasted in the dark");
+    await form.getByLabel("and say why.").fill("because it was to hand.");
+    await form.getByRole("button", { name: "put it in the room" }).click();
+    await expect(form).toHaveCount(0);
+    await expect(page.getByText("“pasted in the dark” is kept on this device. it is at the end of the list.").first()).toBeVisible();
+    await expect(page.getByText(/on its shelf/)).toHaveCount(0);
+    await page.getByRole("button", { name: "see it on the list" }).click();
+    await expect(page).toHaveURL(/view=list/);
+    await expect(page.getByRole("region", { name: "on this device" }).getByRole("link", { name: "pasted in the dark" })).toBeInViewport();
+  });
+});
+
 test.describe("the mouse", () => {
   test("clicking in the room never takes the cursor away", async ({ page }) => {
     // the first click anywhere used to capture the pointer: the cursor vanished
@@ -350,6 +422,9 @@ test.describe("watching and leaving", () => {
     await expect(page.locator("[data-venue=den]")).toHaveCount(1);
     await page.getByLabel("where you keep it").selectOption("vault");
     await expect(page.locator("[data-venue=vault]")).toHaveCount(1);
+    // until the vault is built there is nowhere in it to walk to, and the list of places is not there to be seen
+    await expect(page.getByLabel("walk to")).toBeHidden();
+    await expect(curtain(page)).toHaveCount(0, { timeout: 60_000 });
     // the shelves are renamed in the vocabulary of the building
     await expect(page.getByLabel("walk to")).toBeVisible();
     await expect(page.getByLabel("walk to")).toContainText("sealed");

@@ -32,6 +32,19 @@ test.describe("a canon", () => {
     await expect(page.locator("main").getByRole("link", { name: "start a shelf" })).toHaveAttribute("href", "/#yours");
   });
 
+  test("says so in the page itself, to a browser that runs nothing", async ({ browser }) => {
+    const plain = await browser.newContext({ javaScriptEnabled: false });
+    const page = await plain.newPage();
+    // one that could be claimed, one that could not, and one that is kept for the site
+    for (const path of ["/nobody", "/nobody-here", "/support"]) {
+      expect((await page.goto(path))?.status(), path).toBe(404);
+      await expect(page.getByRole("heading", { level: 1, name: "nobody lives here yet." })).toBeVisible();
+      await expect(page.getByRole("link", { name: "back to the front" })).toBeVisible();
+      expect(new URL(page.url()).pathname).toBe(path);
+    }
+    await plain.close();
+  });
+
   test("does not say back an address that could not be a canon's", async ({ page }) => {
     for (const path of ["/films/best-of", "/admin", "/%3Cb%3Ehello%3C%2Fb%3E", "/no"]) {
       expect((await page.goto(path))?.status()).toBe(404);

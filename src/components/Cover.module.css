@@ -101,14 +101,16 @@
 /* youtube's thumbnails are 4:3 with the picture across the middle and an eighth
    of black over and under it. What is laid over the space is the picture
    alone, --wide of it, and if it has to be cut it is from the bottom: heads
-   are at the top */
+   are at the top. some have a pale line down each side, and the cover looked
+   notched: so it is drawn a hair wider than it is, and no taller, or it is
+   what is written along the bottom that goes */
 .photo img {
   --wide: max(100cqw, 100cqh * 16 / 9);
   position: absolute;
-  width: var(--wide);
+  width: calc(var(--wide) * 1.03);
   max-width: none;
   height: calc(var(--wide) * 3 / 4);
-  left: calc((100cqw - var(--wide)) / 2);
+  left: calc((100cqw - var(--wide) * 1.03) / 2);
   top: calc(var(--wide) * -3 / 32 - (var(--wide) * 9 / 16 - 100cqh) * 0.12);
   filter: grayscale(1) contrast(1.2) brightness(1.06) blur(0.5px);
 }

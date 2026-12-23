@@ -3,6 +3,7 @@ import type { User } from "@supabase/supabase-js";
 import type { Profile } from "./schema";
 import { handleSchema } from "./schema";
 import { isReserved } from "./account";
+import { getCanon } from "./canon";
 import type { ProfileRecord } from "./database.types";
 import { readShelf, type Kept } from "./shelf";
 import { isSession } from "./supabase/env";
@@ -75,6 +76,40 @@ export async function accountCanon(handle: string, { asVisitor = true } = {}): P
     entries: shelf?.entries ?? [],
     own: viewer?.id === data.id ? { open: shelf?.open ?? data.default_audience === "everyone" } : null,
   };
+}
+
+/** Handles somebody was at when they were last asked about, and until when that is taken as read. */
+const met = new Map<string, number>();
+const TAKEN_AS_READ = 5 * 60_000;
+
+/**
+ * Is there nobody at this address? It is asked before the page is, by the
+ * middleware, because a page that finds nobody can only send an empty one and
+ * leave the browser to fill it in.
+ *
+ * Whose shelf it is and what is on it stay the page's business, so this is one
+ * read of one column, and somebody who was there a moment ago is not looked up
+ * again. If they have gone since, or the database does not answer, the page is
+ * where that comes out.
+ */
+export async function isNobodys(address: string): Promise<boolean> {
+  if (getCanon(address)) return false;
+  const parsed = handleSchema.safeParse(address.toLowerCase());
+  if (!parsed.success || isReserved(parsed.data)) return true;
+  const supabase = publicSupabase();
+  if (!supabase) return true;
+  if ((met.get(parsed.data) ?? 0) > Date.now()) return false;
+  const { data, error } = await supabase
+    .from("profiles")
+    .select("handle")
+    .eq("handle", parsed.data)
+    .abortSignal(AbortSignal.timeout(2_000))
+    .maybeSingle();
+  if (error) return false;
+  if (!data) return true;
+  if (met.size > 1_000) met.clear();
+  met.set(parsed.data, Date.now() + TAKEN_AS_READ);
+  return false;
 }
 
 /** Is there a session cookie at all? Not whether it is any good: only whether it is worth asking. */

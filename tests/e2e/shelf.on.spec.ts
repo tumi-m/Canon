@@ -917,6 +917,29 @@ test.describe("somebody's own canon", () => {
     await expect(shelf(page, UNSAID)).toHaveCount(0);
   });
 
+  test("something added where the room cannot be drawn is said to be on the list, and shown there", async ({ page }) => {
+    await page.addInitScript(() => {
+      HTMLCanvasElement.prototype.getContext = () => null;
+    });
+    await visit(page, `/${me.handle}`);
+    await putOn(page, "one", "two", "three", "four", "five");
+    await page.getByRole("button", { name: "step into the room" }).click();
+    await expect(page.getByText("this browser would not draw the room.")).toBeVisible();
+    await page.evaluate(() => {
+      const data = new DataTransfer();
+      data.setData("text/plain", "https://example.invalid/added-blind");
+      document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
+    });
+    await form(page).getByLabel("what it is called").fill("added blind");
+    await form(page).getByLabel("and say why.").fill("it could not wait.");
+    await form(page).getByRole("button", { name: "put it in the room" }).click();
+    await expect(page.locator("[data-canon-room]").getByText("“added blind” is on the list now.").first()).toBeVisible();
+    await saved(page);
+    await page.getByRole("button", { name: "see it on the list" }).click();
+    await expect(page).toHaveURL(/view=list/);
+    await expect(piece(page, "added blind")).toBeInViewport();
+  });
+
   test("what a save has to say is not said behind the room", async ({ page, context, baseURL }) => {
     // the room says it cannot be drawn here, and stands in front of the page all the same
     await page.addInitScript(() => {
@@ -1271,6 +1294,25 @@ test.describe("an address of this site", () => {
     } finally {
       await rename("support", me.handle);
     }
+  });
+
+  test("is nobody's in the page itself, and somebody's as soon as it is, without javascript", async ({ browser, request, baseURL }) => {
+    const me = somebody();
+    const session = JSON.parse(Buffer.from(me.cookie.value.replace(/^base64-/, ""), "base64url").toString()) as { access_token: string };
+    const next = `${me.handle}_too`;
+    const plain = await browser.newContext({ javaScriptEnabled: false, baseURL: baseURL! });
+    const page = await plain.newPage();
+    expect((await page.goto(`/${next}`))?.status()).toBe(404);
+    await expect(page.getByRole("heading", { level: 1, name: "nobody lives here yet." })).toBeVisible();
+    // it was asked about a moment ago, and that is not remembered against whoever takes it
+    const took = await request.patch(`${STACK}/rest/v1/profiles?handle=eq.${me.handle}`, {
+      headers: { authorization: `Bearer ${session.access_token}` },
+      data: { handle: next, display_name: "just moved in" },
+    });
+    expect(took.status()).toBe(204);
+    expect((await page.goto(`/${next}`))?.status()).toBe(200);
+    await expect(page.getByRole("heading", { level: 1, name: "just moved in" })).toBeVisible();
+    await plain.close();
   });
 
   test("is given as a path, to somebody claiming one and to somebody who has", async ({ page, context, baseURL }) => {

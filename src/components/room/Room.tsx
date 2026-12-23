@@ -22,7 +22,6 @@ import { Focus } from "./focus";
 import Held from "./Held";
 import { AddLinkForm } from "../AddLink";
 import { paperOf } from "../cloth";
-import controls from "../controls.module.css";
 import { Door } from "../Doors";
 import Monitor from "./Monitor";
 import { isDraft, type newLinkSchema, type NewLink } from "@/lib/drafts";
@@ -53,7 +52,8 @@ type Props = {
   venue: VenueId;
   onVenue: (venue: VenueId) => void;
   onLeave: () => void;
-  onBrowseList: () => void;
+  /** out to the list, and to one piece on it if there is one to be shown */
+  onBrowseList: (piece?: Entry) => void;
   /** keep something added in the room, and say what it is now; null if it could not be kept */
   onAdd: (link: ReturnType<typeof newLinkSchema.parse>) => Entry | null;
   /** keep what putting a piece on a shelf says about it; false if it could not be */
@@ -404,6 +404,17 @@ function RoomScene({
   /** goes up when a lost graphics card comes back, and the room is built again where you stood */
   const [attempt, setAttempt] = useState(0);
   const losses = useRef(0);
+  /** the address of the last thing added in here. where that went is only to be seen in a room that is */
+  const [put, setPut] = useState<string | null>(null);
+  const added = put === null ? undefined : given.find((e) => e.work.url === put);
+  const instead =
+    gl !== "failed"
+      ? null
+      : !added
+        ? "everything in it is on the list as well, and you can add a link there too."
+        : isDraft(added)
+          ? `“${added.work.title}” is kept on this device. it is at the end of the list.`
+          : `“${added.work.title}” is on the list now.`;
   /**
    * Stand still and the room is path traced. Asked for, never assumed: the
    * room's own light is measured beforehand and comes to nearly the same
@@ -599,12 +610,12 @@ function RoomScene({
     [handle, venue, letGo],
   );
 
-  // there is nowhere to put anything down in a room that cannot be drawn
+  // there is nowhere to put anything down in a room that cannot be drawn, and no shelf to be told it is back on
   useEffect(() => {
     if (gl !== "failed") return;
-    letGo();
+    setArms(null);
     setArranging(false);
-  }, [gl, letGo]);
+  }, [gl]);
 
   /* What is in their arms can go while they are holding it: taken off in
      another tab, or never let on to the shelf at all. A new one is not on the
@@ -1493,6 +1504,8 @@ function RoomScene({
       // with a card in your hands, or the big screen up, you are not walking
       if ((opened !== null || theatre || capsule || adding) && (KEYMAP[k] || LOOKMAP[k] || /^[1-9]$/.test(k)))
         return;
+      // with no room there is only the way out of it: t put the television up over the words that say so
+      if (gl !== "ready" && !theatre && k !== "escape") return;
       /* The keyboard is aiming now, from the middle — as of the press. A key
          held down repeats thirty times a second, and each one took the aim
          back from a mouse that was looking around while you walked. */
@@ -1623,7 +1636,7 @@ function RoomScene({
       window.removeEventListener("blur", blur);
     };
   }, [
-    activate, adding, arms, arranging, busy, capsule, channels.length, covering, entries, focusRoom, goTo, heldFrom, inHand, letGo, onLeave, opened, pickUpPiece, places, putBack, theatre,
+    activate, adding, arms, arranging, busy, capsule, channels.length, covering, entries, focusRoom, gl, goTo, heldFrom, inHand, letGo, onLeave, opened, pickUpPiece, places, putBack, theatre,
     toggleStills, tune,
   ]);
 
@@ -1651,11 +1664,11 @@ function RoomScene({
   const fitting = verdict?.says;
   const [aloud, setAloud] = useState("");
   useEffect(() => {
-    const words = holding ? (fitting ? `${holding}: ${fitting}.` : `you have ${holding}.`) : (said?.words ?? "");
+    const words = holding ? (fitting ? `${holding}: ${fitting}.` : `you have ${holding}.`) : (said?.words ?? instead ?? "");
     if (!words) return;
     const settled = window.setTimeout(() => setAloud(words), holding && fitting ? 500 : 0);
     return () => window.clearTimeout(settled);
-  }, [holding, fitting, said]);
+  }, [holding, fitting, said, instead]);
 
   /* A room does not always have the space it had: something added since may
      have wanted a shelf where the sofa is. Then it is back where it came from,
@@ -1977,8 +1990,9 @@ function RoomScene({
         {gl === "failed" ? (
           <div className={styles.noGl}>
             <p>this browser would not draw the room.</p>
-            <button className={controls.press} onClick={onBrowseList}>
-              read it as a list instead
+            <p className={styles.instead} dir="auto">{instead}</p>
+            <button className={styles.act} onClick={() => onBrowseList(added)}>
+              {added ? "see it on the list" : "read it as a list instead"}
             </button>
           </div>
         ) : null}
@@ -2234,7 +2248,7 @@ function RoomScene({
                 <button onClick={toggleSound} title="room sound: footsteps, not a soundtrack" aria-pressed={audible}>
                   <Switch on={audible}>sound:</Switch>
                 </button>
-                <button onClick={onBrowseList}>
+                <button onClick={() => onBrowseList()}>
                   <span>
                     <span className={styles.whole}>read it as a </span>list
                   </span>
@@ -2288,13 +2302,11 @@ function RoomScene({
               setKept({ ...kept, now: without });
               saveArrangement(handle, venue, without);
             }
+            setPut(entry.work.url);
             // one of several goes on its shelf. the last of them, or the only one, is in their arms
             if (another) return true;
             // in a room that cannot be drawn nobody can see what is in their arms
-            if (gl === "failed") setSaid({ words: "it is on its shelf." });
-            else {
-              pickUp({ kind: "piece", entry, name, index: null, from: null, shelf: null, own: true });
-            }
+            if (gl !== "failed") pickUp({ kind: "piece", entry, name, index: null, from: null, shelf: null, own: true });
             return true;
           }}
           onClose={() => {

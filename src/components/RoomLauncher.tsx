@@ -4,11 +4,11 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { changeDraft, loadDrafts, returnDraft } from "@/lib/drafts";
-import { placeInTier } from "@/lib/keeping";
+import { anchorOf, placeInTier } from "@/lib/keeping";
 import type { Entry, Region } from "@/lib/schema";
 import type { Filed } from "./room/Room";
 import { DEFAULT_VENUE, VENUES, type VenueId } from "./room/venues";
-import { keepDraft, useDrafts } from "./AddLink";
+import { keepDraft, ON_THIS_DEVICE, useDrafts } from "./AddLink";
 import { useKeeping } from "./useKeeping";
 import controls from "./controls.module.css";
 import Doors from "./Doors";
@@ -16,6 +16,13 @@ import styles from "./RoomLauncher.module.css";
 
 /** Said on the way out to the list, by somebody who is not there to say it: the door goes in with the shelves, and the list has one of its own. */
 let parting = { words: "", at: 0 };
+
+/** To a piece on the list, or to the top of it, once it is the list that is on the page. It has to be fetched, and the address says when it has come. */
+const lookAt = (id: string, patience = 100): number =>
+  window.setTimeout(() => {
+    if (/[?&]view=list/.test(window.location.search)) (document.getElementById(id) ?? document.getElementById("canon-view"))?.scrollIntoView({ block: "start" });
+    else if (patience) lookAt(id, patience - 1);
+  }, 60);
 
 /** the room's code, fetched once: on the first hover, focus or press */
 const loadRoom = () => import("./room/Room");
@@ -164,16 +171,15 @@ export default function RoomLauncher({
           venue={venue}
           onVenue={setVenue}
           onLeave={() => setOpen(false)}
-          onBrowseList={() => {
+          onBrowseList={(piece) => {
             setOpen(false);
             parting = { words: "same shelves, read as a list.", at: performance.now() };
             setNote(parting.words);
             /* it used to close the room onto whichever view was showing — the
                wall, usually — while the note said "read as a list" */
             router.push(listHref, { scroll: false });
-            window.setTimeout(() => {
-              document.getElementById("canon-view")?.scrollIntoView({ block: "start" });
-            }, 60);
+            const kept = piece && keeping?.entries.find((e) => e.work.id === piece.work.id);
+            lookAt(kept ? anchorOf(kept) : piece ? ON_THIS_DEVICE : "");
           }}
         />
       ) : null}
