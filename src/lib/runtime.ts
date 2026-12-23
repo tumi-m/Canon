@@ -23,7 +23,7 @@ const CLOCK = /^(\d+):([0-5]\d):([0-5]\d)$/;
  */
 export function toMinutes(runtime: string): number {
   const written = runtime.trim();
-  // nobody writes a length this long, and the database does not say how long one may be
+  // nobody writes a length this long. the database takes twenty characters at most, but a draft on this device may have any number
   if (written.length > 40) return 0;
   const clock = CLOCK.exec(written);
   const [, hours, past, alone, seconds] = WRITTEN.exec(written) ?? [];

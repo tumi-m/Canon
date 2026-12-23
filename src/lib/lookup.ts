@@ -3,7 +3,7 @@ import { request as httpsRequest } from "node:https";
 import { BlockList, isIP } from "node:net";
 import { z } from "zod";
 import type { Kind } from "./schema";
-import { kindFromUrl } from "./drafts";
+import { kindFromUrl, whole } from "./drafts";
 import { formatMinutes } from "./runtime";
 import { videoIdFrom } from "./youtube";
 
@@ -168,10 +168,10 @@ const decode = (text: string) =>
     return point > 0 && point <= 0x10ffff && !(point >= 0xd800 && point <= 0xdfff) ? String.fromCodePoint(point) : "";
   });
 
-/** One line, no control characters, no longer than a title may be. */
+/** One line, no control characters, no longer than a title may be, and no half of a character where it was cut. */
 function tidy(text: string): string {
-  const line = decode(text).replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim();
-  return line.length <= TITLE_MAX ? line : `${line.slice(0, TITLE_MAX - 1).trimEnd()}…`;
+  const line = whole(decode(text)).replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim();
+  return line.length <= TITLE_MAX ? line : `${whole(line.slice(0, TITLE_MAX - 1)).trimEnd()}…`;
 }
 
 /**

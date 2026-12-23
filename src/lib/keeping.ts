@@ -1,7 +1,7 @@
 import { kindOf, type NewLink } from "./drafts";
 import { canonicalUrl } from "./links";
 import { formatMinutes, inWords, toMinutes } from "./runtime";
-import { KIND_LABEL, type Entry, type Weight } from "./schema";
+import { KIND_LABEL, WEIGHT_LABEL, type Entry, type Weight } from "./schema";
 import type { Kept, Link } from "./shelf";
 import { layOut, MEASURE, scaleFor, spanOf } from "./spine";
 import { videoIdFrom } from "./youtube";
@@ -194,19 +194,26 @@ export function returned(entries: readonly Entry[], piece: Entry, then: readonly
 }
 
 /**
- * The catalogue is shared, and whoever put a piece in it first said what it
- * is. What of that is not what this person just said, in words, or null if
- * they agree: a length somebody typed is never swapped for another in silence.
+ * What somebody's shelf says already about a piece they are putting on it
+ * again, where that is not what they have just said, in words, or null if they
+ * agree: a length somebody typed is never swapped for another in silence.
+ *
+ * Solid and unmarked is also what a piece is if nobody says, and a draft does
+ * not say which of the two it was. So it is taken as said: the draft stays, and
+ * they are told, where the other way what they chose could be lost.
  */
-export function asKept(link: Link, { work }: Pick<Kept, "work">): string | null {
+export function asKept(link: Link, { work, why, weight, highlighted }: Pick<Kept, "work" | "why" | "weight" | "highlighted">): string | null {
   const [said, kept] = [toMinutes(link.runtime ?? ""), toMinutes(work.runtime)];
   const differs = [
     work.title !== link.title ? `called “${work.title}”` : null,
-    said && !kept ? `with no length, so your ${formatMinutes(said)} is not on it` : null,
+    said && !kept ? `with no length and not ${formatMinutes(said)}` : null,
     said && kept && said !== kept ? `${formatMinutes(kept)} long and not ${formatMinutes(said)}` : null,
     link.kind && work.kind !== kindOf(link) ? `down as ${KIND_LABEL[work.kind]}` : null,
+    weight !== link.weight ? `in “${WEIGHT_LABEL[weight]}” paper and not “${WEIGHT_LABEL[link.weight]}”` : null,
+    highlighted !== link.highlighted ? `${highlighted ? "" : "not "}marked as one you keep going back to` : null,
+    why !== link.why ? `with other words: “${why}”` : null,
   ].filter((words) => words !== null);
-  return differs.length ? `it is on the shelf as somebody first added it here: ${differs.join(", ")}. that cannot be changed yet.` : null;
+  return differs.length ? `that one is on your shelf already, ${differs.join(", ")}` : null;
 }
 
 /**
@@ -214,38 +221,33 @@ export function asKept(link: Link, { work }: Pick<Kept, "work">): string | null 
  * which can go from the device now, and what to say about the ones that stay.
  *
  * A draft goes only when what was written in it is on the shelf. Something
- * that was there already is still there with the why it had, so a draft that
- * said something else about it used to be thrown away, and the person told
- * that it had been kept.
+ * that was there already is still there as it was, so a draft that said
+ * something else about it used to be thrown away, and the person told that it
+ * had been kept.
  */
 export function movedIn(
   links: readonly Link[],
   came: readonly { readonly index: number; readonly kept: Kept | null }[],
-): { made: number[]; stays: Map<number, string>; differs: string[] } {
+): { made: number[]; stays: Map<number, string> } {
   const stays = new Map(links.map((_, i) => [i, "this one would not go on the shelf."]));
   const made: number[] = [];
-  const differs: string[] = [];
   for (const { index, kept } of came) {
     const link = links[index];
     if (!link || !kept) continue;
-    if (kept.why !== link.why) {
-      stays.set(index, `that one is on your shelf already, with other words: “${kept.why}”`);
+    const other = asKept(link, kept);
+    if (other) {
+      stays.set(index, other);
       continue;
     }
     stays.delete(index);
     made.push(index);
-    const words = asKept(link, kept);
-    if (words) differs.push(words);
   }
-  return { made, stays, differs };
+  return { made, stays };
 }
 
 /** And what to say about all of it, when `made` of the `of` there were are on the shelf. Nothing, if none are. */
-export function sayMoved(made: number, of: number, differs: readonly string[]): string | null {
+export function sayMoved(made: number, of: number): string | null {
   if (!made) return null;
-  if (of === 1 && differs[0]) return differs[0];
   const which = made < of ? `${inWords(made)} of them ${made === 1 ? "is" : "are"}` : of === 1 ? "it is" : of === 2 ? "both are" : `all ${inWords(of)} are`;
-  if (!differs.length) return `${which} on the shelf.`;
-  const some = made === 1 ? "it has" : `${inWords(differs.length)} of them ${differs.length === 1 ? "has" : "have"}`;
-  return `${which} on the shelf. ${some} the name or the length somebody first gave it here, not yours.`;
+  return `${which} on the shelf.`;
 }

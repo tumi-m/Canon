@@ -152,9 +152,11 @@ the data and which of the two it carries, not the callers.
   finds out who is asking; whether they may is row level security's answer,
   and only its. No server code filters by owner to keep anybody out.
 - **One row per thing.** `works` is shared by everyone who keeps a piece, so
-  `canonicalUrl` gives a video one address however it was copied. For now what
-  it is called is shared too, and anybody can read the lot, which is why
-  accounts are not to be switched on yet: see [Accounts](#accounts).
+  `canonicalUrl` gives a video one address however it was copied. The address is
+  all that is shared, and only somebody who can see a shelf it is on can read
+  it; it goes in through `work_for`, which gives back an id and says nothing
+  about who else has it. What a piece is called, what it is and how long it
+  takes are on `entries`, as whoever keeps it said them.
 - **An address has a longest length**, 2,048 characters as it will be kept:
   Postgres will not index much more, and a link past that failed as a mystery.
 - **Looking up a link is this server fetching an address a stranger typed.**
@@ -478,9 +480,10 @@ auth code of our own to get wrong.
 - **A handle is claimed once, checked three times**: by the input's own
   attributes in the browser, by `claimHandleSchema` on the server, and by the
   database's unique constraint and `CHECK` — the one that decides. Handles that
-  would shadow a page of the site (`signin`, `account`…) or a seed canon are
-  refused — by the form only, for now. Somebody who asks the database directly
-  can still have `support`; there is no page at it for them.
+  would shadow a page of the site (`signin`, `account`…) are refused by the form
+  and by the database, from one list kept in both, and a test compares the two.
+  A seed canon's is refused by the form only: the database has not heard of it,
+  and whoever asks it directly for one gets no page.
 - **Nothing off-site.** Where a sign-in sends you afterwards arrives in a query
   string, so `safeNext` follows only plain local paths; `//elsewhere`, full URLs
   and the rest fall back to your account.
@@ -493,23 +496,23 @@ auth code of our own to get wrong.
   page at an address of one word goes in its `OURS` list**, or it is taken for a
   handle nobody has; a test fails if it is forgotten.
 
-**Do not switch this on for real people yet.** Two things in the schema have
-to change first, together, and both need a migration:
+**It takes both migrations, and neither has met a real project.** With the first
+alone anybody with the public key could read the title and the full address of
+everything on a *closed* canon, and whoever added an address first decided what
+it was called on everybody else's. `0002_titles_on_entries.sql` ends both, and
+the app cannot read or write a shelf without it.
 
-1. **`works_read` has to be narrowed.** It lets anybody read all of `works`, so
-   the title, the full address and the time it was added of everything on a
-   *closed* canon can be read by anyone with the public key. The *why* cannot,
-   nor whose it is. The page says so where a canon is closed; it should not
-   have to.
-2. **Titles have to move on to `entries`**, with the kind and the length. They
-   are on the shared row, so whoever adds an address first decides, for good,
-   what it is called on everybody else's canon.
-
-Until then this is for trying out, with nothing in it that matters.
+**Two things are left to settle before it is opened to real people**, and both
+want a third migration. An open canon is read more slowly the more closed ones
+keep the same address, because the database asks each in turn whether it may
+say: with 20,000 people keeping the same popular pieces it took a fifth of a
+second where it had taken five thousandths, and somebody could do it on purpose.
+And whoever keeps an address can still tell from Postgres's own row numbers
+that it was here before them, though not whose.
 
 **Switching it on** — the parts only the project's owner can do:
 
-1. **Supabase.** Create a project. Link and apply the migration yourself —
+1. **Supabase.** Create a project. Link and apply the migrations yourself —
    `npx supabase link --project-ref <ref>`, then `npx supabase db push` (it is
    in the agent's deny list on purpose). Then regenerate the hand-written
    types: `npx supabase gen types typescript --linked > src/lib/database.types.ts`.
@@ -557,7 +560,7 @@ the person who sealed it, and that includes the people it is for.
 **Row level security is the security boundary, and it is proved, not
 assumed.** `supabase/migrations/0001_canon_init.sql` turns it on for every
 table and puts the whole visibility rule in one predicate, `can_view_shelf`;
-`tests/rls/` runs that migration, unedited, in a real Postgres as Supabase's
+`tests/rls/` runs every migration, unedited, in a real Postgres as Supabase's
 own `anon` and `authenticated` roles, and checks the negative cases first — a
 stranger, an anonymous visitor, another household and an invitee to a sealed
 capsule all get zero rows. The app's own reads and writes (`shelf.ts`) are run
@@ -618,14 +621,14 @@ furniture, what each building downloads.
 `npm run test:rls` proves the database's row level security, and the app's own
 reads and writes through it, against a real Postgres (`RLS_DATABASE_URL`) and
 PostgREST: negative cases first, each with a positive control, and checked to
-go red when the migration is deliberately broken.
+go red when a migration is deliberately broken.
 
 `npm run test:e2e` runs the app twice: the copy you built, with accounts off,
 and one it builds itself with accounts on. With accounts off: reading a canon,
 the shelf and the list, per-region providers and where they came from, drafts,
 a shelf started on the front page,
 the room from the door to the way out. With accounts on, against `tests/stack`
-— PostgREST over a real Postgres holding the real migration, with sessions
+— PostgREST over a real Postgres holding the real migrations, with sessions
 signed by the test — starting a canon, adding, rewriting, reordering, taking
 off and putting back, closing it to strangers, moving drafts in, and what
 happens when a save fails or a session has ended. Without `RLS_DATABASE_URL`

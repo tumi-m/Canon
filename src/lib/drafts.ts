@@ -19,20 +19,27 @@ import { videoIdFrom } from "./youtube";
 const unread = (written: string) =>
   /^(\d{3,}\s*h|\d{5})/i.test(written) ? `${LONGEST / 60} hours is the most anything here can take.` : "say it like 1h 47m, or leave it blank.";
 
+/**
+ * Without the half characters. An emoji is two of whatever text is counted in,
+ * so one cut to a length can end on half of one. Nobody can see that or type
+ * it, and the database will not take anything that has one in it.
+ */
+export const whole = (text: string) => text.replace(/\p{Cs}/gu, "");
+
 /** What the form collects, and what the server action takes. */
 export const newLinkSchema = z.object({
   /** the limit is here and not on every link: a draft from before there was one can still be read, and told what is wrong */
   url: linkSchema.refine((url) => !isTooLong(url), "that address is too long to keep."),
-  title: z.string().trim().min(1, "give it a title.").max(200, "keep the title under 200 characters."),
+  title: z.string().overwrite(whole).trim().min(1, "give it a title.").max(200, "keep the title under 200 characters."),
   why: z
     .string()
+    .overwrite(whole)
     .trim()
     .min(1, "say why it is here. that is the point of a canon.")
     .max(WHY_MAX, `keep the why to ${WHY_MAX} characters.`),
   weight: weightSchema,
   /** "played to death": the pieces somebody keeps going back to */
   highlighted: z.boolean().default(false),
-  /** the catalogue is shared and has no eraser, so a length nobody could read is never put in it */
   runtime: z
     .string()
     .trim()

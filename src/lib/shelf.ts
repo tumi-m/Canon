@@ -29,21 +29,25 @@ export type Shelf = {
   readonly entries: readonly Kept[];
 };
 
-const COLUMNS =
-  "id, audience, entries ( id, why, weight, highlighted, position, works ( id, kind, title, canonical_url, runtime ) )" as const;
+const ENTRY = "id, title, kind, runtime, why, weight, highlighted, position" as const;
+const COLUMNS = `id, audience, entries ( ${ENTRY}, works ( id, canonical_url ) )` as const;
 
 type Row = {
   id: string;
+  title: string;
+  kind: string;
+  runtime: string | null;
   why: string;
   weight: number;
   highlighted: boolean;
   position: number;
-  works: { id: string; kind: string; title: string; canonical_url: string; runtime: string | null } | null;
+  works: { id: string; canonical_url: string } | null;
 };
 
 function keptFrom(row: Row): Kept | null {
   if (!row.works) return null;
-  const { id, kind, title, canonical_url: url, runtime } = row.works;
+  const { kind, title, runtime } = row;
+  const { id, canonical_url: url } = row.works;
   const youtubeId = videoIdFrom(url);
   const entry = entrySchema.safeParse({
     work: { id, kind, title, url, runtime: runtime || "—", ...(youtubeId ? { youtubeId } : {}) },
@@ -89,23 +93,14 @@ async function shelfFor(client: Client, ownerId: string): Promise<string> {
   throw new Error(`could not make a shelf for ${ownerId}: ${made.error.message}`);
 }
 
-/** The row for a piece in the shared catalogue, added if nobody keeps it yet. */
-async function workFor(client: Client, link: Link): Promise<string> {
-  const url = canonicalUrl(link.url);
-  const find = () => client.from("works").select("id").eq("canonical_url", url).maybeSingle();
-  const found = await find();
-  if (found.error) throw new Error(`could not look in the catalogue: ${found.error.message}`);
-  if (found.data) return found.data.id;
-
-  const made = await client
-    .from("works")
-    .insert({ kind: kindOf(link), title: link.title, canonical_url: url, runtime: link.runtime || null })
-    .select("id")
-    .single();
-  if (!made.error) return made.data.id;
-  const again = made.error.code === "23505" ? await find() : null;
-  if (again?.data) return again.data.id;
-  throw new Error(`could not add to the catalogue: ${made.error.message}`);
+/**
+ * The row an address has in the shared catalogue, made if nobody keeps it yet.
+ * Only the database can look: whether somebody does is not for anybody to ask.
+ */
+async function workFor(client: Client, url: string): Promise<string> {
+  const { data, error } = await client.rpc("work_for", { url });
+  if (error) throw new Error(`could not find it a place in the catalogue: ${error.message}`);
+  return data;
 }
 
 export type Link = ReturnType<typeof newLinkSchema.parse>;
@@ -113,7 +108,8 @@ export class AlreadyThere extends Error {}
 
 /** Put something at the end of the shelf. Throws AlreadyThere for a piece that is on it. */
 export async function putOn(client: Client, ownerId: string, link: Link): Promise<Kept> {
-  const [shelfId, workId] = await Promise.all([shelfFor(client, ownerId), workFor(client, link)]);
+  const url = canonicalUrl(link.url);
+  const [shelfId, workId] = await Promise.all([shelfFor(client, ownerId), workFor(client, url)]);
   const last = await client.from("entries").select("position").eq("shelf_id", shelfId).order("position", { ascending: false }).limit(1).maybeSingle();
   if (last.error) throw new Error(`could not find the end of the shelf: ${last.error.message}`);
   const { data, error } = await client
@@ -121,16 +117,20 @@ export async function putOn(client: Client, ownerId: string, link: Link): Promis
     .insert({
       shelf_id: shelfId,
       work_id: workId,
+      title: link.title,
+      kind: kindOf(link),
+      runtime: link.runtime || null,
       why: link.why,
       weight: link.weight,
       highlighted: link.highlighted,
       position: (last.data?.position ?? 0) + STEP,
     })
-    .select("id, why, weight, highlighted, position, works ( id, kind, title, canonical_url, runtime )")
+    .select(ENTRY)
     .single();
   if (error?.code === "23505") throw new AlreadyThere(link.title);
   if (error) throw new Error(`could not put it on the shelf: ${error.message}`);
-  const kept = keptFrom(data as Row);
+  // its address is not asked for in the same breath: when that is looked for, the piece that lets them see it is not there yet
+  const kept = keptFrom({ ...data, works: { id: workId, canonical_url: url } });
   if (!kept) throw new Error(`entry ${data.id} was saved but does not read back`);
   return kept;
 }
@@ -177,7 +177,7 @@ export async function change(client: Client, id: string, to: Change, had?: strin
   return data.length === 1;
 }
 
-/** Take something off the shelf. The piece stays in the catalogue: others may keep it too. */
+/** Take something off the shelf. Its address stays in the catalogue: others may keep it too. */
 export async function takeOff(client: Client, id: string): Promise<boolean> {
   const { data, error } = await client.from("entries").delete().eq("id", id).select("id");
   if (error) throw new Error(`could not remove entry ${id}: ${error.message}`);

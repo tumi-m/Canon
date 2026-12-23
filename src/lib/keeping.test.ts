@@ -150,24 +150,41 @@ describe("moving drafts in", () => {
     expect(stays.get(1)).toBe("that one is on your shelf already, with other words: “short why”");
     expect(stays.get(2)).toContain("“first line”");
     expect(stays.get(3)).toBe("this one would not go on the shelf.");
-    expect(sayMoved(made.length, links.length, [])).toBe("one of them is on the shelf.");
+    expect(sayMoved(made.length, links.length)).toBe("one of them is on the shelf.");
   });
 
   it("clears one that was there already, word for word", () => {
-    expect(movedIn([said("one", "it is")], [keeps(0, "one", "it is")])).toEqual({ made: [0], stays: new Map(), differs: [] });
+    expect(movedIn([said("one", "it is")], [keeps(0, "one", "it is")])).toEqual({ made: [0], stays: new Map() });
   });
 
   it("keeps one the shelf would not say anything about", () => {
     expect(movedIn([said("one", "it is")], [{ index: 0, kept: null }]).made).toEqual([]);
   });
 
-  it("says how many, and whose name they are under", () => {
-    expect(sayMoved(0, 3, [])).toBeNull();
-    expect(sayMoved(1, 1, [])).toBe("it is on the shelf.");
-    expect(sayMoved(2, 2, [])).toBe("both are on the shelf.");
-    expect(sayMoved(3, 3, ["x"])).toBe("all three are on the shelf. one of them has the name or the length somebody first gave it here, not yours.");
-    expect(sayMoved(1, 1, ["it is there as something else."])).toBe("it is there as something else.");
-    expect(sayMoved(1, 2, ["x"])).toBe("one of them is on the shelf. it has the name or the length somebody first gave it here, not yours.");
+  it("keeps one the shelf calls something else, whatever the words", () => {
+    const there = keeps(0, "one", "it is");
+    const called = { ...there, kept: { ...there.kept, work: { ...there.kept.work, title: "uno" } } };
+    const { made, stays } = movedIn([said("one", "it is")], [called]);
+    expect([made, stays.get(0)]).toEqual([[], "that one is on your shelf already, called “uno”"]);
+  });
+
+  it("keeps one that is in another paper there, or marked there and not here", () => {
+    const draft = { ...said("one", "it is"), highlighted: true };
+    const there = (weight: Weight, highlighted: boolean) => [{ index: 0, kept: { ...keeps(0, "one", "it is").kept, weight, highlighted } }];
+    expect(movedIn([draft], there(3, true)).made).toEqual([0]);
+    for (const other of [there(1, false), there(3, false), there(2, true)]) {
+      const { made, stays } = movedIn([draft], other);
+      expect(made).toEqual([]);
+      expect(stays.get(0)).toContain("that one is on your shelf already, ");
+    }
+  });
+
+  it("says how many", () => {
+    expect(sayMoved(0, 3)).toBeNull();
+    expect(sayMoved(1, 1)).toBe("it is on the shelf.");
+    expect(sayMoved(2, 2)).toBe("both are on the shelf.");
+    expect(sayMoved(3, 3)).toBe("all three are on the shelf.");
+    expect(sayMoved(1, 2)).toBe("one of them is on the shelf.");
   });
 });
 
@@ -192,7 +209,7 @@ describe("a link and the piece it becomes", () => {
   it("goes back into a link that can be put on again, saying nothing about a length nobody gave", () => {
     expect(newLinkSchema.parse(linkFrom(shelf[0]!))).toMatchObject({ url: "https://example.com/a", title: "piece a", why: "because a", weight: 3, runtime: "1h 40m", kind: "film" });
     expect(linkFrom(arriving(link, 1))).not.toHaveProperty("runtime");
-    // whoever put it in the catalogue wrote something nobody can read. it can still be put back on
+    // a length from before anybody checked them, which nobody can read. it can still be put back on
     const odd = { ...shelf[0]!, work: { ...shelf[0]!.work, runtime: "9999h" } };
     expect(newLinkSchema.safeParse(linkFrom(odd)).success).toBe(true);
   });
@@ -205,21 +222,26 @@ describe("a link and the piece it becomes", () => {
   });
 });
 
-describe("a piece somebody else put in the catalogue first", () => {
-  const kept = (work: Partial<Kept["work"]>) => ({ ...arriving(link, 1), work: { ...arriving(link, 1).work, ...work } });
+describe("a piece that is on the shelf already", () => {
   const film = newLinkSchema.parse({ url: "https://example.com/film", title: "a film", why: "it is", weight: 3, runtime: "95m", kind: "film" });
+  const kept = (work: Partial<Kept["work"]> = {}, more: Partial<Kept> = {}) => ({ ...arriving(film, 1), ...more, work: { ...arriving(film, 1).work, ...work } });
 
-  it("has nothing to say when they said the same", () => {
-    expect(asKept(film, kept({ title: "a film", runtime: "1hr 35m", kind: "film" }))).toBeNull();
+  it("has nothing to say when it says the same", () => {
+    expect(asKept(film, kept({ runtime: "1hr 35m" }))).toBeNull();
     // nothing was said, so nothing was lost
-    expect(asKept(link, kept({ runtime: "2h" }))).toBeNull();
-    expect(asKept({ ...film, kind: undefined }, kept({ title: "a film", runtime: "95m", kind: "film" }))).toBeNull();
+    expect(asKept({ ...film, runtime: undefined, kind: undefined }, kept({ runtime: "2h", kind: "tv" }))).toBeNull();
   });
 
-  it("says what stays as it was, whichever of it that is", () => {
-    expect(asKept(film, kept({ title: "a film", runtime: "9h", kind: "film" }))).toContain("here: 9h long and not 1h 35m. that cannot");
-    expect(asKept(film, kept({ title: "a film", runtime: "—", kind: "film" }))).toContain("here: with no length, so your 1h 35m is not on it. that cannot");
-    expect(asKept(film, kept({ title: "other", runtime: "9h", kind: "tv" }))).toContain("here: called “other”, 9h long and not 1h 35m, down as a series. that cannot");
+  it("says what it has instead, whichever of it that is", () => {
+    const already = "that one is on your shelf already, ";
+    expect(asKept(film, kept({ runtime: "9h" }))).toBe(`${already}9h long and not 1h 35m`);
+    expect(asKept(film, kept({ runtime: "—" }))).toBe(`${already}with no length and not 1h 35m`);
+    expect(asKept(film, kept({}, { weight: 1 }))).toBe(`${already}in “solid” paper and not “changed me”`);
+    expect(asKept(film, kept({}, { highlighted: true }))).toBe(`${already}marked as one you keep going back to`);
+    expect(asKept({ ...film, highlighted: true }, kept())).toBe(`${already}not marked as one you keep going back to`);
+    expect(asKept(film, kept({ title: "other", runtime: "9h", kind: "tv" }, { weight: 2, why: "it was" }))).toBe(
+      `${already}called “other”, 9h long and not 1h 35m, down as a series, in “great” paper and not “changed me”, with other words: “it was”`,
+    );
   });
 });
 

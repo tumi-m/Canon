@@ -1,4 +1,4 @@
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   callbackUrl,
@@ -10,6 +10,7 @@ import {
   profileEditSchema,
   providerSchema,
   regionFrom,
+  RESERVED,
   safeNext,
   suggestHandle,
 } from "./account";
@@ -105,6 +106,14 @@ describe("a handle", () => {
     for (const address of addresses) expect(isReserved(address), address).toBe(true);
     // and next's own, which are nobody's page
     for (const address of ["_next", "_error", "_app", "_document"]) expect(isReserved(address), address).toBe(true);
+  });
+
+  it("is refused by the database as well, which has the same list of them", () => {
+    const folder = new URL("../../supabase/migrations/", import.meta.url);
+    const sql = readdirSync(folder).sort().map((name) => readFileSync(new URL(name, folder), "utf8")).join("\n");
+    // the last to say is the one that counts
+    const list = [...sql.matchAll(/constraint profiles_handle_not_ours check \(handle not in \(([^)]*)\)/g)].at(-1)?.[1] ?? "";
+    expect([...list.matchAll(/'([^']*)'/g)].map(([, handle]) => handle).sort()).toEqual([...RESERVED].sort());
   });
 
   it("is suggested from the provider's name, or the front of the email, when one fits", () => {

@@ -10,7 +10,7 @@ milestone; update it before finishing one.
 | Milestone | State |
 |---|---|
 | **M0 · Foundation** | ✅ done |
-| **M1 · Schema & RLS** | 🟡 the migration is **approved**, and its row level security is **proved against a real Postgres** (`tests/rls/`, 30 tests, in CI). **Not applied to Supabase yet** — that is `npx supabase db push`, by hand, once a project exists; then generate `database.types.ts` |
+| **M1 · Schema & RLS** | 🟡 both migrations are **approved**, and their row level security is **proved against a real Postgres** (`tests/rls/`, 48 tests, in CI). **Not applied to Supabase yet** — that is `npx supabase db push`, by hand, once a project exists; then generate `database.types.ts` |
 | **M2 · Auth & profile** | 🟡 **built**: Google, Apple and email-link sign-in, claiming a handle, the account page, `/[handle]` resolving accounts. **Switched off until the Supabase keys are set** in Vercel and the providers configured (README → Accounts) |
 | **M3 · Entries & the text view** | 🟡 **built**: adding, rewriting, reordering, moving, taking off and putting back, open or closed, moving drafts in, titles looked up from the link (and lengths where a page states one, which YouTube's answer does not), link previews. Proved end to end against a real Postgres. **Live when M2 is** — and the plan's own bar, a ten-piece canon in under five minutes with a stopwatch, has not been timed with a person |
 | **M3.5 · YouTube** | ✅ id parsing, embeds, thumbnails, and the channel dial in the room |
@@ -62,7 +62,7 @@ table written by hand, each answer says "an example, not looked up", and
 JustWatch and TMDB are credited with none of it. Accounts stay switched off — no
 sign-in link anywhere — until a real Supabase project's keys are set.
 
-Specifically: the migration is not applied to any Supabase project; no account
+Specifically: neither migration is applied to any Supabase project; no account
 deletion (it needs the service-role key, which belongs in
 `src/lib/supabase/admin.ts` only, and was not needed for anything else); no
 payments; no notes on a piece, though the database has room for them.
@@ -71,34 +71,26 @@ payments; no notes on a piece, though the database has room for them.
 security, not by the app.** Nothing in `src/lib/` keeps anybody out of
 anything, by design.
 
-**Accounts must not be switched on for real people until two things in the
-schema change.** Both want a migration, so both want sign-off first, and they
-go together:
-
-- **`works_read` has to be narrowed.** It is `using (true)`, so anybody with the
-  public key can read the title, the full address and the time it was added of
-  everything on a closed canon. The page says so where a canon is closed.
-- **Titles have to move on to `entries`**, with the kind and the length. On
-  `works` they are shared, so whoever adds an address first decides, for good,
-  what it is called on everybody else's canon.
-
-**Limits the app keeps and the database does not yet**, for the same migration:
-an address is a web address of at most 2,048 characters, a length is at most 20,
-and nobody may have a reserved handle. `RESERVED` in `src/lib/account.ts` is
-refused by the form alone; asked directly the database hands one over, and until
-it does not, `accountCanon` shows no page at it.
+**The second migration goes with the first, and with the app as it is now.**
+`0002_titles_on_entries.sql` puts what a piece is called, what it is and how
+long it takes on `entries`, as each person says it. That leaves an address in
+`works`, read only by who can see a shelf it is on and put there only through
+`work_for`. It also has the limits only the app used to keep: a web address of
+at most 2,048 bytes, a length of at most 20 characters, and the site's own
+handles, which are `RESERVED` in `src/lib/account.ts`. **A new one goes in both**,
+so it takes a migration; a test fails if they differ. A piece cannot be given
+another title once it is on a shelf: there is no form for it yet.
 
 ## What the next session needs to know
 
 1. **Accounts are built and waiting on the project's owner**, in this order:
-   the second migration asked for above, read and signed off; a Supabase
-   project; both migrations applied (`npx supabase db push` — in the agent's
-   deny list on purpose); the two public keys in Vercel and a redeploy; the
+   a Supabase project; both migrations applied (`npx supabase db push` — in the
+   agent's deny list on purpose); the two public keys in Vercel and a redeploy; the
    redirect URLs; then the Google and Apple providers. README → Accounts has
    each step. The Apple client secret expires after at most six months; somebody
    has to renew it.
 2. **Then regenerate the types.** `src/lib/database.types.ts` is written by
-   hand from the migration because there was no project to generate it from.
+   hand from the migrations because there was no project to generate it from.
    Replace it with `npx supabase gen types typescript --linked` and fix what
    the compiler finds.
 3. **M3 has never met a real Supabase.** It runs in tests against PostgREST
@@ -122,7 +114,7 @@ it does not, `accountCanon` shows no page at it.
    date, not a blurred teaser. Whoever sealed it can still see it.
 7. **The three-place rule is wired.** `WHY_MAX` (200) and `NOTE_MAX` (300)
    live in `src/lib/schema.ts` and are used by the schema and the UI; the
-   migration carries the same numbers as `CHECK` constraints, and the RLS
+   migrations carry the same numbers as `CHECK` constraints, and the RLS
    suite checks the database refuses 201 and 301. Handles follow the same
    rule: input attributes, `claimHandleSchema`, and the database.
 8. **`src/lib/availability.ts` is shaped for the real TMDB response.** M4

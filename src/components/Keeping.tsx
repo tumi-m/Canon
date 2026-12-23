@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useOptimistic, useRef, useState, useTransition, type ReactNode } from "react";
 import { edit, keep, moveIn, open as openTo, remove, reorder, type Outcome } from "@/app/[handle]/actions";
 import { dropDrafts, newLinkSchema, type Draft } from "@/lib/drafts";
-import { after, anchorOf, arriving, asKept, isPending, linkFrom, moved, movedIn, placeOf, returned, sayMoved, type Changed, type Held } from "@/lib/keeping";
+import { after, anchorOf, arriving, isPending, linkFrom, moved, movedIn, placeOf, returned, sayMoved, type Changed, type Held } from "@/lib/keeping";
 import { inWords } from "@/lib/runtime";
 import type { Kept, Link } from "@/lib/shelf";
 import { AddLinkForm, keepDraft, usePasted } from "./AddLink";
@@ -181,8 +181,6 @@ export default function Keeping({
       const said = await put(entry.work.id, link);
       if (!said.ok) return setAside(entry.work.id, link, said);
       wished.current.delete(entry.work.id);
-      const differs = asKept(link, said.value);
-      if (differs) tell(differs);
     });
     return entry;
   };
@@ -318,11 +316,11 @@ export default function Keeping({
           coming.current.set(work.id, asked.then((said) => (said.ok ? (said.value.find(({ index }) => index === i)?.kept?.id ?? null) : null)));
         const said = await asked;
         if (said.ok) {
-          const { made, stays, differs } = movedIn(links, said.value);
+          const { made, stays } = movedIn(links, said.value);
           for (const [i, words] of stays) if (ready[i]) problems.set(ready[i].draft.work.id, words);
           // each from under the handle it was added on, and only what is really on the shelf
           dropDrafts(made.flatMap((i) => ready[i]?.draft ?? []));
-          const words = sayMoved(made.length, drafts.length, differs);
+          const words = sayMoved(made.length, drafts.length);
           if (words) tell(words);
         } else {
           /* The page stays as it is: asked for again, it would come back as a stranger's if they have been signed

@@ -1,15 +1,14 @@
 import { spawn } from "node:child_process";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { fileURLToPath } from "node:url";
-import { admin, onDatabase } from "../rls/db.ts";
+import { admin, migrations, onDatabase, shim } from "../rls/db.ts";
 
 /**
  * Enough of Supabase to test against, made of the real parts.
  *
  * A request to `/rest/v1` goes to PostgREST — the server Supabase itself runs
- * — in front of a Postgres holding the real, unedited migration, as the role
+ * — in front of a Postgres holding the real, unedited migrations, as the role
  * and the person its token says, so row level security decides what comes
  * back exactly as it will in production. Only signing in is stood in for:
  * nobody can click through Google from a test, so `/auth/v1/user` believes a
@@ -79,8 +78,6 @@ export function newPerson(database: string, handle?: string): Person {
 
 /* ---------- the servers ---------- */
 
-const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
-
 function claimsOf(authorization: string | undefined): Record<string, unknown> | null {
   const [, token] = /^Bearer (\S+)$/.exec(authorization ?? "") ?? [];
   const [head, body, signature] = token?.split(".") ?? [];
@@ -99,8 +96,7 @@ export async function startStack(options: { port: number; database: string; serv
   admin(server, `drop database if exists ${name} with (force)`);
   admin(server, `create database ${name}`);
   const database = onDatabase(server, name);
-  admin(database, read("../rls/supabase-shim.sql"));
-  admin(database, read("../../supabase/migrations/0001_canon_init.sql"));
+  for (const sql of [shim(), ...migrations()]) admin(database, sql);
 
   const restPort = port + 1;
   const rest = spawn(options.postgrest, [], {

@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 /**
  * Talking to the test database through `psql`, as the roles a Supabase
@@ -37,6 +39,22 @@ export function admin(url: string, sql: string): string[][] {
   if (!result.ok) throw new Error(result.error);
   return result.rows;
 }
+
+const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
+
+/** What Supabase has before any migration does: see the file. */
+export const shim = () => read("./supabase-shim.sql");
+
+/**
+ * The real migrations, unedited, in the order they are applied: by the number
+ * each name starts with. Found rather than listed, so the next one only has to
+ * be there.
+ */
+export const migrations = () =>
+  readdirSync(fileURLToPath(new URL("../../supabase/migrations", import.meta.url)))
+    .filter((name) => /^\d+_.*\.sql$/.test(name))
+    .sort()
+    .map((name) => read(`../../supabase/migrations/${name}`));
 
 /** As a request would run it: anonymous, or signed in as a user. */
 export function as(url: string, who: Who, sql: string): Result {

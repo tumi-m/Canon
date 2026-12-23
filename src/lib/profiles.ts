@@ -49,9 +49,9 @@ export type AccountCanon = Omit<Profile, "entries"> & {
  * Only a visitor with a session costs a question to the auth server; for
  * everybody else this is one or two reads as nobody in particular.
  *
- * A handle nobody may claim has nobody's canon at it. The form refuses one, but
- * the database takes it from anybody who asks it directly, and then /support
- * was a page of this site saying whatever they liked.
+ * A handle nobody may claim has nobody's canon at it. The form refuses one, and
+ * so does the database if it is the site's own; it has not heard of the canons
+ * in canon.ts, and gives one of those to anybody who asks it directly.
  */
 export async function accountCanon(handle: string, { asVisitor = true } = {}): Promise<AccountCanon | null> {
   const parsed = handleSchema.safeParse(handle.toLowerCase());

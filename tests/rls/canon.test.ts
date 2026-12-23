@@ -2,12 +2,13 @@ import { createClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Database } from "@/lib/database.types";
 import { newLinkSchema } from "@/lib/drafts";
+import { detailsFrom } from "@/lib/lookup";
 import { AlreadyThere, arrange, change, changeSchema, openTo, putOn, readShelf, takeOff, type Client } from "@/lib/shelf";
 import { ANON_KEY, newPerson, sessionFor, startStack, type Person, type Stack } from "../stack/supabase";
 
 /**
  * Keeping a canon, end to end on the server's side: the app's own functions,
- * through supabase-js and PostgREST, onto the real migration with row level
+ * through supabase-js and PostgREST, onto the real migrations with row level
  * security deciding. What a component does with the answers is e2e's to test.
  */
 let stack: Stack;
@@ -39,6 +40,15 @@ describe("keeping a canon", () => {
     expect(shelf?.entries[1]?.work).toMatchObject({ kind: "youtube", youtubeId: "THjekE5p2aw", url: "https://www.youtube.com/watch?v=THjekE5p2aw" });
   });
 
+  it("keeps what a page is called when that is cut short in the middle of an emoji", async () => {
+    const kim = newPerson(stack.database, "kim_cut_short");
+    const { title } = detailsFrom(`<title>${"a".repeat(198)}🎬 and more</title>`, "https://example.com/cut")!;
+    expect((await putOn(as(kim), kim.id, link("cut", { title }))).work.title).toBe(`${"a".repeat(198)}…`);
+    // and one that was cut before, and has been on somebody's device since
+    const old = await putOn(as(kim), kim.id, link("cut-before", { title: `jiro ${"🎬"[0]}…`, why: `it is ${"🎬"[0]}` }));
+    expect([old.work.title, old.why]).toEqual(["jiro …", "it is"]);
+  });
+
   it("says so when a piece is already there, however it was shared", async () => {
     const bo = newPerson(stack.database, "bo_twice");
     await putOn(as(bo), bo.id, link("same"));
@@ -50,6 +60,18 @@ describe("keeping a canon", () => {
     const [a, b] = await Promise.all([putOn(as(one), one.id, link("shared")), putOn(as(two), two.id, link("shared"))]);
     expect(a.work.id).toBe(b.work.id);
     expect(a.id).not.toBe(b.id);
+  });
+
+  it("calls it what each of them calls it, whoever came first", async () => {
+    const [first, second] = [newPerson(stack.database, "came_first"), newPerson(stack.database, "came_second")];
+    const theirs = await putOn(as(first), first.id, link("a-song", { title: "the song from the funeral", kind: "music", runtime: "9h" }));
+    const kept = await putOn(as(second), second.id, link("a-song", { title: "a song i like", kind: "film" }));
+    expect(kept.work).toMatchObject({ id: theirs.work.id, title: "a song i like", kind: "film", runtime: "—" });
+    // read back, by them and by anybody once it is open, it still is
+    await openTo(as(second), second.id, true);
+    for (const client of [as(second), as()]) expect((await readShelf(client, second.id))?.entries).toEqual([kept]);
+    // and the one who came first is not told what to call it either
+    expect((await readShelf(as(first), first.id))?.entries).toEqual([theirs]);
   });
 
   it("copes with the first two things arriving at once", async () => {
@@ -144,6 +166,11 @@ describe("who can see it", () => {
     await putOn(as(shy), shy.id, link("secret"));
     expect(await readShelf(as(), shy.id)).toBeNull();
     expect(await readShelf(as(passer), shy.id)).toBeNull();
+    // nor is what it is or where, to somebody who asks for that and not for the shelf
+    for (const client of [as(), as(passer)]) {
+      expect((await client.from("works").select("canonical_url").eq("canonical_url", "https://example.com/secret")).data).toEqual([]);
+      expect((await client.from("entries").select("title").eq("title", "piece secret")).data).toEqual([]);
+    }
     // positive control: it is there, for the person whose it is
     expect(await readShelf(as(shy), shy.id)).toMatchObject({ open: false, entries: [{ why: "because secret" }] });
 

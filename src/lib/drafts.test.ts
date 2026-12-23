@@ -38,6 +38,22 @@ describe("newLinkSchema", () => {
     expect(newLinkSchema.safeParse({ ...good, why: "x".repeat(WHY_MAX + 1) }).success).toBe(false);
   });
 
+  it("caps the title and the length where the database does, and keeps to the kinds it knows", () => {
+    const takes = (more: object) => newLinkSchema.safeParse({ ...good, ...more }).success;
+    expect([takes({ title: "t".repeat(200) }), takes({ title: "t".repeat(201) }), takes({ title: "  " })]).toEqual([true, false, false]);
+    expect([takes({ runtime: "1h 47m".padStart(20, "0") }), takes({ runtime: "1h 47m".padStart(21, "0") })]).toEqual([true, false]);
+    expect([takes({ kind: "tv" }), takes({ kind: "anything" })]).toEqual([true, false]);
+  });
+
+  it("leaves out half a character, because the database takes nothing that has one in it", () => {
+    const half = "🎬"[0]!;
+    const { title, why } = newLinkSchema.parse({ ...good, title: `jiro ${half}…`, why: `it is ${half}` });
+    expect([title, why]).toEqual(["jiro …", "it is"]);
+    expect(newLinkSchema.parse({ ...good, title: "jiro 🎬" }).title).toBe("jiro 🎬");
+    // and one of nothing else is not a title
+    expect(newLinkSchema.safeParse({ ...good, title: half }).error?.issues[0]?.message).toBe("give it a title.");
+  });
+
   it("takes a length it can read, or none", () => {
     for (const runtime of [undefined, "", "1hr 47m", "1h30", "500h"]) expect(newLinkSchema.safeParse({ ...good, runtime }).success, runtime).toBe(true);
     for (const runtime of ["90", "ages", "2h ish", "9999h", "99999999999999999h"]) expect(newLinkSchema.safeParse({ ...good, runtime }).success, runtime).toBe(false);

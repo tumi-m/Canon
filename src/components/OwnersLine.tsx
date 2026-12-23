@@ -7,10 +7,6 @@ import styles from "./Keeping.module.css";
 /**
  * Who can see this, as a sentence with one thing to press; and, once there is
  * a shelf to add to, the way to add to it. Nothing for anybody but the owner.
- *
- * Closed is true of the shelf and not of the catalogue: what a piece is called
- * and its address are in `works`, which anybody may read, whoever keeps it.
- * It said "only you" and left that out. It can again once the database does.
  */
 export default function OwnersLine() {
   const keeping = useKeeping();
@@ -27,8 +23,7 @@ export default function OwnersLine() {
             </>
           ) : (
             <>
-              <b>only people you invite</b> can see this. inviting people comes next; until then that means only you. its titles and
-              links go in a catalogue every canon shares, so put nothing secret in those.
+              <b>only people you invite</b> can see this. inviting people comes next; until then that means only you.
             </>
           )}
         </span>{" "}

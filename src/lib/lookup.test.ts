@@ -55,6 +55,16 @@ describe("what a page says it is", () => {
     expect(page(`<title>${"long ".repeat(80)}</title>`)!.title.length).toBeLessThanOrEqual(200);
   });
 
+  it("does not stop in the middle of a character, which nobody could save", () => {
+    // each of these is two of whatever a title is measured in, so one of the two cuts lands inside one
+    for (const before of ["a".repeat(198), "a".repeat(197)]) {
+      const title = page(`<title>${before}${"🎬".repeat(9)}</title>`)!.title;
+      expect(title).not.toMatch(/\p{Cs}/u);
+      expect(title.length).toBeLessThanOrEqual(200);
+      expect(title.replaceAll("🎬", "")).toBe(`${before}…`);
+    }
+  });
+
   it("is not kept busy by a page made to be slow to read", () => {
     // half a megabyte, which is all of a page that is ever read. each of these used to be looked through from every tag on it
     for (const tag of ["<meta ", "<title", "<meta property=", "<meta content=\"", "<title>"]) {

@@ -1,7 +1,7 @@
 /**
  * The database's shape, for the parts the app reads so far.
  *
- * Written by hand from supabase/migrations/0001_canon_init.sql because there
+ * Written by hand from what is in supabase/migrations because there
  * is no linked project to generate it from yet. Once there is, replace this
  * file wholesale with
  *
@@ -26,12 +26,8 @@ type ProfileRow = {
 
 type WorkRow = {
   id: string;
-  kind: "youtube" | "film" | "tv" | "article" | "music" | "other";
-  title: string;
   canonical_url: string;
   external_ids: Json;
-  runtime: string | null;
-  created_at: string;
 };
 
 type ShelfRow = {
@@ -49,6 +45,9 @@ type EntryRow = {
   id: string;
   shelf_id: string;
   work_id: string;
+  title: string;
+  kind: "youtube" | "film" | "tv" | "article" | "music" | "other";
+  runtime: string | null;
   why: string;
   weight: number;
   highlighted: boolean;
@@ -76,16 +75,16 @@ export type Database = {
   public: {
     Tables: {
       profiles: Table<ProfileRow, "id" | "handle" | "display_name">;
-      works: Table<WorkRow, "kind" | "title" | "canonical_url">;
+      works: Table<WorkRow, "canonical_url">;
       shelves: Table<ShelfRow, "owner_id" | "name" | "slug", [Points<"shelves_owner_id_fkey", "owner_id", "profiles">]>;
       entries: Table<
         EntryRow,
-        "shelf_id" | "work_id" | "why",
+        "shelf_id" | "work_id" | "title" | "kind" | "why",
         [Points<"entries_shelf_id_fkey", "shelf_id", "shelves">, Points<"entries_work_id_fkey", "work_id", "works">]
       >;
     };
     Views: { [_ in never]: never };
-    Functions: { [_ in never]: never };
+    Functions: { work_for: { Args: { url: string }; Returns: string } };
     Enums: { [_ in never]: never };
     CompositeTypes: { [_ in never]: never };
   };

@@ -5,7 +5,7 @@ import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
 /**
  * Keeping a canon, from the page: the app with accounts on, over the stand-in
- * for Supabase in tests/stack with the real migration behind it. Whether a
+ * for Supabase in tests/stack with the real migrations behind it. Whether a
  * stranger may do any of this is proved in tests/rls; here it is that the
  * owner can, that it is still so after a reload, and that nothing they wrote
  * is lost when it is not.
@@ -259,7 +259,7 @@ test.describe("somebody's own canon", () => {
     await expect(editor.getByLabel("why it is here")).toHaveValue("a line that took all evening.");
   });
 
-  test("a length is read whole or asked about, and one the catalogue will not take is not dropped in silence", async ({ page, context, baseURL }) => {
+  test("a length is read whole or asked about, and what a piece is called is up to whoever keeps it", async ({ page, context, baseURL }) => {
     const shared = `somebody timed this ${me.handle}`;
     await page.goto(`/${me.handle}`);
     await page.getByRole("button", { name: "+ add a link" }).click();
@@ -276,9 +276,16 @@ test.describe("somebody's own canon", () => {
     await signIn(context, other, baseURL);
     await page.goto(`/${other.handle}`);
     await page.getByRole("button", { name: "+ add a link" }).click();
-    await write(page, shared, undefined, { length: "2h" });
+    // the same address, and none of what somebody else said about it
+    await write(page, shared, "it is mine as well.", { length: "2h" });
+    await form(page).getByLabel("what it is called").fill("what i call it");
     await form(page).getByRole("button", { name: "put it on the shelf" }).click();
-    await expect(page.getByText("1h 30m long and not 2h. that cannot be changed yet.")).toBeVisible();
+    await saved(page);
+    await page.reload();
+    await expect.poll(() => titles(page)).toEqual(["what i call it"]);
+    await expect(shelf(page, CHANGED).getByText("2h").first()).toBeVisible();
+    await expect(page.locator("main")).not.toContainText("1h 30m");
+    await expect(page.locator("main")).not.toContainText(shared);
   });
 
   test("a why can be said better, and a piece moved to another shelf", async ({ page }) => {
@@ -939,45 +946,41 @@ test.describe("somebody's own canon", () => {
     await expect(piece(page, "added blind")).toBeInViewport();
   });
 
-  test("what a save has to say is not said behind the room", async ({ page, context, baseURL }) => {
+  test("what a save has to say is not said behind the room", async ({ page }) => {
     // the room says it cannot be drawn here, and stands in front of the page all the same
     await page.addInitScript(() => {
       HTMLCanvasElement.prototype.getContext = () => null;
     });
-    const shared = `timed in the room ${me.handle}`;
     await visit(page, `/${me.handle}`);
-    await page.getByRole("button", { name: "+ add a link" }).click();
-    await write(page, shared, undefined, { length: "1h 30m" });
-    await form(page).getByRole("button", { name: "put it on the shelf" }).click();
-    await saved(page);
-
-    const other = somebody();
-    await context.clearCookies();
-    await signIn(context, other, baseURL);
-    await visit(page, `/${other.handle}`);
     await putOn(page, "one");
+    const draft = {
+      work: { id: "draft-two", kind: "other", title: "two", url: "https://example.invalid/two", runtime: "—" },
+      why: "because of two.",
+      weight: 3,
+      highlighted: false,
+    };
+    await page.evaluate(([key, kept]) => window.localStorage.setItem(key!, kept!), [`canon:drafts:${me.handle}`, JSON.stringify([draft])]);
+    await visit(page, `/${me.handle}`);
     const settle = await holdBack(page);
-    await page.getByRole("button", { name: "+ add a link" }).click();
-    await write(page, shared, undefined, { length: "2h" });
-    await form(page).getByRole("button", { name: "put it on the shelf" }).click();
+    await page.getByRole("button", { name: "move it in" }).click();
     await page.getByRole("button", { name: "step into the room" }).click();
     const out = page.getByRole("button", { name: "let yourself out" });
     await expect(out).toBeVisible();
+    await expect(page.getByText("it is on the shelf.")).toHaveCount(0);
     settle("save it");
     await saved(page);
     // longer than it would have stayed up
     await page.waitForTimeout(11_000);
     await out.click();
     await expect(page.locator("[data-canon-room]")).toHaveCount(0);
-    await expect(page.getByText("1h 30m long and not 2h. that cannot be changed yet.")).toBeVisible();
+    await expect(page.getByText("it is on the shelf.")).toBeVisible();
   });
 
   test("closed, a stranger is told so and nothing more; open, they can read it and touch none of it", async ({ page, browser, baseURL }) => {
     await page.goto(`/${me.handle}`);
     await putOn(page, "a private thing");
-    await expect(page.getByText("only people you invite can see this")).toBeVisible();
-    // the shelf is closed. the catalogue behind it is not, and they are told before they put something in it
-    await expect(page.getByText("its titles and links go in a catalogue every canon shares, so put nothing secret in those.")).toBeVisible();
+    // closed is all of it, what it is called and its address as well, so there is nothing to add to that
+    await expect(page.getByText("only people you invite can see this. inviting people comes next; until then that means only you. open it")).toBeVisible();
 
     const elsewhere = await browser.newContext({ baseURL: baseURL! });
     const passer = await elsewhere.newPage();
@@ -1095,13 +1098,14 @@ test.describe("somebody's own canon", () => {
     await page.goto("/tumelo");
     const evening = "the line i wrote on the train, which took all evening.";
     const device = shelf(page, /on this device/);
-    const drafts = [["one", evening], ["one", "because of one."], ["two", "first line."], ["two", "second line."]] as const;
-    for (const [title, why] of drafts) {
+    const drafts = [["one", evening], ["one", "because of one."], ["one", "because of one.", "great"], ["two", "first line."], ["two", "second line."]] as const;
+    for (const [title, why, paper] of drafts) {
       await page.getByRole("button", { name: "+ add a link" }).click();
       await write(page, title, why);
+      if (paper) await form(page).getByRole("radio", { name: paper }).check();
       await form(page).getByRole("button", { name: "put it on the shelf" }).click();
     }
-    await expect(device.getByText("draft", { exact: true })).toHaveCount(4);
+    await expect(device.getByText("draft", { exact: true })).toHaveCount(5);
 
     await context.addCookies(session);
     await visit(page, `/${me.handle}?view=list`);
@@ -1110,14 +1114,18 @@ test.describe("somebody's own canon", () => {
     await expect(page.getByText("two of them are on the shelf.")).toBeVisible();
     await expect.poll(() => titles(page)).toEqual(["one", "two"]);
     const left = device.getByRole("listitem");
-    await expect(left).toHaveCount(2);
+    await expect(left).toHaveCount(3);
     await expect(left.filter({ hasText: evening })).toContainText("that one is on your shelf already, with other words: “because of one.”");
+    await expect(left.filter({ hasText: "that one is on your shelf already, in “changed me” paper and not “great”" })).toHaveCount(1);
     await expect(left.filter({ hasText: "second line." })).toContainText("with other words: “first line.”");
     await page.reload();
-    await expect(left).toHaveCount(2);
+    await expect(left).toHaveCount(3);
 
     // taken away by hand, one after the other, the keyboard goes on to the next and then to the shelf
-    await device.getByRole("button", { name: "remove one" }).click();
+    await device.getByRole("button", { name: "remove one" }).first().click();
+    await expect(left).toHaveCount(2);
+    await expect(device.getByRole("button", { name: "remove one" })).toBeFocused();
+    await page.keyboard.press("Enter");
     await expect(device.getByRole("button", { name: "remove two" })).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(device).toHaveCount(0);
@@ -1184,6 +1192,8 @@ test.describe("somebody's own canon", () => {
       draft("the first", "https://example.invalid/the-first"),
       // longer than an address can be kept, which it was not yet when it was typed
       draft("the long one", `https://example.invalid/${"长".repeat(400)}`),
+      // cut in the middle of an emoji by whatever looked it up, which the database will not take
+      draft("the cut \ud83c…", "https://example.invalid/the-cut-one"),
       // and one that everything here lets through and the database does not
       draft("the odd \u0000 one", "https://example.invalid/the-odd-one"),
       draft("the last", "https://example.invalid/the-last"),
@@ -1198,7 +1208,7 @@ test.describe("somebody's own canon", () => {
     await saved(page);
 
     await page.goto(`/${me.handle}?view=list`);
-    await expect.poll(() => titles(page)).toEqual(["the first", "the last"]);
+    await expect.poll(() => titles(page)).toEqual(["the first", "the cut …", "the last"]);
     await expect(device.getByText("draft", { exact: true })).toHaveCount(2);
   });
 
@@ -1276,23 +1286,20 @@ test.describe("an address of this site", () => {
     }
   });
 
-  test("is not somebody's who took it by asking the database instead of the form", async ({ page, request }) => {
+  test("is nobody's to take by asking the database instead of the form", async ({ page, request }) => {
     const me = somebody();
     const session = JSON.parse(Buffer.from(me.cookie.value.replace(/^base64-/, ""), "base64url").toString()) as { access_token: string };
-    const rename = (from: string, handle: string) =>
-      request.patch(`${STACK}/rest/v1/profiles?handle=eq.${from}`, {
+    const rename = (handle: string) =>
+      request.patch(`${STACK}/rest/v1/profiles?handle=eq.${me.handle}`, {
         headers: { authorization: `Bearer ${session.access_token}` },
         data: { handle, display_name: `canon ${handle}` },
       });
-    // it gives it to them until it has a rule of its own, or says it is somebody's already. neither makes it a page
-    expect([204, 400, 409]).toContain((await rename(me.handle, "support")).status());
-    try {
-      const seen = await page.goto("/support");
-      expect(seen?.status()).toBe(404);
-      await expect(page.locator("main")).not.toContainText("canon support");
-    } finally {
-      await rename("support", me.handle);
-    }
+    expect((await rename("support")).status()).toBe(400);
+    const seen = await page.goto("/support");
+    expect(seen?.status()).toBe(404);
+    await expect(page.locator("main")).not.toContainText("canon support");
+    // it is the name that is refused, and not them asking for one
+    expect((await rename(`${me.handle}_too`)).status()).toBe(204);
   });
 
   test("is nobody's in the page itself, and somebody's as soon as it is, without javascript", async ({ browser, request, baseURL }) => {
