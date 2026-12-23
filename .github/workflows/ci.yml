@@ -18,7 +18,8 @@ env:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    # not latest: that is 26.04 now, which this playwright has no chromium for
+    runs-on: ubuntu-24.04
     services: &postgres
       postgres:
         image: postgres:16
@@ -57,7 +58,8 @@ jobs:
   # row level security, and the app's own reads and writes, proved against a
   # real Postgres: the security boundary is tested where it lives
   rls:
-    runs-on: ubuntu-latest
+    # not latest: that is 26.04 now, which this playwright has no chromium for
+    runs-on: ubuntu-24.04
     services: *postgres
     steps:
       - uses: actions/checkout@v4
