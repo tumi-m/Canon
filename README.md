@@ -67,7 +67,8 @@ alongside.
 - **the room** — the same canon, shelved through a building you can walk
   round: a den with a fire in it, a castle library, a vault, a seed bank, a
   small cinema. Photographed materials and scanned furniture, lit by the
-  lamps you can see.
+  lamps you can see. Paste a link while you are in it and the piece is in your
+  hands until you put it somewhere; the furniture can be moved about too.
 - **accounts** — sign in with Google, Apple or an email link (`/signin`),
   claim the handle your canon lives at (`/welcome`), and keep its name, line
   and region (`/account`). Switched on by the Supabase settings; see
@@ -96,6 +97,7 @@ src/lib/canon.ts         the seed canon
 src/lib/shelf.ts         a canon in the database: reading it, and every write to it
 src/lib/keeping.ts       what a shelf looks like once a change its owner made is true
 src/lib/drafts.ts        adding where there is nowhere to save: kept in this browser
+src/lib/arrange.ts       where somebody has put things in a room: kept in this browser
 src/lib/links.ts         one address per thing, whatever was pasted
 src/lib/lookup.ts        what a link is called, asked of the link, and never of our own network
 src/lib/spine.ts         the shelf as arithmetic: thickness, cloth, where each board breaks
@@ -163,8 +165,8 @@ the data and which of the two it carries, not the callers.
 ### The room
 
 Somebody's place, not a shop. In the den: a chesterfield facing the set, a
-chair turned to the fire, a mug going cold on the coffee table, a clock
-telling the real time, and the night at the window. The canon is shelved
+chair turned to the fire, a clock telling the real time, and dusk at the
+window. The canon is shelved
 through it the way a collection actually lives: a bookcase on the back wall,
 shelves along the side, a record crate, the pile you played to death on the
 table, and the capsule in the back corner.
@@ -185,7 +187,9 @@ not make every visitor download three.js to read a list.
 | look | arrow keys, or drag; touch drags to look. `L` captures the mouse for mouse look, `Esc` lets it go |
 | take something off the shelf | point at it and click, or `E` / `Enter` with the reticle on it, or tap the label on touch |
 | go somewhere | pick a place on the top board, or press its number — it walks you round the furniture |
-| add something | look at a shelf's name board or the noticeboard and press `E` |
+| add something | paste a link anywhere in it, or look at a shelf's name board or the noticeboard and press `E` |
+| put it somewhere | point, and click or press `E`. `Esc` puts it on its shelf |
+| move things about | `R` or the button on the bottom board, then pick something up. `[` and `]` or the wheel turn it; `Esc` leaves it where it was |
 | watch full size | `T`, or look at the set and press `E` |
 | change channel | `[` and `]` · `M` mutes |
 | ray tracing | `P` or the button on the bottom board, then stand still. Off until you ask |
@@ -195,26 +199,34 @@ It is three.js (`three@0.181`), with `three-gpu-pathtracer` and
 `three-mesh-bvh` for the ray-traced still. In these files:
 
 - `world.ts` — the model, as pure functions: where every shelf, sleeve and
-  piece of furniture sits, what you bump into, the way round it on foot, and
-  where to stand to see any shelf whole on this screen. Unit-tested without a
-  browser, against canons of every size.
+  piece of furniture sits, what you bump into, the way round it on foot,
+  where to stand to see any shelf whole on this screen, and whether a thing
+  somebody wants to move would fit. Unit-tested without a browser, against
+  canons of every size.
 - `scene.ts` — turns the model into meshes, owns the passes a frame goes
   through, and everything that moves on its own behind one `tick(t, dt)`.
 - `light.ts` — how light behaves: bounced light, reflections, soft shadows
   and the film.
 - `scans.ts` · `joinery.ts` — loading the scans, and cutting things out of
   photographed materials at their real size.
-- `home.ts` — what makes the den and the library homes. `vault.ts` ·
-  `seedbank.ts` · `cinema.ts` — what makes each of the others itself, handed
+- `home.ts` — what makes the den and the library homes, with `hearth.ts`,
+  `chesterfield.ts`, `library.ts` and `books.ts`. `vault.ts` · `seedbank.ts`
+  (and `rock.ts`) · `cinema.ts` — what makes each of the others itself, handed
   a site by `fitout.ts`.
-- `venues.ts` — the five buildings: colours, exposure, words, what stands
-  where.
+- `venues.ts` — the five buildings: the plan of each, colours, exposure,
+  words, what stands where.
+- `handling.ts` — what is in your arms and where it would go. `arranging.ts` —
+  what an arrangement is after that. `carry.ts` · `placed.ts` — how a thing
+  looks while it is carried, and a piece that is not on a shelf: its case on a
+  small stand, or a print of it in a frame.
 - `atmosphere.ts` — the air: flames, embers, steam, the moonbeam, dust.
 - `trace.ts` — the darkroom: the path tracer.
 - `pace.ts` — how good the picture is, following how fast the machine is.
 - `textures.ts` — things with writing or a picture on them.
+- `Held.tsx` · `focus.ts` — the piece in your hands, in the light of the lamps
+  you are standing under, and the room going out of focus behind it.
 - `Monitor.tsx` — the big screen. `Room.tsx` — the camera, the frame loop,
-  the reticle, the mouse, the hud, the card.
+  the reticle, the mouse, the hud.
 
 **What it is made of.** Furniture and surfaces are photogrammetry from
 [Poly Haven](https://polyhaven.com), given away under CC0. `room-assets.mjs`
@@ -264,7 +276,9 @@ session:
    wait.
 4. **The reticle is a real raycast over the ring it draws** — five rays, the
    centre and the rim — because one ray threads the seam between two cases.
-5. **Shadows are drawn once.** Nothing that casts one ever moves.
+5. **Shadows are drawn once**, and once more when something is put down. A
+   thing being carried throws none, and is a stop brighter instead. The number
+   of lamps never changes: that is written into every shader there is.
 6. **Every mesh has one material.** The path tracer files materials per mesh,
    and a mesh with a material array put every mesh after it in the wrong one.
 7. **Never draw twice into a multisampled target.** three.js resolves it and
@@ -288,13 +302,41 @@ session:
     floor, steel and glass draw each as a line of light and not a dot, by
     changing three.js's own shader; a new spotlight goes after them.
 
+**The picture is 76° across**, however wide the window is (`lensFor`). A wider
+lens fits more in and makes a room look like an estate agent's.
+
+**Red is a piece that changed somebody, and nothing else is.** No rug, book,
+drawing pin or fire extinguisher is that red. Amber is lamplight, and means
+the room; a block of ink and paper is something to press; mint is the one
+chosen.
+
+### Arranging it
+
+A piece you add in the room is in your hands until you put it down, and any
+piece you take off a shelf can be put somewhere else. On anything level it
+stands on a small wooden stand; on a wall it hangs in a slim frame, with its
+why on a card. Shelves are not a place like the others, because which shelf a
+piece is on says something: putting one of your own on another shelf files it
+there, and changes what the page says as well. Somebody else's goes only back
+where it came from.
+
+The furniture can be picked up, turned and put down, with whatever stands on
+it. It will not go where it does not fit, or where it would shut you in, or
+stand between you and a shelf, and it says which. Fireplaces, bookcases and
+the set stay put. *Put it all back* undoes the lot, and can be undone.
+
+**It is kept in this browser**, for each canon and each building
+(`canon:room:<handle>:<building>`), and the room says so. Nobody else sees it.
+The room is built as it came and then told what has moved, so the light that
+was measured in it stays as it was: a lamp takes its light with it, but not
+what the walls made of it.
+
 ### Adding to it
 
 Three ways in, one form. On your own canon, or the shelf at the end of the
 front page, **+ add a link**, or paste an address anywhere on the page. In the
-room, every shelf has a name board with *+ add something here* on it and a
-noticeboard stands by the door; look at either and press `E`, and the form
-opens on that shelf.
+room, paste one there too, or look at a shelf's name board or the noticeboard
+and press `E`: the form opens on that shelf, and the piece is in your hands.
 
 The form starts with nothing said for you: the band is plain card until you
 pick a paper, a piece nobody says anything about is *solid*, and the band
@@ -340,23 +382,27 @@ signal" and the watch controls say why they are unavailable.
 
 ### Where you keep it
 
-The same canon, the same shelves, the same walk — five buildings. Pick before
-you go in, or change without leaving.
+The same canon and the same shelves in five buildings, each with a plan of its
+own. Pick before you go in, or change without leaving.
 
-- **the den** — floorboards, a rug, a fire, the moon at the window.
-- **the castle library** — flagstones and masonry, a stone hearth, candles.
-- **the vault** — a strong-room under fluorescent tubes: board-marked
-  concrete, a steel desk, a wall of deposit boxes, a round door.
-- **the seed bank** — a tunnel blasted in rock and sprayed white, racked with
-  labelled boxes, kept well below freezing.
+- **the den** — floorboards, rugs, a log fire, a buttoned leather sofa, dusk at
+  the window.
+- **the castle library** — books to the cornice, a stone hearth, chandeliers,
+  a long table to read at, and a moor outside the leaded window.
+- **the vault** — a lobby and a strong-room of the 1950s, with a round steel
+  door standing open between them and the canon let into a wall of deposit
+  boxes.
+- **the seed bank** — a tunnel cut in rock, aisles of racks with labelled
+  boxes, a grille with the deep store behind it, kept well below freezing.
 - **the cinema** — a private screening room of about 1950 with the lights at
   half: a white screen between velvet curtains with a slide thrown on it from
   the booth, rows of seats, and the canon up beside it in lit cases.
 
 The four weight tiers are renamed in the building's own words — *the ones that
 changed me* in the den is *sealed* in the vault and *the seed stock* in the
-bank. A building is an entry in `venues.ts`, a case in `fabricOf`, a fit-out,
-what it needs in `wantedFor`, and its light measured.
+bank. A building is an entry in `venues.ts` with its plan, a case in
+`fabricOf`, a fit-out, what it needs in `wantedFor`, a line in `KNOWN` for each
+thing in it that can be moved, and its light measured.
 
 ### Watching
 
@@ -392,8 +438,8 @@ loses the context mid-visit — the room says so and offers the list.
 **Motion.** On the page, a piece slides up as you take it off the shelf and
 its sleeve follows; a piece you add drops into its place. In the room: the
 door you picked lighting up as the room arrives and opening in front of you,
-the fire and its embers, steam off the mug, motes in the moonbeam, the
-curtains in a draught, the clock's second hand, the sleeve coming up into your
+the fire and its embers, candle flames, dust in the light of a lamp, the
+clock's second hand, a case sliding out as you look at it, coming up into your
 hands and turning to follow the pointer. All of it is
 decoration on top of something that already works, and all of it is off under
 `prefers-reduced-motion`. The clock still tells the time; its second hand
@@ -402,9 +448,11 @@ does not go round.
 **Keyboard.** The room portals to `<body>` and makes everything else `inert`,
 so Tab cycles its own controls instead of wandering into the canon behind it;
 the card and the big screen do the same to the HUD, and the big screen takes
-focus when it opens. `Esc` unwinds one layer at a time —
-card, then mouse capture, then the room — and leaving returns focus to whatever
-opened it. Contained while you are in it, never a trap.
+focus when it opens. `Esc` unwinds one layer at a time — the piece in your
+hands, what is in your arms, rearranging, mouse capture, then the room — and
+leaving returns focus to whatever opened it. Contained while you are in it,
+never a trap. Rearranging works from the keyboard alone: walk up to a thing,
+`E` to pick it up, walk, `[` and `]` to turn it, `E` to put it down.
 
 **Every sleeve is real.** Every case on screen is a real canon entry; there
 is no filler. It is the sleeve you see on the page, too: `src/lib/cover.ts`
