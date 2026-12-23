@@ -56,6 +56,17 @@ describe("after a change", () => {
     expect(after([...shelf, real], { do: "add", entry: arriving(link, 1) })).toEqual([...shelf, real]);
   });
 
+  it("lets go of a piece that never got there, and of nothing else that goes by the same name", () => {
+    const entry = arriving(link, 1);
+    const gone: Change = { do: "give up", id: entry.id };
+    expect(after([...shelf, entry], gone)).toEqual(shelf);
+    // saved by now, or a second try at the same link while the first is still on its way
+    for (const id of ["entry-z", arriving(link, 2).id]) {
+      const there = [...shelf, { ...entry, id }];
+      expect(after(there, gone)).toEqual(there);
+    }
+  });
+
   it("keeps what an order does not mention, after everything it does, in the order it was", () => {
     expect(works(after(shelf, { do: "order", works: ["d", "gone", "a"] }))).toBe("dabce");
   });

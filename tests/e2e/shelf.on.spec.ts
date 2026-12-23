@@ -136,6 +136,75 @@ async function inTurn(page: Page, ...fates: ("save it" | "lose it")[]) {
   return settle;
 }
 
+/** The room with nothing painted in it. All of it is there and answers as it does, and a frame takes no time: for what nobody has to see. */
+const unpainted = (page: Page) =>
+  page.addInitScript(() => {
+    const gl = WebGL2RenderingContext.prototype;
+    gl.drawElements = gl.drawArrays = gl.drawElementsInstanced = gl.drawArraysInstanced = () => {};
+  });
+
+/** In by the door, and as far as the curtain being up. */
+async function goIn(page: Page) {
+  await page.getByRole("button", { name: "step into the room" }).click();
+  await expect(page.getByRole("button", { name: "let yourself out" })).toBeVisible();
+  await expect(page.locator("[data-canon-room] [role=status]:not(.sr-only)")).toHaveCount(0, { timeout: 120_000 });
+}
+
+/** Walk to a shelf in there, and point along it until what is pointed at says so. */
+async function pointAt(page: Page, from: string, says: string) {
+  const { width, height } = page.viewportSize()!;
+  const pointedAt = async () => {
+    // what is under it is looked up every third frame
+    await page.evaluate(async () => {
+      for (let i = 0; i < 4; i++) await new Promise((next) => requestAnimationFrame(next));
+    });
+    return (await page.locator("[class*=aimLabel]").allTextContents()).some((words) => words.includes(says));
+  };
+  await expect(async () => {
+    const walk = page.getByRole("combobox", { name: "walk to" });
+    await walk.selectOption(from);
+    await expect(walk).toHaveValue(from, { timeout: 10_000 });
+    for (let x = 0.3; x < 0.8; x += 0.05) {
+      await page.mouse.move(width * x, height * 0.42);
+      if (!(await pointedAt())) continue;
+      // they may be coming to a stop yet, and by the time it was pressed it was something else, or nothing
+      await page.waitForTimeout(400);
+      if (await pointedAt()) return;
+    }
+    throw new Error(`nothing at ${from} says ${says}`);
+  }).toPass({ timeout: 90_000 });
+}
+const press = async (page: Page) => {
+  await page.mouse.down();
+  await page.mouse.up();
+};
+/** Take a piece off its shelf in there, and put it on another. */
+async function carry(page: Page, title: string, from: string, to: string) {
+  const arms = page.getByRole("group", { name: "what is in your arms" });
+  await pointAt(page, from, title);
+  await press(page);
+  await page.getByRole("dialog", { name: title }).getByRole("button", { name: /^put it somewhere/ }).click();
+  await expect(arms).toBeVisible();
+  await pointAt(page, to, to);
+  await press(page);
+  await expect(arms).toHaveCount(0);
+}
+
+/** Something kept on this device, and all that is kept there on one canon: what it is called, and which shelf it is on. */
+const draft = (title: string, weight: number, more: { url?: string; why?: string } = {}) => ({
+  work: { id: `draft-${title}`, kind: "other", title, url: more.url ?? `https://example.invalid/${title}`, runtime: "—" },
+  why: more.why ?? `because of ${title}.`,
+  weight,
+  highlighted: false,
+});
+const keepHere = (page: Page, handle: string, drafts: readonly ReturnType<typeof draft>[]) =>
+  page.evaluate(([key, kept]) => window.localStorage.setItem(key!, kept!), [`canon:drafts:${handle}`, JSON.stringify(drafts)]);
+const onDevice = (page: Page, handle: string) =>
+  page.evaluate((key) => {
+    const drafts = JSON.parse(window.localStorage.getItem(key) ?? "[]") as { work: { title: string }; weight: number }[];
+    return drafts.map((d) => `${d.work.title} ${d.weight}`);
+  }, `canon:drafts:${handle}`);
+
 /** The middle of the book itself, in the list: a picture of the title, and not the words. */
 async function bookOf(page: Page, title: string) {
   const book = piece(page, title).locator("h3 > span").last();
@@ -921,6 +990,167 @@ test.describe("somebody's own canon", () => {
     await visit(page, `/${me.handle}?view=list`);
     expect((await titles(page, /the good shelf/)).sort()).toEqual(["one", "two"]);
     await expect(shelf(page, UNSAID)).toHaveCount(0);
+  });
+
+  test("a piece that is lost while it is open in front of somebody in the room stays open, as the draft it is now", async ({ page }) => {
+    await unpainted(page);
+    await visit(page, `/${me.handle}`);
+    await putOn(page, "one");
+    await goIn(page);
+    const settle = await holdBack(page);
+    await page.evaluate(() => {
+      const data = new DataTransfer();
+      data.setData("text/plain", "https://example.invalid/two");
+      document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
+    });
+    await form(page).getByLabel("what it is called").fill("two");
+    await form(page).getByLabel("and say why.").fill("because of two.");
+    await form(page).getByRole("button", { name: /^put it (in the room|on the shelf)$/ }).click();
+    await expect(page.getByRole("group", { name: "what is in your arms" })).toBeVisible();
+    // not put anywhere: it is on its shelf, and taken off that again before anything has come of it
+    await page.keyboard.press("Escape");
+    await pointAt(page, "odds and ends", "two");
+    await press(page);
+    await expect(page.getByRole("dialog", { name: "two" })).toBeVisible();
+    settle("lose it");
+    const room = page.locator("[data-canon-room]");
+    await expect(room.getByText("“two” did not save. it is on this device until it can.").first()).toBeAttached();
+    await saved(page);
+    await expect(room.getByText("is not on the shelf any more")).toHaveCount(0);
+    await expect(page.getByRole("dialog", { name: "two" })).toBeVisible();
+  });
+
+  test("a piece put on another shelf in the room while it is being moved in is on that one, whether or not it gets there", async ({ page }) => {
+    test.setTimeout(300_000);
+    await unpainted(page);
+    await visit(page, `/${me.handle}`);
+    // there is no way into a room with nothing in it
+    await putOn(page, "the first");
+    await keepHere(page, me.handle, [draft("one", 2), draft("two", 1), draft("three", 1)]);
+    const out = page.getByRole("button", { name: "let yourself out" });
+    /** ask for them all to be moved in, and before there is an answer go in and put two of them somewhere else */
+    const moveIn = async (from: string, to: string) => {
+      const settle = await holdBack(page);
+      await page.getByRole("button", { name: "move them in" }).click();
+      await goIn(page);
+      await carry(page, "two", from, to);
+      return settle;
+    };
+
+    await visit(page, `/${me.handle}?view=list`);
+    let settle = await moveIn("odds and ends", "the good shelf");
+    settle("lose it");
+    await saved(page);
+    expect(await onDevice(page, me.handle)).toEqual(["one 2", "two 2", "three 1"]);
+    await page.unrouteAll();
+    await out.click();
+
+    // and once it is there, what was said about it on the way is over and done with
+    settle = await moveIn("the good shelf", "odds and ends");
+    settle("save it");
+    await saved(page);
+    expect(await onDevice(page, me.handle)).toEqual([]);
+    await page.unrouteAll();
+    await out.click();
+    await expect.poll(() => titles(page, UNSAID)).toContain("two");
+    await page.getByRole("button", { name: "change it: two" }).click();
+    await page.getByRole("form", { name: "change two" }).getByRole("radio", { name: "changed me" }).check();
+    await page.getByRole("button", { name: "save it" }).click();
+    await saved(page);
+    await expect.poll(() => titles(page)).toContain("two");
+    await page.getByRole("button", { name: "take it off: two" }).click();
+    await saved(page);
+    await cutOff(page);
+    await page.getByRole("button", { name: "put it back" }).click();
+    await expect.poll(() => onDevice(page, me.handle)).toEqual(["two 3"]);
+  });
+
+  test("of two drafts of one link, the one that is saved is still there, and the one that is not is left as it was", async ({ page }) => {
+    test.setTimeout(300_000);
+    await unpainted(page);
+    await visit(page, `/${me.handle}`);
+    await putOn(page, "the first");
+    // the same links put on somebody's canon and on the front page, before there was one of their own
+    const [once, again] = ["https://example.invalid/once", "https://example.invalid/again"];
+    await keepHere(page, "tumelo", [draft("one", 1, { url: once }), draft("two", 1, { url: again }), draft("three", 2)]);
+    await keepHere(page, "your own", [draft("one and the same", 1, { url: once }), draft("two and the same", 1, { url: again })]);
+    await visit(page, `/${me.handle}?view=list`);
+    const settle = await holdBack(page);
+    await page.getByRole("button", { name: "move them in" }).click();
+    await goIn(page);
+    await carry(page, "two", "odds and ends", "the good shelf");
+    await pointAt(page, "odds and ends", "one");
+    await press(page);
+    const card = page.getByRole("dialog", { name: "one" });
+    await expect(card).toBeVisible();
+    settle("save it");
+    const room = page.locator("[data-canon-room]");
+    await expect(room.getByText("three of them are on the shelf.").first()).toBeAttached();
+    await saved(page);
+    await expect(room.getByText("is not on the shelf any more")).toHaveCount(0);
+    await expect(card).toBeVisible();
+    // nobody has said anything about either of these
+    expect(await onDevice(page, "tumelo")).toEqual([]);
+    expect(await onDevice(page, "your own")).toEqual(["one and the same 1", "two and the same 1"]);
+    await visit(page, `/${me.handle}?view=list`);
+    expect((await titles(page, /the good shelf/)).sort()).toEqual(["three", "two"]);
+    expect(await titles(page, UNSAID)).toEqual(["one"]);
+  });
+
+  test("a draft of what another tab has put on the shelf is not taken for it, and does not shut in front of anybody", async ({ page, context }) => {
+    test.setTimeout(300_000);
+    await unpainted(page);
+    await visit(page, `/${me.handle}`);
+    await putOn(page, "the first");
+    // write() makes the link out of the name, so these are the two that the other tab is about to put on
+    await keepHere(page, "tumelo", [draft("one", 1, { why: "all evening." }), draft("two", 1, { why: "all night." }), draft("three", 2)]);
+    await visit(page, `/${me.handle}?view=list`);
+    const other = await context.newPage();
+    await visit(other, `/${me.handle}`);
+    await putOn(other, "one", "two");
+    await other.close();
+    const settle = await holdBack(page);
+    await page.getByRole("button", { name: "move them in" }).click();
+    await goIn(page);
+    await carry(page, "two", "odds and ends", "the good shelf");
+    await pointAt(page, "odds and ends", "one");
+    await press(page);
+    const card = page.getByRole("dialog", { name: "one" });
+    await expect(card).toBeVisible();
+    settle("save it");
+    await saved(page);
+    await expect(page.locator("[data-canon-room]").getByText("is not on the shelf any more")).toHaveCount(0);
+    await expect(card).toBeVisible();
+    // what was said about the draft was said about the draft
+    expect(await onDevice(page, "tumelo")).toEqual(["one 1", "two 2"]);
+    await visit(page, `/${me.handle}?view=list`);
+    expect((await titles(page)).sort()).toEqual(["one", "the first", "two"]);
+    expect(await titles(page, /the good shelf/)).toEqual(["three"]);
+  });
+
+  test("a draft put in its place on another shelf, and lost, is not said to be back where it was. what was moved before it is", async ({ page }) => {
+    test.setTimeout(300_000);
+    await unpainted(page);
+    await visit(page, `/${me.handle}`);
+    await putOn(page, "the first", "the second");
+    await keepHere(page, me.handle, [draft("one", 2), draft("uno", 2), draft("eins", 2), draft("two", 1), draft("last", 3)]);
+    await visit(page, `/${me.handle}?view=list`);
+    const settle = await holdBack(page);
+    await page.getByRole("button", { name: "move them in" }).click();
+    await page.getByRole("button", { name: "earlier: the second" }).click();
+    await goIn(page);
+    await carry(page, "two", "odds and ends", "the good shelf");
+    settle("lose it");
+    await saved(page);
+    expect((await onDevice(page, me.handle)).sort()).toEqual(["eins 2", "last 3", "one 2", "two 2", "uno 2"]);
+    await page.getByRole("button", { name: "let yourself out" }).click();
+    // one slip after another, and these are all of them
+    const slip = page.locator("[class*=tray]").getByRole("alert");
+    for (const words of ["they are still on this device. that did not save.", "“the second” is back where it was. that did not save."]) {
+      await expect(slip).toContainText(words);
+      await page.getByRole("button", { name: "all right" }).click();
+    }
+    await expect(slip).toHaveCount(0);
   });
 
   test("something added where the room cannot be drawn is said to be on the list, and shown there", async ({ page }) => {

@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext } from "react";
-import type { Changed } from "@/lib/keeping";
+import type { Changed, Held } from "@/lib/keeping";
 import type { Kept, Link } from "@/lib/shelf";
 import type { Draft, NewLink } from "@/lib/drafts";
 
@@ -17,7 +17,7 @@ export type Keeping = {
   /** it is kept in this browser and nowhere else: the shelf somebody starts on the front page */
   readonly here?: boolean;
   /** the shelf as it will be once everything asked for has been done */
-  readonly entries: readonly Kept[];
+  readonly entries: readonly Held[];
   /** may anybody with the link see it? */
   readonly open: boolean;
   readonly letIn: (everyone: boolean) => void;

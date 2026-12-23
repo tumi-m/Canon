@@ -12,6 +12,9 @@ const nextConfig: NextConfig = {
       source,
       headers: [{ key: "cache-control", value: "public, max-age=86400, stale-while-revalidate=2592000" }],
     })),
+  // a word with a dot in it is a file's, so the middleware lets it by. this is asked when there turns out to be no such
+  // file: no handle has one either, and it is the finished page for that which is sent, and not the empty one a canon's is
+  rewrites: async () => ({ afterFiles: [{ source: "/:word([^/]*\\.[^/]*)", destination: "/nobody/lives/here" }] }),
   images: {
     // youtube's own thumbnail cdn. the only remote host the product loads,
     // and it is the official endpoint for artwork we are already linking to.

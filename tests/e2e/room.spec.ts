@@ -321,6 +321,40 @@ test.describe("with no room to be seen", () => {
     await expect(curtain(page)).toHaveCount(1);
   });
 
+  test("of two with the same link, the one that was put somewhere is still that one when the other has gone", async ({ page, context }) => {
+    const place = { x: -300, y: 290, z: -300, rot: 0, mount: "stand" };
+    await page.addInitScript((place) => {
+      const twice = (id: string) => ({ work: { id: `draft-${id}`, kind: "other", title: `the ${id} of them`, url: "https://example.com/twice", runtime: "—" }, why: "it is.", weight: 2, highlighted: false });
+      localStorage.setItem("canon:drafts:tumelo", JSON.stringify([twice("first"), twice("second")]));
+      localStorage.setItem("canon:room:tumelo:den", JSON.stringify({ furniture: {}, pieces: { "https://example.com/twice 2": place } }));
+      // how often the room is written down from here on
+      const { setItem } = Storage.prototype;
+      Storage.prototype.setItem = function (key, value) {
+        if (key.startsWith("canon:room:")) document.body.dataset.written = String(Number(document.body.dataset.written ?? 0) + 1);
+        setItem.call(this, key, value);
+      };
+    }, place);
+    await blind(page);
+    await stepIn(page);
+    expect((await moved(page)).pieces).toEqual({ "https://example.com/twice 2": place });
+    const elsewhere = await context.newPage();
+    await elsewhere.goto("/tumelo");
+    await elsewhere.getByRole("button", { name: "remove the first of them" }).click();
+    // there is only the one of it now, and it goes by the link and no number, in what the next visit will read as well
+    await expect.poll(async () => (await moved(page)).pieces).toEqual({ "https://example.com/twice": place });
+    // once, and not again for whatever else happens in there
+    await page.keyboard.press("w");
+    await elsewhere.getByRole("button", { name: "+ add a link" }).click();
+    const form = elsewhere.getByRole("dialog", { name: "add something to the shelves" });
+    await form.getByLabel("paste a link,").fill("https://example.com/another");
+    await form.getByLabel("what it is called").fill("another");
+    await form.getByLabel("and say why.").fill("because.");
+    await form.getByRole("button", { name: "put it on the shelf" }).click();
+    await expect(form).toHaveCount(0);
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => document.body.dataset.written)).toBe("1");
+  });
+
   test("a link pasted there says where it went, and that is one press away", async ({ page }) => {
     await blind(page);
     await stepIn(page);

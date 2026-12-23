@@ -6,6 +6,15 @@ import { isSession, supabaseEnv } from "@/lib/supabase/env";
 /** What the site itself has at an address of one word. Any other word is somebody's handle, or nobody's. */
 const OURS: ReadonlySet<string> = new Set(["account", "opengraph-image", "signin", "welcome"]);
 
+/** The word as the page will read it: any letter of an address can be sent escaped. Null if it cannot be read. */
+function plain(word: string): string | null {
+  try {
+    return decodeURIComponent(word);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * An address with nobody at it gets the page that says so, finished, with a
  * 404. The canon's own page cannot do that: by the time it knows, all there is
@@ -16,8 +25,13 @@ const OURS: ReadonlySet<string> = new Set(["account", "opengraph-image", "signin
  * page for what is not there. The address in the browser stays as it was.
  */
 async function nobodyHere(request: NextRequest): Promise<NextResponse | null> {
-  const word = /^\/([^/]+)$/.exec(request.nextUrl.pathname)?.[1];
-  if (!word || OURS.has(word) || !/^(GET|HEAD)$/.test(request.method)) return null;
+  const sent = /^\/([^/]+)$/.exec(request.nextUrl.pathname)?.[1];
+  // what the site has is only there as it is spelled. sent any other way, it is a handle like the rest, and one nobody can have
+  if (!sent || OURS.has(sent) || !/^(GET|HEAD)$/.test(request.method)) return null;
+  const word = plain(sent);
+  // one that cannot be read is the page's to answer. and one sent with a dot in it is a file's: no handle has one, and this
+  // is asked before anybody has looked whether there is such a file. if there is not, next.config.ts sends the same page
+  if (word === null || sent.includes(".")) return null;
   return (await isNobodys(word)) ? NextResponse.rewrite(new URL("/nobody/lives/here", request.url), { status: 404 }) : null;
 }
 

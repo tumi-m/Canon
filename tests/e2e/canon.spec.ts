@@ -22,6 +22,15 @@ test.describe("a canon", () => {
     expect(broken).toEqual([]);
   });
 
+  test("is found at its address, however that is written", async ({ page, request }) => {
+    for (const path of ["/%74umelo", "/%54UMELO"]) expect((await request.get(path)).status(), path).toBe(200);
+    await page.goto("/%74umelo");
+    await expect(page.getByRole("heading", { level: 1, name: "tumelo" })).toBeVisible();
+    // written twice over it is not that address, and half of one is not any
+    expect((await request.get("/%2574umelo")).status()).toBe(404);
+    expect((await request.get("/%")).status()).toBe(400);
+  });
+
   test("404s on a handle nobody has claimed", async ({ page }) => {
     const res = await page.goto("/nobody");
     expect(res?.status()).toBe(404);
@@ -35,14 +44,22 @@ test.describe("a canon", () => {
   test("says so in the page itself, to a browser that runs nothing", async ({ browser }) => {
     const plain = await browser.newContext({ javaScriptEnabled: false });
     const page = await plain.newPage();
-    // one that could be claimed, one that could not, and one that is kept for the site
-    for (const path of ["/nobody", "/nobody-here", "/support"]) {
+    // one that could be claimed, one that could not, one that is kept for the site, and some that a file could have
+    for (const path of ["/nobody", "/nobody-here", "/support", "/mara.k", "/mara%2Ek", "/no-such-file.xml"]) {
       expect((await page.goto(path))?.status(), path).toBe(404);
       await expect(page.getByRole("heading", { level: 1, name: "nobody lives here yet." })).toBeVisible();
       await expect(page.getByRole("link", { name: "back to the front" })).toBeVisible();
       expect(new URL(page.url()).pathname).toBe(path);
     }
     await plain.close();
+  });
+
+  test("is not looked for where there is a file", async ({ request }) => {
+    for (const [path, type] of [["/icon.svg", "image/svg+xml"], ["/apple-icon.png", "image/png"]] as const) {
+      const file = await request.get(path);
+      expect(file.status(), path).toBe(200);
+      expect(file.headers()["content-type"], path).toContain(type);
+    }
   });
 
   test("does not say back an address that could not be a canon's", async ({ page }) => {

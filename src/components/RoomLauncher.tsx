@@ -69,11 +69,16 @@ export default function RoomLauncher({
   const router = useRouter();
   // to its owner the room is the shelf they are changing, and adding to it there is adding to it
   const keeping = useKeeping();
-  const entries: readonly Entry[] = keeping?.entries ?? given;
+  const mine = keeping?.entries;
+  const entries: readonly Entry[] = mine ?? given;
   // what somebody has added on this device goes on the shelves too, marked as drafts
   const drafts = useDrafts(handle);
   // one array per change of drafts — a new one every render would rebuild the room every render
-  const shelved = useMemo(() => (drafts.length ? [...entries, ...drafts] : entries), [entries, drafts]);
+  const shelved = useMemo(() => {
+    // one that is being moved in is up there already, as what it will be. twice, there was one of it to be put somewhere and forgotten
+    const left = drafts.filter((d) => !mine?.some((e) => e.draft === d.work.id));
+    return left.length ? [...entries, ...left] : entries;
+  }, [entries, mine, drafts]);
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [venue, setVenue] = useState<VenueId>(DEFAULT_VENUE);

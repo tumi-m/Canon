@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useOptimistic, useRef, useState, useTransition, type ReactNode } from "react";
 import { edit, keep, moveIn, open as openTo, remove, reorder, type Outcome } from "@/app/[handle]/actions";
-import { dropDrafts, newLinkSchema, type Draft } from "@/lib/drafts";
+import { changeDraft, dropDrafts, newLinkSchema, type Draft } from "@/lib/drafts";
 import { after, anchorOf, arriving, isPending, linkFrom, moved, movedIn, placeOf, returned, sayMoved, type Changed, type Held } from "@/lib/keeping";
 import { inWords } from "@/lib/runtime";
 import type { Kept, Link } from "@/lib/shelf";
@@ -32,6 +32,9 @@ async function answer<T>(asking: Promise<Outcome<T>>): Promise<Answer<T>> {
     return { ok: false, problem: offline ? "you seem to be offline." : DID_NOT, why: "lost" };
   }
 }
+
+/** Something on the shelf, by the name this page has for it. */
+const called = (e: Kept, name: string): Held => ({ ...e, anchor: e.work.id, work: { ...e.work, id: name } });
 
 /**
  * The owner's side of a canon.
@@ -69,7 +72,7 @@ export default function Keeping({
       names.size
         ? kept.map((e) => {
             const name = names.get(e.work.url);
-            return name ? { ...e, anchor: e.work.id, work: { ...e.work, id: name } } : e;
+            return name ? called(e, name) : e;
           })
         : kept,
     [kept, names],
@@ -92,12 +95,18 @@ export default function Keeping({
   const held = useRef<HTMLElement | null>(null);
   const count = useRef(0);
   const next = () => (count.current += 1);
-  /** what is being put on the shelf, by the name it has here, and the id it will have there: null if it never gets there */
+  /**
+   * What is being put on the shelf, by the id it has until it is there, and the one it will have then: null if it never
+   * gets there. Not by its name. That goes by the link, and with two of one link on their way, what became of the
+   * second was taken for what had become of the first.
+   */
   const coming = useRef(new Map<string, Promise<string | null>>());
   /** and what has been said about it since it was asked for: it may have been put on another shelf before there was an answer */
   const wished = useRef(new Map<string, Changed>());
-  /** the order last asked for, by those names. every change to it is made to this one, so whichever is saved last is saved whole */
+  /** the order last asked for, by the names they have here. every change to it is made to this one, so whichever is saved last is saved whole */
   const order = useRef<readonly string[]>([]);
+  /** and the piece it was asked for on account of, by its id */
+  const mover = useRef("");
 
   /** Nobody can read a slip from in the room, so none of them takes the place of another until they are out of it. */
   const post = (one: News) => setNews((was) => (isInside.current ? [...was, one] : [one]));
@@ -115,12 +124,26 @@ export default function Keeping({
   const begin = (from: Begun = {}) => setForm({ ...from, key: next() });
 
   /**
+   * It is not on its way any more. This is said in the same breath as what has
+   * become of it: a moment apart, the piece and the draft of it were both
+   * there, and then the piece was not, and whoever had it open in the room had
+   * it shut in front of them and was told it was not on the shelf. If the
+   * shelf has something else with that link, that is up there `instead`.
+   */
+  const giveUp = (id: string, instead?: Kept) =>
+    start(() => {
+      show({ do: "give up", id });
+      if (instead) show({ do: "add", entry: instead });
+    });
+
+  /**
    * It could not be put on the shelf, so it goes on this device, with whatever
    * has been said about it since; and if not even that, back in the form.
    */
-  const setAside = (work: string, asked: Link, no: Extract<Answer<unknown>, { ok: false }>) => {
-    const link = { ...asked, ...wished.current.get(work) };
-    wished.current.delete(work);
+  const setAside = (id: string, asked: Link, no: Extract<Answer<unknown>, { ok: false }>) => {
+    const link = { ...asked, ...wished.current.get(id) };
+    wished.current.delete(id);
+    giveUp(id);
     if (no.why === "refused") {
       trouble(`“${link.title}” was not added.`, no, { label: "open it again", run: () => begin({ link, problem: no.problem }) });
       // it may know something about the shelf that this page does not
@@ -149,9 +172,9 @@ export default function Keeping({
      starts: anything set inside one waits for the server like everything else. */
 
   /** Ask for a piece to be put on, and remember that it has been: its order can be asked for before there is an id to ask by. */
-  const put = (work: string, link: Link) => {
+  const put = (id: string, link: Link) => {
     const asked = answer(keep(link));
-    coming.current.set(work, asked.then((said) => (said.ok ? said.value.id : null)));
+    coming.current.set(id, asked.then((said) => (said.ok ? said.value.id : null)));
     return asked;
   };
 
@@ -163,12 +186,15 @@ export default function Keeping({
   const arrange = async () => {
     const ids = await Promise.all(
       order.current.map((work) => {
-        const id = now.current.entries.find((e) => e.work.id === work)?.id;
-        return id && !isPending({ id }) ? id : (coming.current.get(work) ?? null);
+        const id = now.current.entries.find((e) => e.work.id === work)?.id ?? null;
+        return id && isPending({ id }) ? (coming.current.get(id) ?? null) : id;
       }),
     );
     return reorder(ids.filter((id) => id !== null));
   };
+
+  /** Did it never get there? Then that has been said, and what there is of it is on this device. */
+  const isLost = async (id: string) => isPending({ id }) && (await coming.current.get(id)) === null;
 
   const add = (link: Link) => {
     const [entry] = arrive([link]);
@@ -178,9 +204,8 @@ export default function Keeping({
     setLanding({ work: entry.work.id, arrives: true });
     start(async () => {
       show({ do: "add", entry });
-      const said = await put(entry.work.id, link);
-      if (!said.ok) return setAside(entry.work.id, link, said);
-      wished.current.delete(entry.work.id);
+      const said = await put(entry.id, link);
+      if (!said.ok) return setAside(entry.id, link, said);
     });
     return entry;
   };
@@ -200,16 +225,17 @@ export default function Keeping({
     const work = entry.work.id;
     const link = newLinkSchema.parse(linkFrom(entry));
     const works = returned(entries, entry, then);
+    // it will be a new entry for the same work. until there is one there is nothing to change about it
+    const { id } = arriving(link, next());
     setNews([]);
     setLanding({ work, arrives: true });
     start(async () => {
-      // it will be a new entry for the same work. until there is one there is nothing to change about it
-      show({ do: "add", entry: { ...entry, id: arriving(link, next()).id } });
+      show({ do: "add", entry: { ...entry, id } });
       show({ do: "order", works });
       order.current = works;
-      const back = await put(work, link);
-      if (!back.ok) return setAside(work, link, back);
-      wished.current.delete(work);
+      mover.current = id;
+      const back = await put(id, link);
+      if (!back.ok) return setAside(id, link, back);
       const said = await answer(arrange());
       if (!said.ok) trouble(`“${entry.work.title}” is back, but at the end of its shelf.`, said);
     });
@@ -224,10 +250,14 @@ export default function Keeping({
     start(async () => {
       show({ do: "order", works });
       order.current = works;
+      mover.current = entry.id;
       const said = await answer(arrange());
       if (!said.ok) {
-        // something has been moved since, and that was asked for with this in it: it is not back, and if that is lost too it says so
-        if (order.current !== works) return;
+        // it never got to the shelf, so it is a draft, on the one it was put on: nothing is back where it was, or could be tried again
+        if (await isLost(entry.id)) return setAloud("");
+        // something has been moved since, and that was asked for with this in it: it is not back, and if that is lost too it
+        // says so. unless that is one that never got there, and has nothing to say about the rest of the shelf
+        if (order.current !== works && !(await isLost(mover.current))) return;
         setAloud("");
         trouble(`“${entry.work.title}” is back where it was.`, said, { label: "try again", run: () => now.current.move(entry, to) });
       } else if (said.value.includes(entry.id)) {
@@ -254,14 +284,16 @@ export default function Keeping({
     if (to.weight !== undefined) setLanding({ work, arrives: false });
     const there = now.current.entries.find((e) => e.work.id === work) ?? entry;
     const pending = isPending(there);
-    if (pending) wished.current.set(work, { ...wished.current.get(work), ...to });
+    if (pending) wished.current.set(there.id, { ...wished.current.get(there.id), ...to });
     start(async () => {
       show({ do: "say", work, to });
       /* One that is still being saved is waited for: by the name it has here the
          server has never heard of it, and what was said about it was lost. If it
          never gets there, this has gone on to the device along with it. */
-      const id = pending ? ((await coming.current.get(work)) ?? null) : there.id;
+      const id = pending ? ((await coming.current.get(there.id)) ?? null) : there.id;
       if (id === null) return;
+      // it is asked for here, and that is the end of it: remembered, it was laid over whatever was said about the piece later
+      wished.current.delete(there.id);
       const said = await answer(edit(id, to, to.why === undefined ? undefined : entry.why));
       if (said.ok) return;
       setRefused((all) => {
@@ -308,15 +340,26 @@ export default function Keeping({
         else problems.set(draft.work.id, link.error.issues[0]?.message ?? "this one cannot be read.");
       }
       const links = ready.map((r) => r.link);
-      const all = arrive(links);
+      const all = arrive(links).map((entry, i): Held => ({ ...entry, draft: ready[i]!.draft.work.id }));
       start(async () => {
         for (const entry of all) show({ do: "add", entry });
-        const asked = answer(moveIn(links));
-        for (const [i, { work }] of all.entries())
-          coming.current.set(work.id, asked.then((said) => (said.ok ? (said.value.find(({ index }) => index === i)?.kept?.id ?? null) : null)));
-        const said = await asked;
+        const asked = answer(moveIn(links)).then((said) => {
+          const came = said.ok ? said.value : [];
+          return { said, there: new Map(came.map(({ index, kept }) => [index, kept])), ...movedIn(links, came) };
+        });
+        // one that was there already with other words is not this one, and what is said about this one is not said about that
+        for (const [i, { id }] of all.entries()) coming.current.set(id, asked.then(({ made, there }) => (made.includes(i) && there.get(i)?.id) || null));
+        const { said, there, made, stays } = await asked;
+        // what stays a draft is one with whatever has been said about it since
+        for (const [i, { id, work }] of all.entries()) {
+          if (made.includes(i)) continue;
+          const to = wished.current.get(id);
+          wished.current.delete(id);
+          if (to && ready[i]) changeDraft(ready[i].draft, to);
+          const kept = there.get(i);
+          giveUp(id, kept ? called(kept, work.id) : undefined);
+        }
         if (said.ok) {
-          const { made, stays } = movedIn(links, said.value);
           for (const [i, words] of stays) if (ready[i]) problems.set(ready[i].draft.work.id, words);
           // each from under the handle it was added on, and only what is really on the shelf
           dropDrafts(made.flatMap((i) => ready[i]?.draft ?? []));

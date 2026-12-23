@@ -22,6 +22,7 @@ export type Change =
   | { readonly do: "add"; readonly entry: Kept }
   | { readonly do: "say"; readonly work: string; readonly to: Changed }
   | { readonly do: "take off"; readonly work: string }
+  | { readonly do: "give up"; readonly id: string }
   | { readonly do: "order"; readonly works: readonly string[] };
 
 export function after(entries: readonly Kept[], change: Change): readonly Kept[] {
@@ -32,6 +33,9 @@ export function after(entries: readonly Kept[], change: Change): readonly Kept[]
       return entries.map((e) => (e.work.id === change.work ? { ...e, ...change.to } : e));
     case "take off":
       return entries.filter((e) => e.work.id !== change.work);
+    case "give up":
+      // by the id it came with, which nothing else has had: another with the same link goes by the same name, and stays
+      return entries.filter((e) => e.id !== change.id);
     case "order": {
       // what the order does not mention goes after everything it does, as it will in the database
       const at = new Map(change.works.map((id, i) => [id, i]));
@@ -70,7 +74,11 @@ export const isPending = (entry: Pick<Kept, "id">): boolean => entry.id.startsWi
  * the name it arrived under, which nobody else has ever heard of, so what it
  * goes by in an address is kept beside it: null until the database has said.
  */
-export type Held = Kept & { readonly anchor?: string | null };
+export type Held = Kept & {
+  readonly anchor?: string | null;
+  /** the draft it still is on this device, while that is being moved in */
+  readonly draft?: string;
+};
 type Anchored = { readonly work: Pick<Entry["work"], "id">; readonly anchor?: string | null };
 /** What an address points at it by. */
 export const anchorOf = ({ work, anchor }: Anchored): string => anchor ?? work.id;

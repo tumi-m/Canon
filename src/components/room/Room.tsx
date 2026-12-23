@@ -238,6 +238,15 @@ const takenBy = (arms: InArms | null) => (arms?.kind === "piece" ? arms.from : n
 /** What you are looking at, and what pressing will do about it. */
 type Aimed = { readonly title: string; readonly how: string; readonly does: string; readonly weight: Weight | null };
 
+/** What has been moved in one building, how it was before it was all put back, and what has still to be written down under other names. */
+type KeptThere = { readonly venue: VenueId; readonly now: Arrangement; readonly before: Arrangement | null; readonly renamed?: Arrangement };
+
+/** All of that, by what each piece is called once the list of them is another one. */
+function relisted(kept: KeptThere, was: readonly Entry[], is: readonly Entry[]): KeptThere {
+  const now = renamed(kept.now, was, is);
+  return { ...kept, now, before: kept.before && renamed(kept.before, was, is), ...(now === kept.now ? {} : { renamed: now }) };
+}
+
 /**
  * The same array for as long as it says the same things. An owner's shelf is a
  * new one whenever the server answers, usually with what was already up, and
@@ -288,7 +297,7 @@ function RoomScene({
   /** pressing something picks it up, rather than taking it off the shelf to look at */
   const [arranging, setArranging] = useState(false);
   /** what has been moved in this building, and how it was before it was all put back, for as long as that can be had again */
-  const [kept, setKept] = useState(() => ({ venue, now: loadArrangement(handle, venue), before: null as Arrangement | null }));
+  const [kept, setKept] = useState<KeptThere>(() => ({ venue, now: loadArrangement(handle, venue), before: null }));
   /** the piece that is not on its shelf: in your hands, or on its way back from them. `place` is what the place it came from is called */
   const [inHand, setInHand] = useState<{ readonly entry: Entry; readonly place: string | null; readonly going: boolean } | null>(null);
   /** what has just happened, for a few seconds */
@@ -313,7 +322,7 @@ function RoomScene({
   const [entries, setEntries] = useState(given);
   if (!arms && entries !== given) {
     setEntries(given);
-    setKept((was) => ({ ...was, now: renamed(was.now, entries, given) }));
+    setKept((was) => relisted(was, entries, given));
     if (inHand) {
       const piece = given[indexNow(given, entries, inHand.entry)];
       setInHand(piece ? { ...inHand, entry: piece } : null);
@@ -321,6 +330,14 @@ function RoomScene({
       if (!piece) setSaid({ words: `“${inHand.entry.work.title}” is not on the shelf any more.` });
     }
   }
+
+  /* Two with one link are told apart by which of them comes first, so one of them can be called something else when the
+     list changes. Only the room knew: the next visit read what had been kept under the old names, and a piece that had
+     been stood somewhere was back on its shelf, or the other one was standing in its place. It is written down before
+     anything can be pressed, or it would go over whatever that had moved. */
+  useLayoutEffect(() => {
+    if (kept.renamed) saveArrangement(handle, venue, kept.renamed);
+  }, [kept.renamed, handle, venue]);
 
   /** the room as it comes. it is built like this, and then told where everything is: see arrange in scene.ts */
   const came = useMemo(() => buildWorld(entries, place.shelves, place.furnished, place.standing, place.plan), [entries, place]);
@@ -578,7 +595,7 @@ function RoomScene({
         const words = shelf ? `it is on ${shelfWords(shelf.label)}${last}.` : "it is back where it was.";
         if (what.name in kept.now.pieces) keep(shelving(stands, name), words);
         else {
-          setKept((was) => ({ ...was, now: renamed(was.now, entries, given) }));
+          setKept((was) => relisted(was, entries, given));
           setSaid({ words });
         }
       }
