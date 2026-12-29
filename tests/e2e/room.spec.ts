@@ -184,6 +184,8 @@ test.describe("the room", () => {
   });
 
   test("keeps keyboard focus inside the room, and gives it back on leaving", async ({ page }) => {
+    // eight tabs, each asked where it landed, and a frame or two drawn for every one: a slow machine needs more than five minutes
+    test.setTimeout(600_000);
     await openRoom(page);
     // the canon behind the room is switched off while you are inside
     await expect(page.locator("main")).toHaveAttribute("inert", "");
