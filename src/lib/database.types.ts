@@ -80,7 +80,10 @@ export type Database = {
       >;
     };
     Views: { [_ in never]: never };
-    Functions: { work_for: { Args: { url: string }; Returns: string } };
+    Functions: {
+      fits: { Args: { value: Json; most: number }; Returns: boolean };
+      work_for: { Args: { url: string }; Returns: string };
+    };
     Enums: { [_ in never]: never };
     CompositeTypes: { [_ in never]: never };
   };

@@ -244,7 +244,8 @@ export async function furnish(client: Client, ownerId: string, moved: Furnishing
     return all.every(({ data, of }) => data?.length === of);
   };
   const next = (value: object, times: string | null, most: number): Json => {
-    const now = { ...value, times: Number.isSafeInteger(Number(times)) ? Number(times) + 1 : 1 };
+    // it only has to be another number than it was. a billion is as many as the database keeps, and then it starts again
+    const now = { ...value, times: Number.isSafeInteger(Number(times)) && Number(times) < 1e9 ? Number(times) + 1 : 1 };
     if (written(now) > most) throw new TooMuch(`${written(now)} bytes, and ${most} is the most`);
     return now as Json;
   };

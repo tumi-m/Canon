@@ -244,14 +244,15 @@ describe("a piece many people keep on shelves that are closed", () => {
   });
 
   it("is not counted by a guess at how many are called that, are there, have that said of them, or stand there", async () => {
-    const asked = async (column: "title" | "address" | "why" | "weight", value: string) =>
+    const asked = async (column: "title" | "address" | "why", value: string) =>
       (await as().from("entries").select("id", { count: "planned", head: true }).eq(column, value)).count;
     const planned = (where: string, rows = "entries") =>
       (JSON.parse(rowsAs(stack.database, "anon", `explain (format json) select 1 from ${rows} where ${where}`).join("\n")) as [{ Plan: { "Plan Rows": number } }])[0].Plan["Plan Rows"];
 
     // positive control: a guess does follow what is common, where postgres has noted what is
-    expect(await asked("weight", "2")).toBeGreaterThan((await asked("weight", "1"))!);
-    expect(planned("weight = 2")).toBeGreaterThan(planned("weight = 1"));
+    const called = async (name: string) => (await as().from("profiles").select("id", { count: "planned", head: true }).eq("display_name", name)).count;
+    expect(await called("one of many")).toBeGreaterThan((await called("nobody at all"))!);
+    expect(planned("display_name = 'one of many'", "profiles")).toBeGreaterThan(planned("display_name = 'nobody at all'", "profiles"));
 
     expect(await asked("title", known.title)).toBe(await asked("title", unknown.title));
     expect(await asked("address", known.url)).toBe(await asked("address", unknown.url));
@@ -262,13 +263,56 @@ describe("a piece many people keep on shelves that are closed", () => {
       [`address = '${known.url}'`, `address = '${unknown.url}'`],
       ["kind = 'film'", "kind = 'tv'"],
       ["runtime = '1hr 47m'", "runtime = '9hr 59m'"],
-      // it does note these two. what it would have to ask them with is not trusted with a row nobody may see, so it does not look
+      ["weight = 2", "weight = 1"],
       [`place = '${known.place}'`, `place = '{"den": {"x": 2}}'`],
       [`place @> '${known.place}'`, `place @> '{"den": {"x": 2}}'`],
       [`place < '${known.place}'`, `place < '{}'`],
     ] as const)
       expect(planned(has), has).toBe(planned(hasNot));
     for (const how of ["=", "@>", "<"]) expect(planned(`room ${how} '${known.room}'`, "shelves"), how).toBe(planned(`room ${how} '{"den": {"sofa": {"x": 2}}}'`, "shelves"));
+  });
+
+  it("nor is anything else that is not everybody's to read: what a capsule says, what is called what, who is asked in", async () => {
+    const says = "open this when the baby comes";
+    admin(
+      stack.database,
+      `insert into shelves (owner_id, name, slug, audience, opens_at, capsule_message)
+         select id, 'for my sister', 'capsule', 'invited', '2099-01-01', '${says}' from profiles where handle like 'many\\_%';
+       insert into invites (shelf_id, invitee_email, invitee_id) select id, 'sister@example.com', '${popular.id}' from shelves where slug = 'capsule' and capsule_message = '${says}';
+       insert into household_members (household_owner_id, member_id) select id, '${popular.id}' from profiles where handle like 'many\\_%';
+       insert into notes (entry_id, author_id, body) select e.id, s.owner_id, '${says}' from entries e join shelves s on s.id = e.shelf_id join profiles p on p.id = s.owner_id where p.handle like 'many\\_%';
+       analyze;`,
+    );
+    const guess = async (path: string) => (await fetch(`${stack.url}/rest/v1/${path}`, { headers: { apikey: ANON_KEY, prefer: "count=planned", range: "0-0" } })).headers.get("content-range");
+    for (const [has, hasNot] of [
+      [`shelves?capsule_message=eq.${encodeURIComponent(says)}`, "shelves?capsule_message=eq.nothing"],
+      ["shelves?capsule_message=gte.o", "shelves?capsule_message=gte.p"],
+      ["shelves?name=eq.for%20my%20sister", "shelves?name=eq.nothing"],
+      ["shelves?slug=eq.capsule", "shelves?slug=eq.nothing"],
+      ["shelves?audience=eq.invited", "shelves?audience=eq.household"],
+      ["shelves?opens_at=eq.2099-01-01", "shelves?opens_at=eq.2098-01-01"],
+      [`notes?body=eq.${encodeURIComponent(says)}`, "notes?body=eq.nothing"],
+      [`invites?invitee_id=eq.${popular.id}`, "invites?invitee_id=eq.00000000-0000-0000-0000-000000000000"],
+      ["invites?invitee_email=eq.sister@example.com", "invites?invitee_email=eq.nobody@example.com"],
+      [`household_members?member_id=eq.${popular.id}`, "household_members?member_id=eq.00000000-0000-0000-0000-000000000000"],
+    ] as const)
+      expect(await guess(has), has).toBe(await guess(hasNot));
+  });
+
+  it("because postgres keeps no notes on any table that has something hidden in it, whatever is added to one", () => {
+    const noted = `select c.relname || '.' || a.attname from pg_attribute a join pg_class c on c.oid = a.attrelid
+      where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and c.relname not in ('profiles', 'works')
+        and a.attnum > 0 and not a.attisdropped and a.attstattarget is distinct from 0 order by 1`;
+    expect(admin(stack.database, noted)).toEqual([]);
+    expect(admin(stack.database, "select distinct tablename from pg_stats where schemaname = 'public' order by 1")).toEqual([["profiles"], ["works"]]);
+  });
+
+  it("is not told by how the numbers of the changes go up, either", () => {
+    // asked from inside the same change: the numbers are the whole server's, and somebody else may be using them up as well
+    const usesOne = (url: string) =>
+      rowsAs(stack.database, { user: popular.id }, `select count(*) from work_for('${url}'); select pg_current_xact_id_if_assigned() is not null`).at(-1);
+    expect(usesOne(known.url)).toEqual(["t"]);
+    expect(usesOne("https://example.com/nobody-had-this-until-now")).toEqual(["t"]);
   });
 
   it("is not gone through to read an open one that has it", async () => {
@@ -506,9 +550,11 @@ describe("where things stand in the rooms of it", () => {
     const { id } = await putOn(as(zed), zed.id, link("zed"));
     for (const [room, place] of [
       [{ den: "words for your screen", last: "den" }, { den: 7 }],
-      [{ den: { sofa: { x: 1e308, z: 0, rot: 0 }, "<b>boo</b>": { x: 0, z: 0 } }, attic: { sofa }, last: "attic", times: "never" }, { den: { ...floor, y: -1e9 }, times: "" }],
+      [{ den: { sofa: { x: 1e9, z: 0, rot: 0 }, "<b>boo</b>": { x: 0, z: 0 } }, attic: { sofa }, last: "attic", times: "never" }, { den: { ...floor, y: -1e9 }, times: "" }],
       [{ den: [], library: null, times: 1.5 }, { den: { ...floor, on: "x".repeat(900) }, times: { of: "day" } }],
       [{ times: -0.0, last: ["den"], den: { constructor: { x: 0, z: 0, rot: 0 } } }, { times: null }],
+      // what is kept as it is may not be once it has been read and counted on: a hair over a whole turn, and as many times as there can be
+      [{ den: { armchair: { x: 0, z: 0, rot: 360.0000001 } }, times: 1e9 }, { library: { ...floor, rot: -720.0000001 }, times: 1e9 }],
     ] as const) {
       const wrote = await as(zed).from("shelves").update({ room: room as object as Record<string, never> }).eq("owner_id", zed.id).select("id");
       expect(wrote.data).toHaveLength(1);
@@ -519,5 +565,27 @@ describe("where things stand in the rooms of it", () => {
       await move(as(zed), zed, { den: only({ furniture: { sofa }, pieces: { [id]: floor } }) }, "den");
       expect((await readShelf(as(zed), zed.id))?.rooms).toMatchObject({ door: "den", in: { den: { furniture: { sofa }, pieces: { [at("zed")]: floor } } } });
     }
+  });
+
+  it("a number that takes two letters to send and a book to write out is not kept anywhere", async () => {
+    const yan = newPerson(stack.database, "yan_big_numbers");
+    const { id } = await putOn(as(yan), yan.id, link("yan"));
+    const send = async (path: string, column: string, value: string) => {
+      const answer = await fetch(`${stack.url}/rest/v1/${path}`, { method: "PATCH", body: `{"${column}": ${value}}`, headers: { apikey: ANON_KEY, authorization: `Bearer ${sessionFor(yan).access_token}`, "content-type": "application/json", prefer: "return=representation" } });
+      return { status: answer.status, said: (await answer.json()) as unknown };
+    };
+    for (const [path, column] of [[`shelves?owner_id=eq.${yan.id}`, "room"], [`entries?id=eq.${id}`, "place"], [`profiles?id=eq.${yan.id}`, "theme"]] as const) {
+      for (const n of ["1e131071", "-1e131071", "1e-16000"]) expect(await send(path, column, `{"a": [${n}]}`), `${column} ${n}`).toMatchObject({ status: 400, said: { code: "23514" } });
+      // positive control: one that is only a number is
+      expect(await send(path, column, '{"a": [-1049.9, 0, 0.1]}'), column).toMatchObject({ status: 200, said: [{ [column]: { a: [-1049.9, 0, 0.1] } }] });
+      expect(await send(path, column, "[]"), column).toMatchObject({ status: 400, said: { code: "23514" } });
+    }
+    // it is the number that is refused and not how long it comes to: there is a length here that anything is under
+    const fits = (value: string) => rowsAs(stack.database, { user: yan.id }, `select fits('${value}', 1000000)`)[0]![0];
+    expect(["1e131071", "-1e131071", "1e-16000", "-1e-16000"].map((n) => fits(`{"a": [${n}]}`))).toEqual(["f", "f", "f", "f"]);
+    expect(fits('{"a": [-1049.9, 0, 0.1]}')).toBe("t");
+    // and nobody who has not signed in may ask
+    const asked = await fetch(`${stack.url}/rest/v1/rpc/fits`, { method: "POST", body: '{"value": {}, "most": 9}', headers: { apikey: ANON_KEY, "content-type": "application/json" } });
+    expect(await asked.json()).toMatchObject({ code: "42501" });
   });
 });

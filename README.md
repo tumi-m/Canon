@@ -525,7 +525,7 @@ auth code of our own to get wrong.
   page at an address of one word goes in its `OURS` list**, or it is taken for a
   handle nobody has; a test fails if it is forgotten.
 
-**It takes all four migrations, and none has met a real project.** With the
+**It takes all five migrations, and none has met a real project.** With the
 first alone anybody with the public key could read the title and the full address
 of everything on a *closed* canon, and whoever added an address first decided
 what it was called on everybody else's. `0002_titles_on_entries.sql` ends both.
@@ -535,15 +535,29 @@ the list they share is nobody's to read. `0004_where_things_stand.sql` is where
 an arranged room is kept. The app cannot read or write a shelf without all of
 them.
 
-**One thing is left to settle before it is opened to real people**, and it wants
-another migration. Postgres notes what is commonest in most columns, on what is
-closed as well, and anybody may ask for its guess at how many rows there are of
-something. So a guess says roughly how many people keep a work, and, worse, it
-can be asked letter by letter for a sealed capsule's message if the same one was
-put on several. In the same migration: `work_for` uses up a transaction number
-only when the address is new, which somebody watching the numbers on a piece of
-their own can tell; and the limits on what a room may hold are checked after it
-is written out in full, which a very large number makes very long.
+`0005_nothing_told_by_guesses.sql` stops Postgres telling what the policies hide.
+It notes what is commonest in a column, on what is closed as well, and anybody
+may ask for its guess at how many rows there are of something: that said roughly
+how many people keep a work, and could be asked letter by letter for a sealed
+capsule's message if the same one was on several. It keeps no such notes now on
+any table that some may read a part of; about how many rows a whole table has can
+still be guessed, and that is all. **A column added to one of those later
+has to be `set statistics 0` in the same migration**; a test fails if it is not.
+The same migration makes adding an address nobody had look, from outside, like
+adding one somebody did, and refuses a room, a place or a theme with a number in
+it over a billion, or too small to be anything, which are short to send and
+enormous to write out. What had been noted before it stays, so all of them go on
+before anybody signs up.
+
+**Do not switch it on yet: it wants one more migration**, for three things.
+Without its notes Postgres goes through every shelf there is to read one, which
+is nothing with a hundred people and an eighth of a second with five thousand,
+and how long it takes tells whether a closed shelf has some address; the policies
+on `entries` have to ask another way. A Supabase project made since
+the end of May 2026 gives the app no right to any table unless a migration says
+so, and none of these does. And a nought written as `0e-16383` still gets past
+the limits above, and through `fits` itself, which anybody signed in may call,
+it can use up a small server's memory.
 
 **Switching it on** — the parts only the project's owner can do:
 

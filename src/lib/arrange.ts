@@ -146,8 +146,8 @@ export const WALLS = { side: 1050, back: -1560, front: 760, roof: -900, floor: 2
 
 const across = z.number().min(-WALLS.side).max(WALLS.side);
 const along = z.number().min(WALLS.back).max(WALLS.front);
-// somebody who goes on turning a chair ends up at 725 degrees, and it is still a chair
-const turned = z.number().transform((degrees) => degrees % 360);
+// somebody who goes on turning a chair ends up at 725 degrees, and it is still a chair. what is left of a hair over a whole turn is nothing, and a number the database refuses
+const turned = z.number().transform((degrees) => tenth(degrees % 360));
 
 const stoodSchema = z.object({ x: across, z: along, rot: turned });
 const placeSchema = z.object({
