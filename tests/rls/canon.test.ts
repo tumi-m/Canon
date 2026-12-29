@@ -6,7 +6,7 @@ import { newLinkSchema } from "@/lib/drafts";
 import { detailsFrom } from "@/lib/lookup";
 import { AlreadyThere, arrange, change, changeSchema, furnish, openTo, putOn, readShelf, takeOff, TooMuch, type Client } from "@/lib/shelf";
 import { ANON_KEY, newPerson, sessionFor, startStack, type Person, type Stack } from "../stack/supabase";
-import { admin, rowsAs } from "./db";
+import { admin, as as inDatabaseAs, rowsAs } from "./db";
 
 /**
  * Keeping a canon, end to end on the server's side: the app's own functions,
@@ -23,7 +23,8 @@ const link = (n: number | string, more: object = {}) =>
   newLinkSchema.parse({ url: `https://example.com/${n}`, title: `piece ${n}`, why: `because ${n}`, weight: 2, ...more });
 
 beforeAll(async () => {
-  stack = await startStack({ port: 54331, database: "canon_shelf_test", server: process.env.RLS_DATABASE_URL!, postgrest: process.env.POSTGREST ?? "postgrest" });
+  // below the ports linux gives to whoever is calling out: psql has just had hundreds of those
+  stack = await startStack({ port: 24331, database: "canon_shelf_test", server: process.env.RLS_DATABASE_URL!, postgrest: process.env.POSTGREST ?? "postgrest", opened: true });
 }, 30_000);
 afterAll(() => stack?.stop());
 
@@ -347,6 +348,19 @@ describe("a piece many people keep on shelves that are closed", () => {
     expect(itsOwn).toBeGreaterThan(1);
     expect(itsOwn).toBeLessThan(10);
     expect(await goneThrough(popular)).toBe(itsOwn);
+    // nor however many shelves there are: somewhere past a few hundred it used to be quicker to look at all of them first
+    admin(
+      stack.database,
+      `create temp table more as select gen_random_uuid() id, n from generate_series(1, 2000) n;
+       insert into auth.users (id) select id from more;
+       insert into profiles (id, handle, display_name) select id, 'crowd_' || n, 'one of a crowd' from more;
+       insert into shelves (owner_id, name, slug, audience) select id, 'the canon', 'canon', 'private' from more;
+       insert into entries (shelf_id, work_id, address, title, kind, why, weight, position)
+         select s.id, w.id, w.canonical_url, 'it', 'film', 'w', 2, n from more join shelves s on s.owner_id = more.id join lateral (select * from works order by id limit 20) w on true;
+       analyze;`,
+    );
+    expect(await goneThrough(alone)).toBe(itsOwn);
+    expect(await goneThrough(popular)).toBe(itsOwn);
   });
 });
 
@@ -582,8 +596,12 @@ describe("where things stand in the rooms of it", () => {
     }
     // it is the number that is refused and not how long it comes to: there is a length here that anything is under
     const fits = (value: string) => rowsAs(stack.database, { user: yan.id }, `select fits('${value}', 1000000)`)[0]![0];
-    expect(["1e131071", "-1e131071", "1e-16000", "-1e-16000"].map((n) => fits(`{"a": [${n}]}`))).toEqual(["f", "f", "f", "f"]);
+    expect(["1e131071", "-1e131071", "1e-16000", "-1e-16000", "0e-16383"].map((n) => fits(`{"a": [${n}]}`))).toEqual(["f", "f", "f", "f", "f"]);
+    expect(fits('{"a": [[-5, 3], [0, 5], [5, -413.7]]}')).toBe("t");
     expect(fits('{"a": [-1049.9, 0, 0.1]}')).toBe("t");
+    // a long list of nothing is put down for its size, and not gone through first: that takes longer than anybody has
+    const noughts = `set local statement_timeout = '5s'; update shelves set room = jsonb_build_object('a', (select jsonb_agg(0) from generate_series(1, 400000))) where owner_id = '${yan.id}'`;
+    expect(inDatabaseAs(stack.database, { user: yan.id }, noughts)).toEqual({ ok: false, error: expect.stringMatching(/shelves_room_check/) });
     // and nobody who has not signed in may ask
     const asked = await fetch(`${stack.url}/rest/v1/rpc/fits`, { method: "POST", body: '{"value": {}, "most": 9}', headers: { apikey: ANON_KEY, "content-type": "application/json" } });
     expect(await asked.json()).toMatchObject({ code: "42501" });

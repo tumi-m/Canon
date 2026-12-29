@@ -602,3 +602,53 @@ describe("a room from before there was anywhere to keep where things stand in it
     }
   });
 });
+
+describe("a project where a table is nobody's until a migration says so", () => {
+  const server = process.env.RLS_DATABASE_URL!;
+  const name = `canon_closed_${process.pid}_${Date.now()}`;
+  const closed = onDatabase(server, name);
+
+  beforeAll(() => {
+    admin(server, `create database ${name}`);
+    for (const sql of [shim(false), ...migrations()]) admin(closed, sql);
+    admin(closed, `insert into auth.users (id) values ('${OWNER}'), ('${STRANGER}')`);
+  });
+  afterAll(() => {
+    admin(server, `drop database if exists ${name} with (force)`);
+  });
+
+  it("opens what the app asks for, and not a thing besides", () => {
+    const may = `select r, c.relname, string_agg(p, ' ' order by p)
+      from unnest(array['anon', 'authenticated']) r, pg_class c, unnest(array['select', 'insert', 'update', 'delete', 'truncate', 'references', 'trigger']) p
+      where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'v', 'm', 'p', 'f') and has_table_privilege(r, c.oid, p) group by 1, 2 order by 1, 2`;
+    expect(admin(closed, may)).toEqual([
+      ["anon", "entries", "select"],
+      ["anon", "profiles", "select"],
+      ["anon", "shelves", "select"],
+      ["authenticated", "entries", "delete insert select update"],
+      ["authenticated", "profiles", "insert select update"],
+      ["authenticated", "shelves", "insert select update"],
+    ]);
+    // by name: postgres lets anybody run a function, and supabase may stop doing that too
+    const run = `select proname, grantee::regrole from pg_proc, aclexplode(proacl)
+      where pronamespace = 'public'::regnamespace and grantee in ('anon'::regrole, 'authenticated'::regrole) order by 1, 2`;
+    expect(admin(closed, run)).toEqual([["can_view_shelf", "anon"], ["can_view_shelf", "authenticated"], ["fits", "authenticated"], ["work_for", "authenticated"]]);
+  });
+
+  it("is enough to begin a canon, keep it, open it, and for anybody to come and see", () => {
+    const begin = `insert into profiles (id, handle, display_name, theme) values ('${OWNER}', 'owner', 'Owner', '{"paper": 1}');
+      insert into shelves (owner_id, name, slug, audience, room) values ('${OWNER}', 'the canon', 'canon', 'private', '{"times": 1}');
+      insert into entries (shelf_id, work_id, address, title, kind, why, place) select id, work_for('https://example.com/film'), 'https://example.com/film', 'a film', 'film', 'because', '{"times": 1}' from shelves`;
+    expect(rowsAs(closed, owner, `${begin}; update entries set why = 'just because' returning title, address; delete from entries returning why`)).toEqual([
+      ["a film", "https://example.com/film"],
+      ["just because"],
+    ]);
+    // for keeps this time, and closed: there for whoever it belongs to and nobody else
+    admin(closed, `begin; set local role authenticated; set local request.jwt.claim.sub = '${OWNER}'; ${begin}; commit`);
+    const kept = "select s.name, e.title from shelves s join entries e on e.shelf_id = s.id";
+    for (const who of ["anon", stranger] as const) expect(rowsAs(closed, who, kept)).toEqual([]);
+    expect(rowsAs(closed, owner, kept)).toEqual([["the canon", "a film"]]);
+    admin(closed, `begin; set local role authenticated; set local request.jwt.claim.sub = '${OWNER}'; update shelves set audience = 'everyone'; commit`);
+    for (const who of ["anon", stranger] as const) expect(rowsAs(closed, who, kept)).toEqual([["the canon", "a film"]]);
+  });
+});

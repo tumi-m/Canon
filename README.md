@@ -525,15 +525,16 @@ auth code of our own to get wrong.
   page at an address of one word goes in its `OURS` list**, or it is taken for a
   handle nobody has; a test fails if it is forgotten.
 
-**It takes all five migrations, and none has met a real project.** With the
+**It takes all six migrations, and none has met a real project.** With the
 first alone anybody with the public key could read the title and the full address
 of everything on a *closed* canon, and whoever added an address first decided
 what it was called on everybody else's. `0002_titles_on_entries.sql` ends both.
 `0003_addresses_on_entries.sql` puts the address on the piece too, so that an
 open canon is read as quickly however many closed ones keep the same things, and
 the list they share is nobody's to read. `0004_where_things_stand.sql` is where
-an arranged room is kept. The app cannot read or write a shelf without all of
-them.
+an arranged room is kept. The app cannot read or write a shelf without these
+four, nor anything at all, on a Supabase project made since the end of May 2026,
+without the last.
 
 `0005_nothing_told_by_guesses.sql` stops Postgres telling what the policies hide.
 It notes what is commonest in a column, on what is closed as well, and anybody
@@ -549,15 +550,30 @@ it over a billion, or too small to be anything, which are short to send and
 enormous to write out. What had been noted before it stays, so all of them go on
 before anybody signs up.
 
-**Do not switch it on yet: it wants one more migration**, for three things.
-Without its notes Postgres goes through every shelf there is to read one, which
-is nothing with a hundred people and an eighth of a second with five thousand,
-and how long it takes tells whether a closed shelf has some address; the policies
-on `entries` have to ask another way. A Supabase project made since
-the end of May 2026 gives the app no right to any table unless a migration says
-so, and none of these does. And a nought written as `0e-16383` still gets past
-the limits above, and through `fits` itself, which anybody signed in may call,
-it can use up a small server's memory.
+`0006_one_shelf_at_a_time.sql` is what that one left to do. Without its notes
+Postgres went through every shelf there is to read one, an eighth of a second
+with five thousand people, and one look at the clock told whether a closed shelf
+has some address. The policies on `entries` ask about the one shelf a piece is
+on now, so it is as quick however many there are, and what the clock tells is
+down to a few ten-thousandths of a second for each closed shelf that has it:
+somebody who already has an address may still find out that it is on one, or on
+the one they kept the id of from when it was open, by asking some hundreds of
+times, and at one look if thousands have it. **A policy on something with a
+shelf asks the way those two do, `(select … where s.id = …)`, and not with
+`exists`**; a test counts the rows. A nought written as `0e-16383`, which got
+past the limits and could use up a small server's memory, is refused. And a
+Supabase project made since the end of May 2026 gives the app no right to any
+table [unless a migration says
+so](https://github.com/orgs/supabase/discussions/45329): this one says so, for
+`profiles`, `shelves` and `entries`, and what the app does with them. **A new
+table the app reads takes a `grant` in its own migration**; the browser tests
+run on a project like that, and stop if it is forgotten.
+
+**Do not switch it on yet: one line of that wants changing.** `fits` is told by
+whoever asks what the most is, and anybody signed in may ask. Told an enormous
+one, it goes through a long list of noughts for as long as the request is
+allowed to take, and a few of those at once are a server with no time for
+anybody else.
 
 **Switching it on** — the parts only the project's owner can do:
 

@@ -42,8 +42,15 @@ export function admin(url: string, sql: string): string[][] {
 
 const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
 
-/** What Supabase has before any migration does: see the file. */
-export const shim = () => read("./supabase-shim.sql");
+/**
+ * What Supabase has before any migration does: see the file. A project made
+ * since the end of May 2026 is not `opened`: its roles may do nothing with a
+ * table until a migration says so.
+ */
+export const shim = (opened = true) => {
+  const sql = read("./supabase-shim.sql");
+  return opened ? sql : sql.replace(/^alter default privileges .*$/gm, "");
+};
 
 /**
  * The real migrations, unedited, in the order they are applied: by the number

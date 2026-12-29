@@ -15,7 +15,8 @@ import { admin, migrations, onDatabase, shim } from "../rls/db.ts";
  * token signed with this file's own secret and the rest of auth is not there.
  *
  * Run on its own (`node tests/stack/supabase.ts`) it is a server for the e2e
- * suite. Without RLS_DATABASE_URL and a PostgREST it still answers, with
+ * suite, as a project made today is: the app gets by on what the migrations
+ * open to it. Without RLS_DATABASE_URL and a PostgREST it still answers, with
  * "nothing here" — what a site sees when its Supabase is down.
  */
 
@@ -91,12 +92,13 @@ function claimsOf(authorization: string | undefined): Record<string, unknown> | 
 
 export type Stack = { url: string; database: string; stop(): Promise<void> };
 
-export async function startStack(options: { port: number; database: string; server: string; postgrest: string }): Promise<Stack> {
+/** `opened`: as Supabase used to make a project, with every table open to its roles and only row level security in the way. */
+export async function startStack(options: { port: number; database: string; server: string; postgrest: string; opened: boolean }): Promise<Stack> {
   const { port, database: name, server } = options;
   admin(server, `drop database if exists ${name} with (force)`);
   admin(server, `create database ${name}`);
   const database = onDatabase(server, name);
-  for (const sql of [shim(), ...migrations()]) admin(database, sql);
+  for (const sql of [shim(options.opened), ...migrations()]) admin(database, sql);
 
   const restPort = port + 1;
   const rest = spawn(options.postgrest, [], {
@@ -117,20 +119,28 @@ export async function startStack(options: { port: number; database: string; serv
   });
   const died = new Promise<never>((_, reject) => rest.once("error", reject).once("exit", (code) => reject(new Error(`postgrest stopped (${code})`))));
   died.catch(() => {}); // stopping it on purpose is not news
-  await Promise.race([died, answering(`http://127.0.0.1:${restPort}/profiles?limit=1`)]);
-
-  const gateway = await listen(port, restPort);
-  return {
-    url: `http://127.0.0.1:${port}`,
-    database,
-    async stop() {
-      gateway.closeAllConnections();
-      await new Promise((done) => gateway.close(done));
-      rest.kill();
-      await died.catch(() => {});
-      admin(server, `drop database if exists ${name} with (force)`);
-    },
+  const clear = async () => {
+    rest.kill();
+    await died.catch(() => {});
+    admin(server, `drop database if exists ${name} with (force)`);
   };
+  try {
+    await Promise.race([died, answering(`http://127.0.0.1:${restPort}/profiles?limit=1`)]);
+    const gateway = await listen(port, restPort);
+    return {
+      url: `http://127.0.0.1:${port}`,
+      database,
+      async stop() {
+        gateway.closeAllConnections();
+        await new Promise((done) => gateway.close(done));
+        await clear();
+      },
+    };
+  } catch (error) {
+    // left running, it would have the port the next one asks for
+    await clear();
+    throw error;
+  }
 }
 
 async function answering(url: string) {
@@ -186,7 +196,7 @@ export const e2eDatabase = () => (process.env.RLS_DATABASE_URL ? onDatabase(proc
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const server = process.env.RLS_DATABASE_URL;
   if (server) {
-    const stack = await startStack({ port: E2E_PORT, database: E2E_DATABASE, server, postgrest: process.env.POSTGREST ?? "postgrest" });
+    const stack = await startStack({ port: E2E_PORT, database: E2E_DATABASE, server, postgrest: process.env.POSTGREST ?? "postgrest", opened: false });
     for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => void stack.stop().finally(() => process.exit(0)));
   } else {
     await listen(E2E_PORT, null);

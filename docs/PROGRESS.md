@@ -10,7 +10,7 @@ milestone; update it before finishing one.
 | Milestone | State |
 |---|---|
 | **M0 · Foundation** | ✅ done |
-| **M1 · Schema & RLS** | 🟡 the five migrations are **approved**, and their row level security is **proved against a real Postgres** (`tests/rls/`, 77 tests, in CI). **Not applied to Supabase yet** — that is `npx supabase db push`, by hand, once a project exists; then generate `database.types.ts` |
+| **M1 · Schema & RLS** | 🟡 the six migrations are **approved**, and their row level security is **proved against a real Postgres** (`tests/rls/`, 79 tests, in CI). **Not applied to Supabase yet** — that is `npx supabase db push`, by hand, once a project exists; then generate `database.types.ts` |
 | **M2 · Auth & profile** | 🟡 **built**: Google, Apple and email-link sign-in, claiming a handle, the account page, `/[handle]` resolving accounts. **Switched off until the Supabase keys are set** in Vercel and the providers configured (README → Accounts) |
 | **M3 · Entries & the text view** | 🟡 **built**: adding, rewriting, reordering, moving, taking off and putting back, open or closed, moving drafts in, titles looked up from the link (and lengths where a page states one, which YouTube's answer does not), link previews. Proved end to end against a real Postgres. **Live when M2 is** — and the plan's own bar, a ten-piece canon in under five minutes with a stopwatch, has not been timed with a person |
 | **M3.5 · YouTube** | ✅ id parsing, embeds, thumbnails, and the channel dial in the room |
@@ -71,7 +71,7 @@ payments; no notes on a piece, though the database has room for them.
 security, not by the app.** Nothing in `src/lib/` keeps anybody out of
 anything, by design.
 
-**The five migrations go together, and with the app as it is now.**
+**The six migrations go together, and with the app as it is now.**
 `0002_titles_on_entries.sql` puts what a piece is called, what it is and how
 long it takes on `entries`, as each person says it. That leaves an address in
 `works`, put there only through `work_for`. `0003_addresses_on_entries.sql` puts
@@ -97,9 +97,16 @@ that some may read a part of, because its guesses at how many rows there are can
 be asked for by anybody. **A new column on `shelves`, `entries`, `notes`,
 `invites`, `household_members` or `availability`, or a new table like them,
 takes `set statistics 0` in its own migration**; a test fails if it is forgotten.
-**One more migration is wanted before any of this is switched on**: README →
-Accounts says what for. The policies on `notes` and `availability` ask in the
-slow way too, and want the same before anything reads them.
+
+`0006_one_shelf_at_a_time.sql` has the policies on `entries` ask about the one
+shelf a piece is on, where they used to have Postgres look at all of them, and
+opens `profiles`, `shelves` and `entries` to the app, because a new Supabase
+project does not. **`notes`, `invites`, `household_members` and `availability`
+are open to nobody on a project like that, and the policies on `notes` and
+`availability` still ask in the slow way**: whatever first reads one of them
+brings a `grant` and a policy like those on `entries` in its own migration.
+**One line of it wants changing before any of this is switched on**: README →
+Accounts says why.
 
 ## What the next session needs to know
 
