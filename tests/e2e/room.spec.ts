@@ -1,5 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 
+// the room is drawn by software here, and some of what is asked of it takes four minutes on github's usual machine and
+// twice that on its slowest. the assertions are the same as on a graphics card; the patience is not
+test.describe.configure({ timeout: 600_000 });
+
 /** the dark with the door in it */
 const curtain = (page: Page) => page.locator("[data-canon-room] [role=status]");
 
@@ -184,8 +188,6 @@ test.describe("the room", () => {
   });
 
   test("keeps keyboard focus inside the room, and gives it back on leaving", async ({ page }) => {
-    // eight tabs, each asked where it landed, and a frame or two drawn for every one: a slow machine needs more than five minutes
-    test.setTimeout(600_000);
     await openRoom(page);
     // the canon behind the room is switched off while you are inside
     await expect(page.locator("main")).toHaveAttribute("inert", "");
@@ -528,9 +530,7 @@ test.describe("watching and leaving", () => {
 test.describe("ray tracing", () => {
   test("stand still and the room develops; a step hands it back", async ({ page }) => {
     /* The path tracer's shader is one of the largest a browser compiles, and a
-       software rasteriser compiles it on the main thread in tens of seconds.
-       The assertions are the same as on a graphics card; the patience is not. */
-    test.setTimeout(480_000);
+       software rasteriser compiles it on the main thread in tens of seconds. */
     await openRoom(page);
     const toggle = page.getByRole("button", { name: /ray tracing/ });
     // a software rasteriser starts with it off: the tracer is seconds a frame there
@@ -676,8 +676,6 @@ const lookUntil = async (page: Page, key: string, says: RegExp) => {
 
 test.describe("arranging the room", () => {
   test("something added in the room is in your arms, goes where you put it, and is there when you come back", async ({ page }) => {
-    // the room is built and walked twice over. on ci's slower machines that is all of the usual five minutes
-    test.setTimeout(600_000);
     await openRoom(page);
     await walkTo(page, "played to death", "2");
     await page.keyboard.press("8");
