@@ -690,13 +690,15 @@ test.describe("arranging the room", () => {
     await lookUntil(page, "ArrowDown", /stand it here/);
     await page.keyboard.press("e");
     await expect(inArms(page)).toHaveCount(0);
-    await expect(page.getByText(/it is on the floor\. it is kept in this browser\./).first()).toBeVisible();
+    await expect(page.getByText(/it is on the floor\. it is kept in this browser\. only you see it there\./).first()).toBeVisible();
     const place = (await moved(page)).pieces["https://example.com/added-in-the-room"];
     expect(place?.mount).toBe("stand");
     await expect(curtain(page)).toHaveCount(0);
 
     await page.getByRole("button", { name: "let yourself out" }).click();
     await openRoom(page);
+    // coming back to it, it is not to be taken for how whoever's canon it is has the room
+    await expect(page.getByText("some of it is where you moved it, and only you see that.").first()).toBeAttached();
     expect((await moved(page)).pieces["https://example.com/added-in-the-room"]).toEqual(place);
     // and it is in the room, and not only in what is kept: it can be walked up to and picked up again
     await page.keyboard.press("8");

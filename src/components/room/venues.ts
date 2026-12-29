@@ -12,9 +12,10 @@
  * in the plan already say as much.
  */
 
+import type { Building } from "@/lib/arrange";
 import { G, type Plan, type Standing } from "./world";
 
-export type VenueId = "den" | "library" | "vault" | "seedbank" | "cinema";
+export type VenueId = Building;
 
 /**
  * The colours the 3D room is built from: what each thing averages out at in

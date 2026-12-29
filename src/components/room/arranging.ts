@@ -1,4 +1,4 @@
-import { pieceKey, pieceNames, type Arrangement, type Place, type Stood } from "@/lib/arrange";
+import { difference, pieceKey, pieceNames, sameName, type Arrangement, type Place, type Stood } from "@/lib/arrange";
 import { isDraft } from "@/lib/drafts";
 import type { Entry } from "@/lib/schema";
 import { G, into, outOf, reach, type Accepts, type Locus, type Thing, type Unit, type World } from "./world";
@@ -27,9 +27,51 @@ export const shelving = (was: Arrangement, name: string): Arrangement => ({ ...w
 
 export const isAsItCame = ({ furniture, pieces }: Arrangement): boolean => !Object.keys(furniture).length && !Object.keys(pieces).length;
 
-/* ---------- which piece is which, when the list of them has changed ---------- */
+/**
+ * What they have moved themselves, of all that has been: for a visitor, the
+ * rest is where the owner has it, and `bare` is how that is.
+ */
+export function theirsOf(now: Arrangement, bare: Arrangement): Arrangement {
+  const { furniture, pieces } = difference(bare, now);
+  const mine = <T>(all: Readonly<Record<string, T>>, moved: object) => Object.fromEntries(Object.entries(all).filter(([name]) => Object.hasOwn(moved, name)));
+  return { furniture: mine(now.furniture, furniture), pieces: mine(now.pieces, pieces) };
+}
+
+/**
+ * The arrangement, once whatever of theirs there turned out to be no room for
+ * is back where it was before they moved it. `went` is what there was room for.
+ */
+export function backWhereItWas(now: Arrangement, went: Arrangement, bare: Arrangement): Arrangement {
+  const theirs = theirsOf(now, bare);
+  const left = <T>(all: Readonly<Record<string, T>>, moved: object, stood: object, before: Readonly<Record<string, T>>) =>
+    Object.fromEntries(
+      Object.entries(all).flatMap(([name, at]) => {
+        if (!Object.hasOwn(moved, name) || Object.hasOwn(stood, name)) return [[name, at]];
+        return Object.hasOwn(before, name) ? [[name, before[name]!]] : [];
+      }),
+    );
+  return {
+    furniture: left(now.furniture, theirs.furniture, went.furniture, bare.furniture),
+    pieces: left(now.pieces, theirs.pieces, went.pieces, bare.pieces),
+  };
+}
 
 const namesOf = (entries: readonly Entry[]) => pieceNames(entries.map((e) => e.work.url));
+
+/**
+ * Is anything in the room where they moved it, and so is there something to
+ * put back? What is kept may be about a piece that has been taken off the
+ * shelf, or a crate there is none of today, or not make any sense.
+ */
+export function movedHere({ things, loci, arrangement }: World, entries: readonly Entry[], now: Arrangement, bare: Arrangement): boolean {
+  const isHere = (key: string) => things.some((t) => t.key === key);
+  if (isAsItCame(bare)) return loci.some((l) => l.put) || Object.keys(arrangement.furniture).some(isHere);
+  const { furniture, pieces } = difference(bare, backWhereItWas(now, arrangement, bare));
+  const names = new Set(namesOf(entries));
+  return Object.keys(furniture).some(isHere) || Object.keys(pieces).some((name) => names.has(sameName(name)));
+}
+
+/* ---------- which piece is which, when the list of them has changed ---------- */
 
 /**
  * Where a piece is in the list as it is now, or -1 if it has gone from it.

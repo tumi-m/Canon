@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext } from "react";
+import type { Keeps } from "@/lib/arrange";
 import type { Changed, Held } from "@/lib/keeping";
 import type { Kept, Link } from "@/lib/shelf";
 import type { Draft, NewLink } from "@/lib/drafts";
@@ -32,6 +33,8 @@ export type Keeping = {
   readonly takeOff: (entry: Kept) => void;
   /** puts drafts on the shelf. comes back with what was wrong with the ones that are still drafts */
   readonly bringIn: (drafts: readonly Draft[]) => Promise<ReadonlyMap<string, string>>;
+  /** where what they move in the room is kept. the shelf on the front page has no room */
+  readonly room?: Keeps;
   /** whoever is looking has gone into the room, or come out of it. nothing on the page can be seen from in there */
   readonly stepIn: (inside: boolean) => void;
   /** the last thing there was to say about any of this, for whoever is saying it in there */

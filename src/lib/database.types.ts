@@ -24,12 +24,6 @@ type ProfileRow = {
   created_at: string;
 };
 
-type WorkRow = {
-  id: string;
-  canonical_url: string;
-  external_ids: Json;
-};
-
 type ShelfRow = {
   id: string;
   owner_id: string;
@@ -38,6 +32,7 @@ type ShelfRow = {
   audience: Audience;
   opens_at: string | null;
   capsule_message: string | null;
+  room: Json;
   created_at: string;
 };
 
@@ -45,6 +40,7 @@ type EntryRow = {
   id: string;
   shelf_id: string;
   work_id: string;
+  address: string;
   title: string;
   kind: "youtube" | "film" | "tv" | "article" | "music" | "other";
   runtime: string | null;
@@ -52,6 +48,7 @@ type EntryRow = {
   weight: number;
   highlighted: boolean;
   position: number;
+  place: Json;
   created_at: string;
 };
 
@@ -75,12 +72,11 @@ export type Database = {
   public: {
     Tables: {
       profiles: Table<ProfileRow, "id" | "handle" | "display_name">;
-      works: Table<WorkRow, "canonical_url">;
       shelves: Table<ShelfRow, "owner_id" | "name" | "slug", [Points<"shelves_owner_id_fkey", "owner_id", "profiles">]>;
       entries: Table<
         EntryRow,
-        "shelf_id" | "work_id" | "title" | "kind" | "why",
-        [Points<"entries_shelf_id_fkey", "shelf_id", "shelves">, Points<"entries_work_id_fkey", "work_id", "works">]
+        "shelf_id" | "work_id" | "address" | "title" | "kind" | "why",
+        [Points<"entries_shelf_id_fkey", "shelf_id", "shelves">]
       >;
     };
     Views: { [_ in never]: never };

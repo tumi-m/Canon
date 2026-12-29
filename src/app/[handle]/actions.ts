@@ -2,12 +2,13 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { furnishingSchema, type Building } from "@/lib/arrange";
 import { newLinkSchema, type NewLink } from "@/lib/drafts";
 import { lookUp, type LinkDetails } from "@/lib/lookup";
 import { currentAccount } from "@/lib/profiles";
 import { isOn } from "@/lib/keeping";
 import { entrySchema } from "@/lib/schema";
-import { AlreadyThere, arrange, change, changeSchema, openTo, putOn, readShelf, SaidSince, takeOff, type Client, type Kept } from "@/lib/shelf";
+import { AlreadyThere, arrange, change, changeSchema, furnish, openTo, putOn, readShelf, SaidSince, takeOff, TooMuch, type Client, type Kept } from "@/lib/shelf";
 import { serverSupabase } from "@/lib/supabase/server";
 
 /**
@@ -21,15 +22,20 @@ import { serverSupabase } from "@/lib/supabase/server";
 export type Outcome<T = null> = { ok: true; value: T } | Refusal;
 /**
  * `signedOut` when it is not the thing that was refused but the person, who
- * only has to sign in again; `now` when it was because the why had changed
+ * only has to sign in again, and `somebodyElse` when it is somebody else who
+ * is signed in and would have to sign out first; `now` when it was because the why had changed
  * since they read it, and this is what it says.
  */
-export type Refusal = { ok: false; problem: string; signedOut?: true; now?: string };
+export type Refusal = { ok: false; problem: string; signedOut?: true; somebodyElse?: true; now?: string };
 
 const refuse = (problem: string): Refusal => ({ ok: false, problem });
 const done: Outcome = { ok: true, value: null };
 
 const SIGNED_OUT: Refusal = { ...refuse("you have been signed out. sign in again and it will still be here."), signedOut: true };
+/* A tab goes on being one person's page when somebody else signs in beside it. What is asked for by a piece's id is that
+   piece's or nobody's; what goes by who is signed in says whose page it was asked from, or it is done to somebody else's.
+   It is theirs or it is not, so there is nothing about it to check but that. */
+const SOMEBODY_ELSE: Refusal = { ...refuse("somebody else is signed in now. sign in as yourself again and it will still be here."), somebodyElse: true };
 const NOT_THERE = "that piece is not on your shelf any more.";
 const GONE = refuse(NOT_THERE);
 
@@ -51,11 +57,12 @@ export async function details(url: string): Promise<LinkDetails | null> {
   return lookUp(parsed.data, { anySite: (await currentAccount()) !== null });
 }
 
-export async function keep(link: NewLink): Promise<Outcome<Kept>> {
+export async function keep(handle: string, link: NewLink): Promise<Outcome<Kept>> {
   const parsed = newLinkSchema.safeParse(link);
   if (!parsed.success) return refuse(parsed.error.issues[0]?.message ?? "that is not something to put on a shelf.");
   const who = await keeper();
   if (!who) return SIGNED_OUT;
+  if (who.handle !== handle) return SOMEBODY_ELSE;
   try {
     const kept = await putOn(who.client, who.id, parsed.data);
     revalidatePath(`/${who.handle}`);
@@ -105,12 +112,33 @@ export async function reorder(entries: string[]): Promise<Outcome<string[]>> {
   return { ok: true, value: gone };
 }
 
+/**
+ * Keep what has been moved in the rooms of it: that and nothing else, laid over whatever is kept by now. Comes back with
+ * the buildings where something had been moved from somewhere else, and is not how it was asked for.
+ */
+export async function furnishRooms(handle: string, moved: z.input<typeof furnishingSchema>): Promise<Outcome<Building[]>> {
+  const parsed = furnishingSchema.safeParse(moved);
+  if (!parsed.success) return refuse("that is not somewhere anything can stand.");
+  const who = await keeper();
+  if (!who) return SIGNED_OUT;
+  if (who.handle !== handle) return SOMEBODY_ELSE;
+  try {
+    const late = await furnish(who.client, who.id, parsed.data);
+    revalidatePath(`/${who.handle}`);
+    return { ok: true, value: late };
+  } catch (error) {
+    if (error instanceof TooMuch) return refuse("that is more than there is room for. put something back where it came from first.");
+    throw error;
+  }
+}
+
 /** Open the canon to anyone with the link, or close it again. */
-export async function open(everyone: boolean): Promise<Outcome> {
+export async function open(handle: string, everyone: boolean): Promise<Outcome> {
   const parsed = z.boolean().safeParse(everyone);
   if (!parsed.success) return refuse("open or closed?");
   const who = await keeper();
   if (!who) return SIGNED_OUT;
+  if (who.handle !== handle) return SOMEBODY_ELSE;
   await openTo(who.client, who.id, parsed.data);
   revalidatePath(`/${who.handle}`);
   return done;
@@ -122,11 +150,12 @@ export async function open(everyone: boolean): Promise<Outcome> {
  * ones made it comes back, with what the shelf says about each, so only what is
  * on it word for word is cleared from the device.
  */
-export async function moveIn(links: NewLink[]): Promise<Outcome<{ index: number; kept: Kept | null }[]>> {
+export async function moveIn(handle: string, links: NewLink[]): Promise<Outcome<{ index: number; kept: Kept | null }[]>> {
   const parsed = z.array(z.unknown()).max(200).safeParse(links);
   if (!parsed.success) return refuse("that is more than can be moved in one go.");
   const who = await keeper();
   if (!who) return SIGNED_OUT;
+  if (who.handle !== handle) return SOMEBODY_ELSE;
   const moved: { index: number; kept: Kept | null }[] = [];
   // one at a time: they go on the shelf in the order they were added
   for (const [index, link] of parsed.data.entries()) {

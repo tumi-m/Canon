@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { allHandles, getCanon } from "@/lib/canon";
 import { accountCanon, type AccountCanon } from "@/lib/profiles";
+import { isNothing, NOTHING_MOVED, type Rooms } from "@/lib/arrange";
 import type { Entry } from "@/lib/schema";
 import { isKnownRegion } from "@/lib/availability";
 import { letter, widthOf } from "@/lib/lettering";
@@ -12,6 +13,7 @@ import Masthead, { Footer } from "@/components/Masthead";
 import Shelves from "@/components/Shelves";
 import ViewSwitch from "@/components/ViewSwitch";
 import RoomLauncher from "@/components/RoomLauncher";
+import { VENUES } from "@/components/room/venues";
 import { cut, vars } from "@/components/Spine";
 import OwnersLine from "@/components/OwnersLine";
 import { DraftShelf, DraftsToMove } from "@/components/AddLink";
@@ -78,6 +80,7 @@ export default async function CanonPage({
         region={region}
         displayName={displayName}
         handle={canon.handle}
+        rooms={canon.rooms}
         listHref={`/${canon.handle}?region=${region}&view=list`}
       />
     </div>
@@ -89,6 +92,7 @@ export default async function CanonPage({
         <div className={styles.about}>
           {canon.bio ? <p className={styles.bio}>{canon.bio}</p> : null}
           {bare ? null : <Sum entries={entries} />}
+          {own || bare ? null : <Arranged rooms={canon.rooms} />}
         </div>
         {own && !bare ? <OwnersLine /> : null}
       </div>
@@ -104,7 +108,7 @@ export default async function CanonPage({
       </Masthead>
       <main className={own ? styles.keeping : undefined}>
         {canon.own ? (
-          <Keeping handle={canon.handle} entries={canon.entries} open={canon.own.open} region={region} view={view}>
+          <Keeping handle={canon.handle} entries={canon.entries} rooms={canon.rooms} open={canon.own.open} region={region} view={view}>
             {intro}
             <DraftsToMove />
           </Keeping>
@@ -189,6 +193,14 @@ function Sum({ entries }: { entries: readonly Entry[] }) {
       </span>
     </p>
   );
+}
+
+/** Which of the five they have arranged, for whoever is about to choose a door. It stands under the name, so it does not have to say whose. */
+function Arranged({ rooms }: { rooms: Rooms | undefined }) {
+  const names = VENUES.filter(({ id }) => !isNothing(rooms?.in[id] ?? NOTHING_MOVED)).map((v) => v.name);
+  if (!names.length) return null;
+  const where = names.length === VENUES.length ? `all ${inWords(names.length)} rooms` : [names.slice(0, -1).join(", "), names.at(-1)].filter(Boolean).join(" and ");
+  return <p className={styles.arranged}>{where} {names.length > 1 ? "are the way they like them" : "is the way they like it"}.</p>;
 }
 
 const thatsAll = (pieces: number) =>

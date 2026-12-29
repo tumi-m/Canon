@@ -101,6 +101,12 @@
   color: var(--ink-soft);
   font: 400 19px/1.4 var(--serif);
 }
+/* on a line of its own, whatever there is above it */
+.arranged {
+  flex-basis: 100%;
+  color: var(--ink-soft);
+  font: 400 19px/1.4 var(--serif);
+}
 /* what red means here, said once in words with the thing itself beside them */
 .changed {
   display: block;
@@ -204,7 +210,8 @@
   .bio {
     font-size: 20px;
   }
-  .sum {
+  .sum,
+  .arranged {
     font-size: 18px;
   }
   .changed {

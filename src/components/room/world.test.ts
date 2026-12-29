@@ -1129,7 +1129,7 @@ describe("a piece with a place of its own", () => {
       for (const place of [onWall, onFloor]) {
         const now = venueWorld("den", canon, moved({}, { [urlOf(entry)]: place }));
         expect(everywhere(now, entry)).toEqual([`put-${entry}`]);
-        expect(now.loci.find((l) => l.entry === entry)).toMatchObject({ x: place.x, z: place.z, rot: place.rot, mount: place.mount, place: "where you put it", put: true, ...OUT_SIZE[place.mount] });
+        expect(now.loci.find((l) => l.entry === entry)).toMatchObject({ x: place.x, z: place.z, rot: place.rot, mount: place.mount, place: "where it was put", put: true, ...OUT_SIZE[place.mount] });
         for (let other = 0; other < 16; other++) if (other !== entry) expect(everywhere(now, other)).toEqual(everywhere(world, other));
       }
     }
@@ -1297,7 +1297,16 @@ describe("a shelf there was none of until now", () => {
     expect(venueWorld("den", canon, moved({ sofa: spot })).arrangement.furniture).toEqual({ sofa: spot });
     const full = venueWorld("den", canonOf(16), moved({ sofa: spot }));
     expect(full.arrangement).toEqual(NOTHING_MOVED);
-    expect(noRoomFor(moved({ sofa: spot }), full)).toEqual(["the sofa"]);
+    expect(noRoomFor(moved({ sofa: spot }), full, String)).toEqual(["the sofa"]);
+  });
+
+  it("is told of by what it is called: a piece by its title, and more than two of them by how many", () => {
+    const den = venueWorld("den", canonOf(16));
+    const places = (n: number) => moved({}, Object.fromEntries(Array.from({ length: n }, (_, i) => [urlOf(i), { x: 0, y: 0, z: 0, rot: 0, mount: "stand" as const }])));
+    const titleOf = (name: string) => `number ${name.split("/").pop()}`;
+    expect(noRoomFor(places(1), den, titleOf)).toEqual([`“${titleOf(urlOf(0))}”`]);
+    expect(noRoomFor(places(2), den, titleOf)).toHaveLength(2);
+    expect(noRoomFor(places(3), den, titleOf)).toEqual(["3 pieces"]);
   });
 });
 
@@ -1408,6 +1417,12 @@ describe("pointing at somewhere to put a piece", () => {
     expect(placed(den, [x, 119 + FLOOR, z - 105], [0, 1, 0])).toMatchObject({ on: "coffee-table", mount: "stand", y: G.floorY - 119 });
     const mantel = placed(den, [-895, 225 + FLOOR, 0], [0, 1, 0]);
     expect(mantel).toMatchObject({ on: "fireplace", mount: "stand", y: G.floorY - 225 });
+    // it is a line from across the room, and pointing at what is under it is pointing at it
+    for (const [y, z] of [[215, 0], [120, -40], [40, 40]] as const) {
+      const under = placed(den, [-852, y + FLOOR, z], [1, 0, 0]);
+      expect(under).toMatchObject({ on: "fireplace", mount: "stand", y: G.floorY - 225 });
+      expect(venueWorld("den", canon, moved({}, { [urlOf(2)]: under })).loci.at(-1)).toMatchObject({ entry: 2, place: "the fireplace", put: true });
+    }
     // there is not the depth on a mantel to turn it to you
     expect(Math.abs(mantel.rot)).toBeLessThan(45);
     expect(placed(den, [den.capsule.fx, den.capsule.height + FLOOR, den.capsule.fz], [0, 1, 0])).toMatchObject({ on: "capsule" });
@@ -1428,6 +1443,14 @@ describe("pointing at somewhere to put a piece", () => {
     const over = [hearth!.fx, 60, hearth!.fz] as [number, number, number];
     expect(refused(den, over, [1, 0, 0])).toBe("there is a piece there already");
     expect(placed(den, over, [1, 0, 0], eye, 0)).toMatchObject({ mount: "wall", rot: 90 });
+    // and it is the picture that is pointed at, or its frame, and not the wall behind it: nothing hangs across the front of that, over the fire or anywhere else
+    const hung = placed(den, [-600, 100, 760], [0, 0, -1]);
+    const two = venueWorld("den", canon, moved({}, { [urlOf(5)]: hung }));
+    for (let out = 0; out <= 36; out += 4) {
+      expect(refused(den, [over[0] + out, 60, over[2]], [1, 0, 0]), `${out}`).toBe("there is a piece there already");
+      expect(refused(two, [-600, 100, 760 - out], [0, 0, -1]), `${out}`).toBe("there is a piece there already");
+      expect(placed(two, [-750, 100, 760 - out], [0, 0, -1]), `${out}`).toMatchObject({ mount: "wall" });
+    }
   });
 
   it("will not, and says why", () => {

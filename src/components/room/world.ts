@@ -1834,22 +1834,26 @@ function putDown(world: World, entry: number, place: Place): Locus | null {
     width: size.width,
     height: size.height,
     mount: place.mount,
-    place: "where you put it",
+    place: on?.label ?? "where it was put",
     put: true,
     ...(on ? { on: on.key } : {}),
   };
 }
 
 /** Has something else been put where this one goes, or in front of it? */
-export const isTakenUp = (world: World, home: Locus): boolean => world.loci.some((l) => l.entry !== home.entry && level(bulk(home), bulk(l)) && overlaps(bulk(home), bulk(l)));
+export const isTakenUp = (world: World, home: Locus): boolean => world.loci.some((l) => {
+  if (l.entry === home.entry) return false;
+  const [mine, its] = [bulk(home), bulk(l)];
+  // what hangs there hangs off the wall by whatever was pointed at, and is in front of what is behind it however far that is
+  const behind = home.mount === "wall" && l.mount === "wall" && Math.abs(home.rot - l.rot) < 1 ? PROUD * 2 : 0;
+  return level(mine, its) && overlaps({ ...mine, depth: mine.depth + behind }, its);
+});
 
 /** Why a piece cannot be where it is, or null. Whether you could still get past it is asked separately. */
 function wontGo(world: World, piece: Locus): string | null {
   if (!somewhere(piece) || !Number.isFinite(piece.y)) return NOWHERE;
   const why = piece.mount === "wall" ? wontHang(world, piece) : piece.on ? wontStand(world, piece, piece.on) : wontStandOnFloor(world, piece);
-  if (why !== null) return why;
-  const mine = bulk(piece);
-  return world.loci.some((l) => l.entry !== piece.entry && level(mine, bulk(l)) && overlaps(mine, bulk(l))) ? "there is a piece there already" : null;
+  return why ?? (isTakenUp(world, piece) ? "there is a piece there already" : null);
 }
 
 /** what is under one that stands, off the floor */
@@ -1946,7 +1950,7 @@ export function placeAt(world: World, point: Point3, normal: Point3, eye: Point3
     const on = room.things.some((t) => !t.flat && high > (t.from ?? 0) && high < t.height + 20 && holds(t, point.x, point.z, 8));
     return no(on ? "there is something there already" : "nothing would stay up there");
   }
-  const aim = faces > 0.86 ? stoodAt(room, point, eye) : faces < 0.35 ? hungAt(room, point, normal) : "it would slide off that";
+  const aim = faces > 0.86 ? stoodAt(room, point, eye) : faces < 0.35 ? hungAt(room, point, normal, eye) : "it would slide off that";
   if (typeof aim === "string") return no(aim);
   const place: Place = { ...aim, x: tenth(aim.x), y: tenth(aim.y), z: tenth(aim.z), rot: tenth(aim.rot) };
   const piece = putDown(room, moving ?? -1, place)!;
@@ -1965,8 +1969,11 @@ export function placeAt(world: World, point: Point3, normal: Point3, eye: Point3
 }
 const tenth = (n: number) => Math.round(n * 10) / 10;
 
+/** Which way it is turned to face you, stood there. */
+const facing = (point: Point3, eye: Point3) => (Math.atan2(eye.x - point.x, eye.z - point.z) * 180) / Math.PI;
+
 function stoodAt(world: World, point: Point3, eye: Point3): Place | string {
-  const rot = (Math.atan2(eye.x - point.x, eye.z - point.z) * 180) / Math.PI;
+  const rot = facing(point, eye);
   const high = point.y + G.floorY;
   const thing = high > 14 ? world.things.find((t) => !t.flat && high > (t.from ?? 0) && high < t.height + 20 && holds(t, point.x, point.z, 8)) : null;
   if (thing === undefined) return "there is nothing there to stand it on";
@@ -1976,7 +1983,11 @@ function stoodAt(world: World, point: Point3, eye: Point3): Place | string {
     const z = Math.max(G.backZ + dz + 6, Math.min(G.frontZ - dz - 6, point.z));
     return { x, y: G.floorY, z, rot, mount: "stand" };
   }
-  const on = thing.key;
+  return stoodOn(thing, point, eye);
+}
+
+function stoodOn(thing: Thing, point: Point3, eye: Point3): Place | string {
+  const [on, rot, high] = [thing.key, facing(point, eye), point.y + G.floorY];
   const at = into(thing, point.x, point.z);
   // -180 to 180, from the way the thing faces
   const turned = ((((rot - thing.rot) % 360) + 540) % 360) - 180;
@@ -1998,7 +2009,7 @@ function stoodAt(world: World, point: Point3, eye: Point3): Place | string {
   return `there is no room for it on ${thing.label}`;
 }
 
-function hungAt(world: World, point: Point3, normal: Point3): Place | string {
+function hungAt(world: World, point: Point3, normal: Point3, eye: Point3): Place | string {
   for (const wall of wallsOf(world)) {
     const [cos, sin] = turnOf(wall.rot);
     const { x, z: out } = into(wall, point.x, point.z);
@@ -2011,6 +2022,9 @@ function hungAt(world: World, point: Point3, normal: Point3): Place | string {
   }
   const high = point.y + G.floorY;
   const thing = world.things.find((t) => !t.flat && high > (t.from ?? 0) && high < t.height + 20 && holds(t, point.x, point.z, 12));
+  /* From across the room a mantel is a line, and what is under it is the biggest thing on that wall: somebody pointing at
+     it with a book in their hands means the mantel. */
+  if (thing?.key === "fireplace" && thing.top) return stoodOn(thing, { ...point, y: thing.top.high - G.floorY }, eye);
   return thing ? `there is no hanging it on ${thing.label}` : "there is no wall there to hang it on";
 }
 
@@ -2088,16 +2102,17 @@ export function buildWorld(
  * What of an arrangement there turned out to be no room for, by what it is
  * called: a shelf wants the place by now, or the building is not what it was.
  * What is not in this room at all has not been put back, and is not said to be.
+ * `titleOf` has what to call a piece, by the name it goes by in an arrangement.
  */
-export function noRoomFor(asked: Arrangement, { arrangement, things }: World): string[] {
+export function noRoomFor(asked: Arrangement, { arrangement, things }: World, titleOf: (name: string) => string): string[] {
   const furniture = Object.keys(asked.furniture).flatMap((key) => {
     const thing = key in arrangement.furniture ? undefined : things.find((t) => t.key === key && !t.built);
     // told to go where it is already is not a place it was refused
     const { x, z, rot } = asked.furniture[key]!;
     return !thing || (thing.x === x && thing.z === z && thing.rot === rot) ? [] : [thing.label];
   });
-  const pieces = Object.keys(asked.pieces).filter((name) => !(sameName(name) in arrangement.pieces || name in arrangement.pieces)).length;
-  return [...furniture, ...(pieces ? [pieces === 1 ? "one piece" : `${pieces} pieces`] : [])];
+  const pieces = Object.keys(asked.pieces).filter((name) => !(sameName(name) in arrangement.pieces || name in arrangement.pieces));
+  return [...furniture, ...(pieces.length > 2 ? [`${pieces.length} pieces`] : pieces.map((name) => `“${titleOf(name)}”`))];
 }
 
 const rearranged = (home: World, moves: Named<Stood>) => moves.reduce((room, [key, to]) => withMoved(room, key, to), home);

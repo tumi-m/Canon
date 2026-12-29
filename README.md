@@ -68,7 +68,8 @@ alongside.
   round: a den with a fire in it, a castle library, a vault, a seed bank, a
   small cinema. Photographed materials and scanned furniture, lit by the
   lamps you can see. Paste a link while you are in it and the piece is in your
-  hands until you put it somewhere; the furniture can be moved about too.
+  hands until you put it somewhere; the furniture can be moved about too, and
+  on a canon with an account behind it that is how whoever comes in finds it.
 - **accounts** — sign in with Google, Apple or an email link (`/signin`),
   claim the handle your canon lives at (`/welcome`), and keep its name, line
   and region (`/account`). Switched on by the Supabase settings; see
@@ -97,7 +98,7 @@ src/lib/canon.ts         the seed canon
 src/lib/shelf.ts         a canon in the database: reading it, and every write to it
 src/lib/keeping.ts       what a shelf looks like once a change its owner made is true
 src/lib/drafts.ts        adding where there is nowhere to save: kept in this browser
-src/lib/arrange.ts       where somebody has put things in a room: kept in this browser
+src/lib/arrange.ts       where somebody has put things in a room, and what of it is kept where
 src/lib/links.ts         one address per thing, whatever was pasted
 src/lib/lookup.ts        what a link is called, asked of the link, and never of our own network
 src/lib/spine.ts         the shelf as arithmetic: thickness, cloth, where each board breaks
@@ -153,10 +154,11 @@ the data and which of the two it carries, not the callers.
   and only its. No server code filters by owner to keep anybody out.
 - **One row per thing.** `works` is shared by everyone who keeps a piece, so
   `canonicalUrl` gives a video one address however it was copied. The address is
-  all that is shared, and only somebody who can see a shelf it is on can read
-  it; it goes in through `work_for`, which gives back an id and says nothing
-  about who else has it. What a piece is called, what it is and how long it
-  takes are on `entries`, as whoever keeps it said them.
+  all that is shared, and nobody may read the list of them: one goes in through
+  `work_for`, which gives back an id. A piece carries its own copy, which the
+  database holds to the one its work has. That, what it is called, what it is and
+  how long it takes are on `entries`, the last three as whoever keeps it said
+  them, and are read by whoever can see the shelf.
 - **An address has a longest length**, 2,048 characters as it will be kept:
   Postgres will not index much more, and a link past that failed as a mystery.
 - **Looking up a link is this server fetching an address a stranger typed.**
@@ -328,10 +330,37 @@ it. It will not go where it does not fit, or where it would shut you in, or
 stand between you and a shelf, and it says which. Each shelf has room kept in
 front of it to grow. What is already on a wall is listed with the building in
 `venues.ts` (`fixed`), so that nothing is hung over it: a new picture or lamp on
-a wall goes in that list too. Fireplaces, bookcases and the set stay put. *Put it all back* undoes the lot, and can be undone.
+a wall goes in that list too. Fireplaces, bookcases and the set stay put. *Put it all back* undoes the lot, and can be undone
+until you move something else or leave; whose room it is is asked first, because
+that is everybody's.
 
-**It is kept in this browser**, for each canon and each building
-(`canon:room:<handle>:<building>`), and the room says so. Nobody else sees it.
+**What an owner moves is kept with their canon**, and is how anybody who can see
+the canon finds the room: the furniture of each building on the shelf
+(`shelves.room`), and where a piece stands on the piece (`entries.place`). The
+door a visitor comes to first is to the building that was arranged last. Only
+what was moved is sent, and laid over whatever is there by then, so two devices
+do not undo each other; of one thing moved on both, the one that is saved later
+stands. It is in the browser too until it is saved
+(`canon:waiting:<handle>:<building>`), and if it cannot be, the room says so, and
+says when it is. If there was no answer it goes on asking by itself; if the answer
+was no, it waits for *try again*, the next change, the network coming back or the
+page being opened again. Whatever is asked for a second time, by a page left open
+or by the next one, leaves alone what has been moved from somewhere else than where
+this page last knew it to be, and says that. What was arranged in a browser before there was anywhere
+else to keep it goes up once, where the canon has nothing for that building.
+Coming in moves nothing: where there is no room today for something the owner
+moved, it is back where it came from in there, and stays where it is on the canon.
+
+**What anybody else moves is kept in their own browser**, for each canon and each
+building (`canon:room:<handle>:<building>`), and the room says so. It is laid over
+the room as its owner has it, and *put it all back* is back to that. Where a draft
+stands is kept in the browser too, whoever's canon it is on, and goes with it when
+it becomes a piece, except from somebody else's canon.
+
+A room is at most 16,384 bytes and a piece's places 2,048, in the database as in
+`arrange.ts`. Everything there is to move, moved in all five buildings, is about
+a seventh of the first; a test says so if that changes.
+
 The room is built as it came and then told what has moved, so the light that
 was measured in it stays as it was: a lamp takes its light with it, but not
 what the walls made of it.
@@ -496,19 +525,25 @@ auth code of our own to get wrong.
   page at an address of one word goes in its `OURS` list**, or it is taken for a
   handle nobody has; a test fails if it is forgotten.
 
-**It takes both migrations, and neither has met a real project.** With the first
-alone anybody with the public key could read the title and the full address of
-everything on a *closed* canon, and whoever added an address first decided what
-it was called on everybody else's. `0002_titles_on_entries.sql` ends both, and
-the app cannot read or write a shelf without it.
+**It takes all four migrations, and none has met a real project.** With the
+first alone anybody with the public key could read the title and the full address
+of everything on a *closed* canon, and whoever added an address first decided
+what it was called on everybody else's. `0002_titles_on_entries.sql` ends both.
+`0003_addresses_on_entries.sql` puts the address on the piece too, so that an
+open canon is read as quickly however many closed ones keep the same things, and
+the list they share is nobody's to read. `0004_where_things_stand.sql` is where
+an arranged room is kept. The app cannot read or write a shelf without all of
+them.
 
-**Two things are left to settle before it is opened to real people**, and both
-want a third migration. An open canon is read more slowly the more closed ones
-keep the same address, because the database asks each in turn whether it may
-say: with 20,000 people keeping the same popular pieces it took a fifth of a
-second where it had taken five thousandths, and somebody could do it on purpose.
-And whoever keeps an address can still tell from Postgres's own row numbers
-that it was here before them, though not whose.
+**One thing is left to settle before it is opened to real people**, and it wants
+another migration. Postgres notes what is commonest in most columns, on what is
+closed as well, and anybody may ask for its guess at how many rows there are of
+something. So a guess says roughly how many people keep a work, and, worse, it
+can be asked letter by letter for a sealed capsule's message if the same one was
+put on several. In the same migration: `work_for` uses up a transaction number
+only when the address is new, which somebody watching the numbers on a piece of
+their own can tell; and the limits on what a room may hold are checked after it
+is written out in full, which a very large number makes very long.
 
 **Switching it on** — the parts only the project's owner can do:
 

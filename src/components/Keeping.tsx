@@ -2,9 +2,39 @@
 
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useOptimistic, useRef, useState, useTransition, type ReactNode } from "react";
-import { edit, keep, moveIn, open as openTo, remove, reorder, type Outcome } from "@/app/[handle]/actions";
-import { changeDraft, dropDrafts, newLinkSchema, type Draft } from "@/lib/drafts";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useOptimistic, useRef, useState, useTransition, type ReactNode } from "react";
+import { edit, furnishRooms, keep, moveIn, open as openTo, remove, reorder, type Outcome } from "@/app/[handle]/actions";
+import {
+  after as arranged,
+  asInRoom,
+  asking,
+  asWritten,
+  both,
+  BUILDINGS,
+  difference,
+  isDrafts,
+  isNothing,
+  less,
+  loadMoves,
+  loadWaiting,
+  NOTHING_MOVED,
+  onWaitingElsewhere,
+  pieceKey,
+  pieceNames,
+  placeGoesTo,
+  saveMoves,
+  saveWaiting,
+  stillToGo,
+  waitFor,
+  without,
+  type Building,
+  type Keeps,
+  type Moves,
+  type Place,
+  type Rooms,
+  type Waiting,
+} from "@/lib/arrange";
+import { changeDraft, dropDrafts, loadDrafts, newLinkSchema, type Draft } from "@/lib/drafts";
 import { after, anchorOf, arriving, isPending, linkFrom, moved, movedIn, placeOf, returned, sayMoved, type Changed, type Held } from "@/lib/keeping";
 import { inWords } from "@/lib/runtime";
 import type { Kept, Link } from "@/lib/shelf";
@@ -18,15 +48,22 @@ import styles from "./Keeping.module.css";
    made, and brings what that takes with it. Nobody but an owner downloads it. */
 const OwnShelf = dynamic(() => import("./OwnShelf"));
 
-type Answer<T> = { ok: true; value: T } | { ok: false; problem: string; why: "refused" | "signed out" | "lost"; now?: string | undefined };
+type Answer<T> = { ok: true; value: T } | { ok: false; problem: string; why: "refused" | "signed out" | "somebody else" | "lost"; now?: string | undefined };
 
 const DID_NOT = "that did not save.";
+/** What a slip about what was moved in the room is about, where it would have the piece it was about. */
+const ROOM = "the room";
+/** What was moved in here was not to go over what is kept. */
+const LATE = "your room is how it is kept with your canon, and not how this browser had it: it had been arranged there already.";
+const ELSEWHERE = "some of what you moved in this browser had not got to your canon, and has been moved from somewhere else. that is how it is now.";
+/** How soon what never got there is asked for again by itself, and the longest that comes to when it goes on not getting there, in ms. */
+const AGAIN = { first: 5_000, most: 300_000 } as const;
 
 /** An answer whatever happens, including nothing: the network can be gone, and so can the server. */
 async function answer<T>(asking: Promise<Outcome<T>>): Promise<Answer<T>> {
   try {
     const said = await asking;
-    return said.ok ? said : { ok: false, problem: said.problem, why: said.signedOut ? "signed out" : "refused", now: said.now };
+    return said.ok ? said : { ok: false, problem: said.problem, why: said.signedOut ? "signed out" : said.somebodyElse ? "somebody else" : "refused", now: said.now };
   } catch {
     const offline = typeof navigator !== "undefined" && !navigator.onLine;
     return { ok: false, problem: offline ? "you seem to be offline." : DID_NOT, why: "lost" };
@@ -48,6 +85,7 @@ const called = (e: Kept, name: string): Held => ({ ...e, anchor: e.work.id, work
 export default function Keeping({
   handle,
   entries: kept,
+  rooms: furnished,
   open: everyone,
   region,
   view,
@@ -55,6 +93,8 @@ export default function Keeping({
 }: {
   handle: string;
   entries: readonly Kept[];
+  /** how they have the rooms of it, as far as the database knows */
+  rooms: Rooms | undefined;
   open: boolean;
   region: string;
   view: "wall" | "list";
@@ -119,7 +159,8 @@ export default function Keeping({
       words: `${what} ${no.problem}`.trim(),
       ...(act ? { act } : {}),
       ...(about ? { about } : {}),
-      signIn: no.why === "signed out" ? `/signin?next=/${handle}` : undefined,
+      // somebody who is signed in is sent on from the one, and can only sign out at the other
+      door: no.why === "signed out" ? { to: `/signin?next=/${handle}`, label: "sign in" } : no.why === "somebody else" ? { to: "/account", label: "sign out" } : undefined,
     });
   const begin = (from: Begun = {}) => setForm({ ...from, key: next() });
 
@@ -143,12 +184,19 @@ export default function Keeping({
   const setAside = (id: string, asked: Link, no: Extract<Answer<unknown>, { ok: false }>) => {
     const link = { ...asked, ...wished.current.get(id) };
     wished.current.delete(id);
+    // where it was put in the room goes with it, and is not left for whatever else may have its address
+    const name = nameOf(id);
     giveUp(id);
     if (no.why === "refused") {
+      passOn(name, null);
       trouble(`“${link.title}” was not added.`, no, { label: "open it again", run: () => begin({ link, problem: no.problem }) });
       // it may know something about the shelf that this page does not
       router.refresh();
-    } else if (keepDraft(handle, link)) {
+      return;
+    }
+    const kept = keepDraft(handle, link);
+    if (kept) {
+      passOn(name, kept.work.id);
       const because = no.problem === DID_NOT ? "" : `${no.problem} `;
       trouble(`“${link.title}” did not save.`, { ...no, problem: `${because}it is on this device until it can.` });
     } else begin({ link, problem: no.problem });
@@ -173,7 +221,7 @@ export default function Keeping({
 
   /** Ask for a piece to be put on, and remember that it has been: its order can be asked for before there is an id to ask by. */
   const put = (id: string, link: Link) => {
-    const asked = answer(keep(link));
+    const asked = answer(keep(handle, link));
     coming.current.set(id, asked.then((said) => (said.ok ? said.value.id : null)));
     return asked;
   };
@@ -192,6 +240,230 @@ export default function Keeping({
     );
     return reorder(ids.filter((id) => id !== null));
   };
+
+  /* ---------- the room ----------
+     What is moved in there is written down in this browser first, and stays
+     there until it is with the canon. So it is shown at once, it can be sent
+     again if it is lost, and what cannot be sent, a draft's place, is with
+     the draft. */
+  const [rooms, showRooms] = useOptimistic(
+    furnished,
+    (was: Rooms | undefined, { building, moves }: { building: Building; moves: Moves }): Rooms => ({
+      ...was,
+      in: { ...was?.in, [building]: arranged(was?.in[building] ?? NOTHING_MOVED, moves) },
+    }),
+  );
+  /** what this browser would not write down, by building: until it is with the canon there is only this */
+  const unwritten = useRef(new Map<Building, Waiting>());
+  const waitingIn = (building: Building): Waiting => unwritten.current.get(building) ?? loadWaiting(handle, building);
+  const wait = (building: Building, waiting: Waiting) => {
+    if (saveWaiting(handle, building, waiting)) unwritten.current.delete(building);
+    else unwritten.current.set(building, waiting);
+  };
+  /** what the room is built with: the shelf, and then the drafts there are, less any that is on its way to the shelf. once that is there, it is no draft */
+  const inRoom = (): readonly Held[] => {
+    const drafts = loadDrafts(handle);
+    const on: readonly Held[] = now.current.entries;
+    return [
+      ...on.map((e) => (e.draft && !drafts.some((d) => d.work.id === e.draft) ? { ...e, draft: undefined } : e)),
+      ...drafts.filter((d) => !on.some((e) => e.draft === d.work.id)).map((d) => ({ ...d, id: d.work.id })),
+    ];
+  };
+  /** what something on the shelf is called in the room, by its id */
+  const nameOf = (id: string) => {
+    const { entries } = now.current;
+    return pieceNames(entries.map((e) => e.work.url))[entries.findIndex((e) => e.id === id)] ?? "";
+  };
+  /** Where a piece was put goes to it under the name it has from now on, or to nobody. */
+  const passOn = (from: string, to: string | null) => {
+    for (const building of BUILDINGS) {
+      const all = waitingIn(building);
+      if (Object.hasOwn(all.pieces, from)) wait(building, placeGoesTo(all, from, to));
+    }
+  };
+
+  const sending = useRef(false);
+  /** what was waited for, and never got to the shelf */
+  const lost = useRef(new Set<string>());
+  /** how many times something has been moved */
+  const times = useRef(0);
+  /** why it is not with the canon, once they have been told that it is not, and how many times something had been moved by then: tried again by itself, it says nothing it has said */
+  const told = useRef<{ why: string; at: number } | null>(null);
+  const again = useRef({ timer: 0, after: 0 });
+  /**
+   * Ask for everything that is waiting, in one go and one go at a time: what
+   * is moved meanwhile goes in the next. Only what has been moved is sent.
+   */
+  const send = () => {
+    if (sending.current) return;
+    window.clearTimeout(again.current.timer);
+    const on = new Map(now.current.entries.flatMap((e) => (lost.current.has(e.id) ? [] : [[pieceKey(e.work.url), e.id]])));
+    // there is no room without anything on the shelf, and nothing to keep it with
+    if (!on.size) return;
+    const began = times.current;
+    const lots = BUILDINGS.flatMap((building) => {
+      const all = waitingIn(building);
+      const { furniture, pieces, since, first } = all;
+      // a draft is not on the shelf, and one that has been taken off it is not either
+      const moves: Moves = { furniture, pieces: Object.fromEntries(Object.entries(pieces).filter(([name]) => on.has(name))) };
+      return isNothing(moves) ? [] : [{ building, moves, since, first, ...asking(all, moves) }];
+    });
+    if (!lots.length) return;
+    sending.current = true;
+    start(async () => {
+      for (const { building, moves, asked } of lots) {
+        showRooms({ building, moves });
+        wait(building, { ...waitingIn(building), asked });
+      }
+      // one that is still being saved has no name the server knows yet. if it never gets there it is a draft, and its place stays here with it
+      const ids = new Map<string, string>();
+      for (const name of lots.flatMap(({ moves }) => Object.keys(moves.pieces))) {
+        const id = on.get(name)!;
+        const known = isPending({ id }) ? await coming.current.get(id) : id;
+        if (known) ids.set(name, known);
+        else lost.current.add(id);
+      }
+      const sent = lots
+        .map(({ moves, ...lot }) => ({ ...lot, moves: { ...moves, pieces: Object.fromEntries(Object.entries(moves.pieces).filter(([name]) => ids.has(name))) } }))
+        .filter(({ moves }) => !isNothing(moves));
+      if (!sent.length) {
+        sending.current = false;
+        return now.current.send();
+      }
+      const last = sent.reduce((a, b) => ((b.since ?? 0) > (a.since ?? 0) ? b : a));
+      const byEntry = ({ furniture, pieces }: Moves): Moves => ({ furniture, pieces: Object.fromEntries(Object.entries(pieces).flatMap(([name, place]) => (ids.has(name) ? [[ids.get(name)!, place]] : []))) });
+      const said = await answer(
+        furnishRooms(handle, {
+          in: Object.fromEntries(
+            sent.map(({ building, moves, first, over, asked }) => [
+              building,
+              { ...byEntry(moves), ...(first ? { first } : {}), ...(isNothing(over) ? {} : { over: byEntry(over), asked: asked.map(byEntry) }) },
+            ]),
+          ),
+          ...(last.since ? { last: last.building } : {}),
+        }),
+      );
+      sending.current = false;
+      if (!said.ok) {
+        // moved again since: that is asked for along with this, and there is one answer to them both
+        if (times.current !== began) return now.current.send();
+        if (said.why === "lost") {
+          again.current.after = Math.min(AGAIN.most, again.current.after * 2 || AGAIN.first);
+          again.current.timer = window.setTimeout(() => now.current.send(), again.current.after);
+        }
+        if (told.current?.why === said.problem && told.current.at === began) return;
+        told.current = { why: said.problem, at: began };
+        forgive(ROOM);
+        const where = unwritten.current.size
+          ? "what you moved in the room is not with your canon yet, and this browser will not keep it: it is like that until you leave."
+          : "what you moved in the room is in this browser, and not with your canon yet.";
+        return trouble(where, { ...said, problem: said.problem === DID_NOT ? "" : said.problem }, { label: "try again", run: () => ((told.current = { why: "", at: began }), now.current.send()) }, ROOM);
+      }
+      for (const { building, moves } of sent) wait(building, without(waitingIn(building), moves, said.value.includes(building)));
+      const late = sent.filter((lot) => said.value.includes(lot.building));
+      const words = late.length
+        ? late.every((lot) => lot.first)
+          ? LATE
+          : ELSEWHERE
+        : sent.some((lot) => lot.first)
+          ? "how you had your room in this browser is kept with your canon now. it is like that for whoever comes in."
+          : told.current
+            ? "what you moved in the room is with your canon now."
+            : null;
+      again.current.after = 0;
+      told.current = null;
+      forgive(ROOM);
+      if (words) tell(words, { about: ROOM });
+      now.current.send();
+    });
+  };
+
+  const hearers = useRef(new Set<() => void>());
+  /** goes up when another tab has moved something */
+  const [heard, hear] = useState(0);
+  // before anything else can happen: left for a moment, it was told once they had moved the next thing, and took that for somebody else's doing
+  useLayoutEffect(() => hearers.current.forEach((tell) => tell()), [rooms, heard]);
+  /** The same one for as long as the page is open: what it says is always as of now. */
+  const [room] = useState((): Keeps => {
+    const kept = (building: Building) => now.current.rooms?.in[building] ?? NOTHING_MOVED;
+    const load = (building: Building) => asInRoom(arranged(kept(building), now.current.waitingIn(building)), now.current.inRoom());
+    return {
+      bare: () => NOTHING_MOVED,
+      load,
+      save: (building, to, was) => {
+        const list = now.current.inRoom();
+        now.current.wait(building, waitFor(now.current.waitingIn(building), difference(asWritten(was, list), asWritten(to, list)), kept(building), Date.now()));
+        times.current += 1;
+        now.current.send();
+        // if it does not get there, that is said when it is known
+        return true;
+      },
+      onElsewhere: (building, tell) => {
+        const hearing = () => tell(load(building));
+        hearers.current.add(hearing);
+        return () => void hearers.current.delete(hearing);
+      },
+    };
+  });
+
+  /* Back at a page there was something waiting for. What has been moved from somewhere else since is not where it was when
+     it was moved in here, and stays where it is. And what is here from before it could be kept anywhere else, or from
+     somebody who was not signed in, goes to the canon if there is nothing kept there for that building; if there is, that is
+     how the room is, and only where a draft was put is any use. */
+  const comeBack = () => {
+    let [elsewhere, late] = [false, false];
+    for (const building of BUILDINGS) {
+      const known = now.current.rooms?.in[building];
+      const [kept, all, here] = [known ?? NOTHING_MOVED, waitingIn(building), asWritten(loadMoves(handle, building), inRoom())];
+      const on = new Set(now.current.entries.map((e) => pieceKey(e.work.url)));
+      const forCanon = ({ furniture, pieces }: Moves): Moves => ({ furniture, pieces: Object.fromEntries(Object.entries(pieces).filter(([name]) => on.has(name))) });
+      let left = stillToGo(all, kept);
+      // a draft that has been thrown away has no place to go to
+      for (const name of Object.keys(left.pieces)) if (isDrafts(name) && !inRoom().some((e) => e.work.id === name)) left = placeGoesTo(left, name, null);
+      elsewhere ||= !isNothing(forCanon(difference(arranged(kept, left), arranged(kept, all))));
+      if (!isNothing(here)) {
+        const drafts: Moves = { furniture: {}, pieces: Object.fromEntries(Object.entries(here.pieces).filter(([name]) => isDrafts(name))) };
+        const taken = known || !isNothing(forCanon(left));
+        left = taken ? { ...left, ...both(left, drafts) } : { ...both(left, here), first: true };
+        late ||= taken && !isNothing(difference(kept, arranged(kept, forCanon(here))));
+        saveMoves(handle, building, NOTHING_MOVED);
+      }
+      if (left !== all) wait(building, left);
+    }
+    if (elsewhere) tell(ELSEWHERE);
+    else if (late) tell(LATE);
+  };
+  const comingBack = useRef(comeBack);
+  comingBack.current = comeBack;
+
+  useEffect(() => {
+    comingBack.current();
+    const online = () => now.current.send();
+    window.addEventListener("online", online);
+    const stop = BUILDINGS.map((building) =>
+      onWaitingElsewhere(handle, building, (left, had) => {
+        // what is not waiting any more is with the canon, and this page is from before it was
+        const gone = less(had, left);
+        if (!isNothing(gone))
+          start(() => {
+            showRooms({ building, moves: gone });
+            router.refresh();
+          });
+        hear((n) => n + 1);
+      }),
+    );
+    const { current: tries } = again;
+    return () => {
+      window.clearTimeout(tries.timer);
+      window.removeEventListener("online", online);
+      stop.forEach((leave) => leave());
+    };
+  }, [handle, router, showRooms]);
+
+  /* What is on the shelf is what there is to keep anything with, and what is moved is kept with. A piece that was being
+     taken off when it was time to ask again, and then was not, was not asked about again until something else was moved. */
+  const shelved = entries.map((e) => e.id).join();
+  useEffect(() => now.current.send(), [shelved]);
 
   /** Did it never get there? Then that has been said, and what there is of it is on this device. */
   const isLost = async (id: string) => isPending({ id }) && (await coming.current.get(id)) === null;
@@ -212,7 +484,13 @@ export default function Keeping({
 
   const takeOff = (entry: Kept) => {
     const work = entry.work.id;
-    tell(`“${entry.work.title}” is off the shelf.`, { act: { label: "put it back", run: () => now.current.putBack(entry, entries) } });
+    const name = pieceKey(entry.work.url);
+    // its place goes with it, and is needed if it is put back
+    const stood = BUILDINGS.flatMap((building) => {
+      const place = room.load(building).pieces[name];
+      return place ? [[building, place] as const] : [];
+    });
+    tell(`“${entry.work.title}” is off the shelf.`, { act: { label: "put it back", run: () => now.current.putBack(entry, entries, stood) } });
     start(async () => {
       show({ do: "take off", work });
       const said = await answer(remove(entry.id));
@@ -220,8 +498,8 @@ export default function Keeping({
     });
   };
 
-  /** `then` is the shelf as it was when it came off */
-  const putBack = (entry: Kept, then: readonly Kept[]) => {
+  /** `then` is the shelf as it was when it came off, and `stood` where it was in the rooms */
+  const putBack = (entry: Kept, then: readonly Kept[], stood: readonly (readonly [Building, Place])[]) => {
     const work = entry.work.id;
     const link = newLinkSchema.parse(linkFrom(entry));
     const works = returned(entries, entry, then);
@@ -229,6 +507,10 @@ export default function Keeping({
     const { id } = arriving(link, next());
     setNews([]);
     setLanding({ work, arrives: true });
+    for (const [building, place] of stood) {
+      const all = waitingIn(building);
+      wait(building, { ...all, ...both(all, { furniture: {}, pieces: { [pieceKey(entry.work.url)]: place } }) });
+    }
     start(async () => {
       show({ do: "add", entry: { ...entry, id } });
       show({ do: "order", works });
@@ -324,7 +606,7 @@ export default function Keeping({
   const letIn = (to: boolean) =>
     start(async () => {
       showOpen(to);
-      const said = await answer(openTo(to));
+      const said = await answer(openTo(handle, to));
       if (!said.ok)
         trouble(to ? "it is still closed." : "it is still open to anyone with the link.", said, { label: "try again", run: () => letIn(to) });
     });
@@ -343,7 +625,7 @@ export default function Keeping({
       const all = arrive(links).map((entry, i): Held => ({ ...entry, draft: ready[i]!.draft.work.id }));
       start(async () => {
         for (const entry of all) show({ do: "add", entry });
-        const asked = answer(moveIn(links)).then((said) => {
+        const asked = answer(moveIn(handle, links)).then((said) => {
           const came = said.ok ? said.value : [];
           return { said, there: new Map(came.map(({ index, kept }) => [index, kept])), ...movedIn(links, came) };
         });
@@ -363,8 +645,11 @@ export default function Keeping({
           for (const [i, words] of stays) if (ready[i]) problems.set(ready[i].draft.work.id, words);
           // each from under the handle it was added on, and only what is really on the shelf
           dropDrafts(made.flatMap((i) => ready[i]?.draft ?? []));
+          for (const i of made) if (ready[i]?.draft.on === handle) passOn(ready[i].draft.work.id, pieceKey(ready[i].link.url));
           const words = sayMoved(made.length, drafts.length);
           if (words) tell(words);
+          // and where any of them stood in the room, now that there is somewhere to keep it
+          now.current.send();
         } else {
           /* The page stays as it is: asked for again, it would come back as a stranger's if they have been signed
              out, or not at all if there is no network. If some made it before it stopped, moving them in again
@@ -375,13 +660,13 @@ export default function Keeping({
       });
     });
 
-  const value: Keep = { handle, entries, open, letIn, begin, add, say, move, takeOff, bringIn, stepIn, news: news.at(-1), refused, forgive };
+  const value: Keep = { handle, entries, open, letIn, begin, add, say, move, takeOff, bringIn, room, stepIn, news: news.at(-1), refused, forgive };
 
   /* A slip is pressed seconds after it was made, and what it does is done to the
      shelf as it is by then. Done to the one it was made with, "put it back" and
      "try again" undid whatever had been moved in between. */
-  const now = useRef({ entries, move, takeOff, putBack });
-  now.current = { entries, move, takeOff, putBack };
+  const now = useRef({ entries, rooms, move, takeOff, putBack, send, wait, waitingIn, inRoom });
+  now.current = { entries, rooms, move, takeOff, putBack, send, wait, waitingIn, inRoom };
 
   // it looks done before it is, so somebody leaving in between is asked to wait
   useEffect(() => {

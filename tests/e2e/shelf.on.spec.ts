@@ -124,14 +124,16 @@ async function holdBack(page: Page) {
   return settle;
 }
 
-/** The same, with something different to become of each, in the order they are asked for. After those, they are saved. */
-async function inTurn(page: Page, ...fates: ("save it" | "lose it")[]) {
+/** The same, with something different to become of each, in the order they are asked for. After those, they are saved. One that is saved unheard gets there, and the answer does not get back. */
+async function inTurn(page: Page, ...fates: ("save it" | "lose it" | "save it unheard")[]) {
   let settle = () => {};
   const settled = new Promise<void>((resolve) => (settle = resolve));
   await page.route("**/*", async (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     await settled;
-    return fates.shift() === "lose it" ? route.abort("connectionfailed") : route.fallback();
+    const fate = fates.shift() ?? "save it";
+    if (fate === "save it unheard") await route.fetch();
+    return fate === "save it" ? route.fallback() : route.abort("connectionfailed");
   });
   return settle;
 }
@@ -1500,6 +1502,652 @@ test.describe("somebody's own canon", () => {
     await expect(problem(page).getByRole("link", { name: /sign in/ })).toHaveAttribute("href", `/signin?next=/${me.handle}`);
     await page.reload();
     await expect(shelf(page, /on this device/).getByRole("link", { name: "just in time" })).toBeVisible();
+  });
+});
+
+/* ---------- how they have the room ---------- */
+
+type Stands = { x: number; y?: number; z: number; rot: number; mount?: string };
+type There = { furniture: Record<string, Stands | null>; pieces: Record<string, Stands | null>; since?: number; over?: Omit<There, "since" | "over"> };
+const linkTo = (title: string) => `https://example.invalid/${title.replaceAll(" ", "-")}`;
+/** What is in this browser of one building: what was moved by somebody who has nowhere else to keep it, or what an owner has still to send. */
+const inBrowser = (page: Page, handle: string, building = "den", of: "room" | "waiting" = "room") =>
+  page.evaluate((key) => JSON.parse(window.localStorage.getItem(key) ?? "null") as There | null, `canon:${of}:${handle}:${building}`);
+const waitingIn = (page: Page, handle: string, building = "den") => inBrowser(page, handle, building, "waiting");
+const putInBrowser = (page: Page, handle: string, building: string, there: There, of: "room" | "waiting" = "room") =>
+  page.evaluate(([key, kept]) => window.localStorage.setItem(key!, kept!), [`canon:${of}:${handle}:${building}`, JSON.stringify(there)]);
+const sessionOf = ({ cookie }: Somebody) => JSON.parse(Buffer.from(cookie.value.replace(/^base64-/, ""), "base64url").toString()) as { access_token: string; user: { id: string } };
+/** Moved by them from somewhere else: another device, that this page has heard nothing from. */
+async function elsewhere(me: Somebody, { room, place }: { room?: object; place?: readonly [title: string, at: object] }) {
+  const { access_token, user } = sessionOf(me);
+  for (const [where, to] of [
+    ...(room ? [[`shelves?owner_id=eq.${user.id}`, { room: { ...room, times: 1 } }] as const] : []),
+    ...(place ? [[`entries?address=eq.${encodeURIComponent(linkTo(place[0]))}`, { place: { ...place[1], times: 1 } }] as const] : []),
+  ]) {
+    const said = await fetch(`${STACK}/rest/v1/${where}`, {
+      method: "PATCH",
+      headers: { apikey: "e2e-anon-key", authorization: `Bearer ${access_token}`, "content-type": "application/json", prefer: "return=representation" },
+      body: JSON.stringify(to),
+    });
+    expect(await said.json()).toHaveLength(1);
+  }
+}
+/** and what is with the canon, asked of the database by the person whose it is */
+async function withCanon(me: Somebody, building = "den") {
+  const session = sessionOf(me);
+  const said = await fetch(`${STACK}/rest/v1/shelves?owner_id=eq.${session.user.id}&select=room,entries(place,address)`, {
+    headers: { apikey: "e2e-anon-key", authorization: `Bearer ${session.access_token}` },
+  });
+  const [row] = (await said.json()) as { room: Record<string, unknown>; entries: { place: Record<string, Stands>; address: string }[] }[];
+  return {
+    last: row?.room.last,
+    furniture: row?.room[building] as Record<string, Stands> | undefined,
+    pieces: Object.fromEntries((row?.entries ?? []).flatMap((e) => (e.place[building] ? [[e.address, e.place[building]]] : []))),
+  };
+}
+const armful = (page: Page) => page.getByRole("group", { name: "what is in your arms" });
+const caption = (page: Page) => page.locator("[class*=aimLabel]");
+const heardInRoom = (page: Page, words: RegExp | string) => expect(page.locator("[data-canon-room]").getByText(words).first()).toBeVisible({ timeout: 30_000 });
+const walkOver = async (page: Page, to: string) => {
+  await page.getByRole("combobox", { name: "walk to" }).selectOption(to, { timeout: 30_000 });
+  // the arrows go up and down a list for as long as the keyboard is on it
+  await page.locator("[data-canon-room]").focus();
+  // anything pressed on the way there is about whatever they are passing
+  await page.waitForTimeout(1500);
+};
+/** Pick up what is in front of them, and as many notches round with it as that. By the keyboard, and it stays where it is but for that. */
+async function turnIt(page: Page, what: string, notches: number) {
+  await expect(caption(page).filter({ hasText: what })).toContainText("pick it up", { timeout: 30_000 });
+  await page.keyboard.press("e");
+  await expect(armful(page)).toBeVisible();
+  for (let i = 0; i < notches; i++) await page.keyboard.press("]");
+  await expect(caption(page)).toContainText("put it down", { timeout: 30_000 });
+  await page.keyboard.press("e");
+  await expect(armful(page)).toHaveCount(0);
+}
+/** Walk there, and look down a little at a time until what is in front of them says so. */
+const lookDown = (page: Page, from: string, says: RegExp) =>
+  expect(async () => {
+    await walkOver(page, from);
+    for (let i = 0; i < 12; i++) {
+      await page.evaluate(async () => {
+        for (let i = 0; i < 4; i++) await new Promise((next) => requestAnimationFrame(next));
+      });
+      if ((await caption(page).allTextContents()).some((words) => says.test(words))) return;
+      await page.keyboard.press("ArrowDown", { delay: 60 });
+    }
+    throw new Error(`nothing by ${from} says ${says}`);
+  }).toPass({ timeout: 90_000 });
+const about = (a: Stands, b: Stands) => Math.hypot(a.x - b.x, a.z - b.z);
+/** which way something faces, one notch on from that */
+const aNotchOn = ({ rot }: Stands) => (rot - 15 + 360) % 360;
+
+test.describe("somebody's own room", () => {
+  let me: Somebody;
+  test.beforeEach(async ({ context, page, baseURL }) => {
+    me = somebody();
+    await signIn(context, me, baseURL);
+    await visit(page, `/${me.handle}`);
+  });
+
+  test("is as they left it, for whoever comes in, and nobody else moves anything in it but for themselves", async ({ page, browser, baseURL }) => {
+    const chosen = linkTo("one of mine");
+    await putOn(page, "one of mine");
+    await page.reload();
+    await page.getByRole("button", { name: "open it to anyone with the link" }).click();
+    await saved(page);
+    await unpainted(page);
+    await visit(page, `/${me.handle}`);
+    await goIn(page);
+
+    await walkOver(page, "the capsule");
+    await page.keyboard.press("r");
+    await turnIt(page, "the capsule", 2);
+    // and who else that is for
+    await heardInRoom(page, "what you move is kept with your canon. anyone with the link finds the den like this.");
+    // and the piece, which is the only one that changed them, and so over the fire
+    await walkOver(page, "the fireplace");
+    await expect(caption(page)).toContainText("one of mine", { timeout: 30_000 });
+    await page.keyboard.press("e");
+    await expect(armful(page)).toBeVisible();
+    await lookDown(page, "the fireplace", /stand it here/);
+    await page.keyboard.press("e");
+    await expect(armful(page)).toHaveCount(0);
+    await expect.poll(async () => Object.keys((await withCanon(me)).pieces), { timeout: 30_000 }).toEqual([chosen]);
+    const theirs = await withCanon(me);
+    expect(theirs.last).toBe("den");
+    const stood = theirs.furniture!.capsule!;
+    // nothing is left waiting in here
+    await expect.poll(() => waitingIn(page, me.handle)).toBeNull();
+
+    const another = await browser.newContext({ baseURL: baseURL!, viewport: page.viewportSize()! });
+    const passer = await another.newPage();
+    await unpainted(passer);
+    await passer.goto(`/${me.handle}`);
+    await expect(passer.getByText("the den is the way they like it.")).toBeVisible();
+    await goIn(passer);
+    await heardInRoom(passer, `it is how the one called ${me.handle} has it.`);
+    // the piece is not over the fire, where it would hang, and is down there where they stood it
+    await passer.keyboard.press("r");
+    await walkOver(passer, "the fireplace");
+    await expect(caption(passer).filter({ hasText: "one of mine" })).toHaveCount(0);
+    await lookDown(passer, "the fireplace", /one of mine/);
+    const back = passer.getByRole("button", { name: "put it all back" });
+    await expect(back).toBeDisabled();
+    // one more notch, from as it stands: so that is where it stood, and which way it was turned
+    await walkOver(passer, "the capsule");
+    await turnIt(passer, "the capsule", 1);
+    await heardInRoom(passer, "it is kept in this browser. only you see it there.");
+    const mine = await inBrowser(passer, me.handle);
+    expect(mine?.pieces).toEqual({});
+    expect(mine?.furniture.capsule?.rot).toBe(aNotchOn(stood));
+    expect(about(mine!.furniture.capsule!, stood)).toBeLessThan(60);
+
+    await back.click();
+    await heardInRoom(passer, `it is how the one called ${me.handle} has it.`);
+    expect(await inBrowser(passer, me.handle)).toBeNull();
+    await expect(back).toHaveCount(0);
+    await walkOver(passer, "the fireplace");
+    await expect(caption(passer).filter({ hasText: "one of mine" })).toHaveCount(0);
+    await lookDown(passer, "the fireplace", /one of mine/);
+    // as the owner has it, and not as it comes
+    await walkOver(passer, "the capsule");
+    await turnIt(passer, "the capsule", 1);
+    expect((await inBrowser(passer, me.handle))?.furniture.capsule?.rot).toBe(aNotchOn(stood));
+    expect(await withCanon(me)).toEqual(theirs);
+    // the next time, it is not taken for how the owner has it
+    await passer.reload();
+    await goIn(passer);
+    await heardInRoom(passer, `some of it is where you moved it, and only you see that. the rest is how the one called ${me.handle} has it.`);
+    await another.close();
+
+    // and for the person whose it is, all of it back is how it came: for everybody, so not at one press, or at two
+    const [all, no] = [page.getByRole("button", { name: "put it all back" }), page.getByRole("button", { name: "leave it as it is" })];
+    await all.dblclick();
+    await expect(all).toBeVisible();
+    expect(await withCanon(me)).toEqual(theirs);
+    const was = (await all.boundingBox())!;
+    await all.click();
+    // whichever end of it was pressed
+    const is = (await no.boundingBox())!;
+    expect([is.x <= was.x, is.x + is.width >= was.x + was.width]).toEqual([true, true]);
+    await expect(page.getByRole("status").filter({ hasText: "for everybody?" })).toBeVisible();
+    await page.getByRole("button", { name: "yes, for everybody" }).click();
+    // and for how long that can be undone
+    await heardInRoom(page, "everything is back where it came from. “how you had it” undoes that, until you move something or leave.");
+    await expect.poll(() => withCanon(me), { timeout: 30_000 }).toEqual({ last: "den", furniture: {}, pieces: {} });
+    await page.getByRole("button", { name: "how you had it" }).click();
+    await expect.poll(() => withCanon(me), { timeout: 30_000 }).toEqual(theirs);
+  });
+
+  test("tells them in there when something does not save, and again when it has gone up by itself", async ({ page }) => {
+    await putOn(page, "one of mine");
+    await unpainted(page);
+    await visit(page, `/${me.handle}`);
+    await goIn(page);
+    const settle = await inTurn(page, "lose it", "lose it", "lose it");
+    await walkOver(page, "the capsule");
+    await page.keyboard.press("r");
+    await turnIt(page, "the capsule", 1);
+    // something else, before there is an answer about the first
+    await walkOver(page, "the fireplace");
+    await expect(caption(page)).toContainText("one of mine", { timeout: 30_000 });
+    await page.keyboard.press("e");
+    await lookDown(page, "the fireplace", /stand it here/);
+    await page.keyboard.press("e");
+    await expect(armful(page)).toHaveCount(0);
+    settle();
+    await heardInRoom(page, "what you moved in the room is in this browser, and not with your canon yet.");
+    const waiting = (await waitingIn(page, me.handle))!;
+    expect(Object.keys(waiting.furniture)).toEqual(["capsule"]);
+    expect(Object.keys(waiting.pieces)).toEqual([linkTo("one of mine")]);
+    expect((await withCanon(me)).furniture).toBeUndefined();
+
+    // it is asked for again without anybody pressing anything, and says nothing of being lost again
+    const said = page.locator("[data-canon-room] p[class*=said]");
+    await expect(said).toHaveCount(0, { timeout: 10_000 });
+    const back = said.filter({ hasText: "what you moved in the room is with your canon now." });
+    await expect(back.or(said.filter({ hasText: "not with your canon yet" }))).toBeVisible({ timeout: 40_000 });
+    await expect(back).toBeVisible();
+    await expect.poll(() => withCanon(me), { timeout: 30_000 }).toEqual({ last: "den", furniture: waiting.furniture, pieces: waiting.pieces });
+    await expect.poll(() => waitingIn(page, me.handle)).toBeNull();
+    // and out of the room there is nothing left of it that is wrong
+    await page.getByRole("button", { name: "let yourself out" }).click();
+    await expect(page.getByText("what you moved in the room is with your canon now.")).toBeVisible();
+    await expect(problem(page)).toHaveCount(0);
+  });
+
+  test("goes up once from the browser it was in before, and is the door somebody comes to", async ({ page, browser, baseURL }) => {
+    await putOn(page, "one of mine", "two of mine");
+    const [one, two] = [linkTo("one of mine"), linkTo("two of mine")];
+    const place = { x: 10, y: 290, z: -20, rot: 5, mount: "stand" };
+    const sofa = { x: 100.5, z: -40, rot: 270 };
+    // as it was written before there was anywhere else to keep it, with the place of something that is only a draft
+    await keepHere(page, me.handle, [draft("on this device", 2)]);
+    const drafted = `https://example.invalid/on this device`.replaceAll(" ", "%20");
+    await putInBrowser(page, me.handle, "cinema", { furniture: { bench: sofa }, pieces: { [one]: place, [drafted]: { ...place, x: 200 } } });
+    await page.reload();
+    await expect(page.getByText("how you had your room in this browser is kept with your canon now.")).toBeVisible();
+    await expect.poll(() => withCanon(me, "cinema")).toEqual({ last: "cinema", furniture: { bench: sofa }, pieces: { [one]: place } });
+    expect((await waitingIn(page, me.handle, "cinema"))?.pieces).toEqual({ "draft-on this device": { ...place, x: 200 } });
+    expect(await inBrowser(page, me.handle, "cinema")).toBeNull();
+
+    // a draft's place goes with it onto the shelf
+    await page.getByRole("button", { name: "move it in" }).click();
+    await saved(page);
+    await expect.poll(async () => (await withCanon(me, "cinema")).pieces, { timeout: 30_000 }).toEqual({ [one]: place, [drafted]: { ...place, x: 200 } });
+    await expect.poll(() => waitingIn(page, me.handle, "cinema")).toBeNull();
+
+    // taken off, and put back, it is where it stood
+    await page.goto(`/${me.handle}?view=list`);
+    await piece(page, "one of mine").getByRole("button", { name: /take .*off/ }).click();
+    await saved(page);
+    expect(Object.keys((await withCanon(me, "cinema")).pieces)).toEqual([drafted]);
+    await page.getByRole("button", { name: "put it back" }).click();
+    await expect.poll(async () => (await withCanon(me, "cinema")).pieces[one], { timeout: 30_000 }).toEqual(place);
+
+    // what another browser has from before does not go over it
+    const older = await browser.newContext({ baseURL: baseURL! });
+    await signIn(older, me, baseURL);
+    const other = await older.newPage();
+    // there before the page is, which looks for it once
+    await other.addInitScript(([key, kept]) => window.localStorage.setItem(key!, kept!), [`canon:room:${me.handle}:cinema`, JSON.stringify({ furniture: { bench: { ...sofa, x: -300 } }, pieces: { [two]: place } })]);
+    await visit(other, `/${me.handle}`);
+    await expect(other.getByText("your room is how it is kept with your canon, and not how this browser had it")).toBeVisible();
+    await expect.poll(() => inBrowser(other, me.handle, "cinema")).toBeNull();
+    expect(await waitingIn(other, me.handle, "cinema")).toBeNull();
+    expect((await withCanon(me, "cinema")).furniture).toEqual({ bench: sofa });
+    expect((await withCanon(me, "cinema")).pieces[two]).toBeUndefined();
+    await older.close();
+
+    // nobody else is sent any of it, by the page or by what the page asks for, until it is open
+    const passer = await browser.newContext({ baseURL: baseURL! });
+    /** what there is of it in the page, and in what one page asks the next for */
+    const traces = async () => {
+      const found: string[][] = [];
+      for (const headers of [{}, { rsc: "1" }]) {
+        const said = await passer.request.get(`/${me.handle}`, { headers });
+        expect(said.status()).toBe(200);
+        const text = await said.text();
+        expect(text).toContain(me.handle);
+        found.push(["cinema", "mount", "bench", "100.5"].filter((trace) => text.includes(trace)));
+      }
+      return found;
+    };
+    expect(await traces()).toEqual([[], []]);
+    await page.getByRole("button", { name: "open it to anyone with the link" }).click();
+    await saved(page);
+    // and that is where it would have been
+    expect(await traces()).toEqual([["cinema", "mount", "bench", "100.5"], ["cinema", "mount", "bench", "100.5"]]);
+    const stranger = await passer.newPage();
+    await stranger.goto(`/${me.handle}`);
+    await expect(stranger.getByRole("radio", { checked: true })).toHaveAccessibleName(/cinema/);
+    await expect(stranger.getByText("the cinema is the way they like it.")).toBeVisible();
+    await expect(page.getByText("anyone with the link can see this. they find the room as you leave it.")).toBeVisible();
+    await passer.close();
+  });
+
+  const stand = (x: number, z = -20) => ({ x, y: 290, z, rot: 5, mount: "stand" });
+  /** The very thing they have a draft of here, put on the shelf from another tab. */
+  const putOnElsewhere = async (page: Page, title: string) => {
+    const other = await page.context().newPage();
+    await visit(other, `/${me.handle}`);
+    await putOn(other, title);
+    await other.close();
+  };
+
+  test("has a place for something on the shelf, and one for the draft of it that is only here", async ({ page }) => {
+    await putOn(page, "one of mine");
+    // from the page: it is moved in, and is there already with other words
+    await keepHere(page, me.handle, [draft("three", 2, { url: linkTo("three") })]);
+    await putInBrowser(page, me.handle, "den", { furniture: {}, pieces: { [linkTo("three")]: stand(10) }, since: 0 });
+    await visit(page, `/${me.handle}`);
+    await putOnElsewhere(page, "three");
+    await elsewhere(me, { room: { den: {}, last: "den" }, place: ["three", { den: stand(-200, -500) }] });
+    await page.getByRole("button", { name: "move it in" }).click();
+    await saved(page);
+    await expect(page.getByRole("button", { name: "move it in" })).toBeVisible();
+    // it was sent once the answer was in, if it was sent
+    await page.waitForTimeout(1500);
+    expect((await withCanon(me)).pieces).toEqual({ [linkTo("three")]: stand(-200, -500) });
+    expect(await onDevice(page, me.handle)).toEqual(["three 2"]);
+    expect((await waitingIn(page, me.handle))?.pieces).toEqual({ "draft-three": stand(10) });
+
+    // and in the room, where the draft had the name to itself until something was saved
+    await keepHere(page, me.handle, [draft("four", 2, { url: linkTo("four") })]);
+    await putInBrowser(page, me.handle, "den", { furniture: {}, pieces: { [linkTo("four")]: stand(10) }, since: 0 });
+    await unpainted(page);
+    await visit(page, `/${me.handle}`);
+    await goIn(page);
+    await putOnElsewhere(page, "four");
+    await elsewhere(me, { place: ["four", { den: stand(-100, -600) }] });
+    await walkOver(page, "the capsule");
+    await page.keyboard.press("r");
+    await turnIt(page, "the capsule", 1);
+    await expect.poll(async () => Object.keys((await withCanon(me)).furniture ?? {}), { timeout: 30_000 }).toEqual(["capsule"]);
+    // the answer to that has the other one in it, and the room is built with both
+    await page.waitForTimeout(2000);
+    expect((await withCanon(me)).pieces).toEqual({ [linkTo("three")]: stand(-200, -500), [linkTo("four")]: stand(-100, -600) });
+    expect((await waitingIn(page, me.handle))?.pieces).toEqual({ "draft-four": stand(10) });
+  });
+
+  test("is not undone by coming in, where there is something nobody else has in the way", async ({ page }) => {
+    await putOn(page, "one of mine", "two of mine");
+    const armchair = { x: -560, z: -480, rot: 0 };
+    await elsewhere(me, { room: { den: { armchair }, last: "den" } });
+    // the shelf it would have is where the armchair is
+    await keepHere(page, me.handle, [draft("three", 1)]);
+    await unpainted(page);
+    await visit(page, `/${me.handle}`);
+    await goIn(page);
+    await heardInRoom(page, "the armchair is back where it came from. with what is only on this device there is no room there: everywhere else it is where you put it.");
+    // and something else moved goes up by itself
+    await walkOver(page, "the capsule");
+    await page.keyboard.press("r");
+    await turnIt(page, "the capsule", 1);
+    await expect.poll(async () => Object.keys((await withCanon(me)).furniture ?? {}).sort(), { timeout: 30_000 }).toEqual(["armchair", "capsule"]);
+    expect((await withCanon(me)).furniture?.armchair).toEqual(armchair);
+  });
+
+  test("is how they last had it, wherever that was, and they are told when it is not how this browser did", async ({ page }) => {
+    const [here, there] = [{ x: 100.5, z: -40, rot: 270 }, { x: -300, z: 0, rot: 0 }];
+    await putOn(page, "one of mine");
+
+    // from before there was anywhere to keep it, and by the time it is sent there is something there
+    await putInBrowser(page, me.handle, "den", { furniture: { sofa: here }, pieces: {} });
+    const back = await cutOff(page);
+    await visit(page, `/${me.handle}`);
+    await expect(problem(page)).toContainText("not with your canon yet");
+    await elsewhere(me, { room: { den: { sofa: there }, last: "den" } });
+    await back();
+    await page.getByRole("button", { name: "try again" }).click();
+    await expect(page.getByText("your room is how it is kept with your canon, and not how this browser had it")).toBeVisible();
+    expect((await withCanon(me)).furniture).toEqual({ sofa: there });
+    await expect.poll(() => waitingIn(page, me.handle)).toBeNull();
+
+    // moved in here and never sent, and moved somewhere else since. what was not is still to go
+    await putInBrowser(page, me.handle, "den", { furniture: { sofa: here, armchair: here }, pieces: {}, since: 5, over: { furniture: { sofa: null, armchair: null }, pieces: {} } }, "waiting");
+    await visit(page, `/${me.handle}`);
+    await expect(page.getByText("some of what you moved in this browser had not got to your canon, and has been moved from somewhere else.")).toBeVisible();
+    await expect.poll(async () => (await withCanon(me)).furniture, { timeout: 30_000 }).toEqual({ sofa: there, armchair: here });
+  });
+
+  test("asks once and then waits a while, whatever the clock says, and one name it cannot send holds up nothing else", async ({ page }) => {
+    const sofa = { x: 100, z: -40, rot: 0 };
+    await putOn(page, "one of mine");
+    let asked = 0;
+    page.on("request", (request) => void (asked += Number(request.method() === "POST")));
+    const back = await cutOff(page);
+    // moved before the clock was put back
+    await putInBrowser(page, me.handle, "den", { furniture: { sofa, "Old Sofa": sofa }, pieces: {}, since: Date.now() + 3_600_000 }, "waiting");
+    await visit(page, `/${me.handle}`);
+    await expect(problem(page)).toContainText("what you moved in the room is in this browser, and not with your canon yet.");
+    await page.waitForTimeout(3000);
+    expect(asked).toBeLessThanOrEqual(2);
+    await back();
+    await expect(page.getByText("what you moved in the room is with your canon now.")).toBeVisible({ timeout: 30_000 });
+    await expect(problem(page)).toHaveCount(0);
+    expect((await withCanon(me)).furniture).toEqual({ sofa });
+  });
+
+  test("is not moved about by somebody who is not signed in, though it is the same browser", async ({ page, context, baseURL }) => {
+    await putOn(page, "one of mine");
+    const sofa = { x: 100.5, z: -40, rot: 270 };
+    await elsewhere(me, { room: { den: { sofa }, last: "den" } });
+    await page.getByRole("button", { name: "open it to anyone with the link" }).click();
+    await saved(page);
+    // they have a draft standing in here, that has nowhere to go
+    await keepHere(page, me.handle, [draft("three", 2, { url: linkTo("three") })]);
+    await putInBrowser(page, me.handle, "den", { furniture: {}, pieces: { "draft-three": stand(10) } }, "waiting");
+    await context.clearCookies();
+    await unpainted(page);
+    await page.goto(`/${me.handle}`);
+    await goIn(page);
+    await walkOver(page, "the capsule");
+    await page.keyboard.press("r");
+    await turnIt(page, "the capsule", 1);
+    await heardInRoom(page, "only you see it there.");
+    await signIn(context, me, baseURL);
+    await visit(page, `/${me.handle}`);
+    await expect(page.getByText("your room is how it is kept with your canon, and not how this browser had it")).toBeVisible();
+    await saved(page);
+    expect((await withCanon(me)).furniture).toEqual({ sofa });
+    expect((await waitingIn(page, me.handle))?.pieces).toEqual({ "draft-three": stand(10) });
+  });
+
+  test("is not furnished from a page that was somebody else's, nor is anything else of theirs", async ({ page, context, baseURL }) => {
+    const other = somebody();
+    await signIn(context, other, baseURL);
+    await visit(page, `/${other.handle}`);
+    await putOn(page, "theirs");
+    await signIn(context, me, baseURL);
+    await visit(page, `/${me.handle}`);
+    await putOn(page, "one of mine");
+    const sofa = { x: 100, z: -40, rot: 0 };
+    await putInBrowser(page, me.handle, "den", { furniture: { sofa }, pieces: {}, since: 5 }, "waiting");
+    // in another tab, and this one does not know
+    await signIn(context, other, baseURL);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(problem(page)).toContainText("somebody else is signed in now.");
+    await expect(problem(page).getByRole("link", { name: "sign out, in a new tab" })).toHaveAttribute("href", "/account");
+    expect((await withCanon(other)).furniture).toBeUndefined();
+    await page.getByRole("button", { name: "open it to anyone with the link" }).click();
+    await expect(problem(page)).toContainText("it is still closed. somebody else is signed in now.");
+    await putOn(page, "two of mine");
+    await expect(problem(page)).toContainText("“two of mine” did not save. somebody else is signed in now.");
+    expect(await onDevice(page, me.handle)).toEqual(["two of mine 3"]);
+    expect((await waitingIn(page, me.handle))?.furniture).toEqual({ sofa });
+    // theirs is as they left it
+    await visit(page, `/${other.handle}?view=list`);
+    await expect(page.getByText("only people you invite can see this")).toBeVisible();
+    await expect.poll(() => titles(page)).toEqual(["theirs"]);
+  });
+
+  test("is how they moved it last, when nobody has heard that the move before that got there", async ({ page }) => {
+    await putOn(page, "one of mine");
+    await unpainted(page);
+    await visit(page, `/${me.handle}`);
+    await goIn(page);
+    await walkOver(page, "the capsule");
+    await page.keyboard.press("r");
+    (await inTurn(page, "save it unheard", "lose it", "lose it", "lose it"))();
+    await turnIt(page, "the capsule", 1);
+    await turnIt(page, "the capsule", 3);
+    await heardInRoom(page, "not with your canon yet");
+    const { capsule } = (await waitingIn(page, me.handle))!.furniture;
+    // the first of them is with the canon, and that is not somebody else having moved it
+    const first = (await withCanon(me)).furniture!.capsule!;
+    expect(first.rot).not.toBe(capsule!.rot);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await page.reload();
+    await expect.poll(async () => (await withCanon(me)).furniture, { timeout: 30_000 }).toEqual({ capsule });
+    await expect.poll(() => waitingIn(page, me.handle)).toBeNull();
+    await expect(page.getByText("moved from somewhere else")).toHaveCount(0);
+  });
+
+  test("is not gone over by what had waited in a browser, however long the page it is asked from has been open", async ({ page, context }) => {
+    const [here, there, since] = [{ x: 100.5, z: -40, rot: 270 }, { x: -300, z: 0, rot: 0 }, { x: -500, z: -1000, rot: 90 }];
+    const moved = "has been moved from somewhere else. that is how it is now.";
+    await putOn(page, "one of mine");
+    // from before there was anywhere else to keep it, and only to count where there is nothing; and then something else is moved
+    await putInBrowser(page, me.handle, "den", { furniture: { sofa: here }, pieces: {} });
+    const back = await cutOff(page);
+    await unpainted(page);
+    await visit(page, `/${me.handle}`);
+    await expect(problem(page)).toContainText("not with your canon yet");
+    await goIn(page);
+    await walkOver(page, "the capsule");
+    await page.keyboard.press("r");
+    await turnIt(page, "the capsule", 1);
+    const { capsule } = (await waitingIn(page, me.handle))!.furniture;
+    await elsewhere(me, { room: { den: { sofa: there }, last: "den" } });
+    await back();
+    await page.reload();
+    await expect(page.getByText(moved)).toBeVisible();
+    await expect.poll(async () => (await withCanon(me)).furniture, { timeout: 30_000 }).toEqual({ sofa: there, capsule });
+
+    // away from any network, with the page open all the while
+    await goIn(page);
+    await walkOver(page, "the capsule");
+    await page.keyboard.press("r");
+    await context.setOffline(true);
+    await turnIt(page, "the capsule", 1);
+    await heardInRoom(page, "not with your canon yet");
+    await elsewhere(me, { room: { den: { sofa: there, capsule: since }, last: "den" } });
+    await context.setOffline(false);
+    await heardInRoom(page, moved);
+    expect((await withCanon(me)).furniture).toEqual({ sofa: there, capsule: since });
+    expect(await waitingIn(page, me.handle)).toBeNull();
+    // and that is where it stands in here. what is moved now is moved later than that, and goes
+    await walkOver(page, "the capsule");
+    await turnIt(page, "the capsule", 1);
+    await expect.poll(async () => (await withCanon(me)).furniture?.capsule?.rot, { timeout: 30_000 }).toBe(75);
+    expect(about((await withCanon(me)).furniture!.capsule!, since)).toBeLessThan(60);
+  });
+
+  test("that is with the canon as this browser had it is not said to be otherwise, and what is waiting goes once there is something to keep it with", async ({ page }) => {
+    const sofa = { x: 100.5, z: -40, rot: 270 };
+    const armchair = { x: -560, z: -480, rot: 0 };
+    await putOn(page, "one of mine");
+    await putInBrowser(page, me.handle, "den", { furniture: { sofa }, pieces: {} });
+    (await inTurn(page, "save it unheard"))();
+    await visit(page, `/${me.handle}`);
+    await expect(problem(page)).toContainText("not with your canon yet");
+    expect((await withCanon(me)).furniture).toEqual({ sofa });
+    // it is asked for again by itself, and is as it was sent
+    await expect(page.getByText(/is kept with your canon now|had been arranged there already/)).toHaveText("how you had your room in this browser is kept with your canon now. it is like that for whoever comes in.", { timeout: 40_000 });
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+
+    // the only thing on the shelf is being taken off when it is time to ask again, and then it is not
+    await putInBrowser(page, me.handle, "den", { furniture: { armchair }, pieces: {}, since: 5, over: { furniture: { armchair: null }, pieces: {} } }, "waiting");
+    let asked = 0;
+    let gone = true;
+    await page.route("**/*", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      // the second is the piece, and there is no answer about that until it has been time
+      if ((asked += 1) === 2) await new Promise((later) => setTimeout(later, 8000));
+      return gone ? route.abort("connectionfailed") : route.fallback();
+    });
+    await visit(page, `/${me.handle}?view=list`);
+    await expect(problem(page)).toContainText("not with your canon yet");
+    await piece(page, "one of mine").getByRole("button", { name: /take .*off/ }).click();
+    await expect(page.getByText("“one of mine” is still on the shelf.")).toBeVisible();
+    gone = false;
+    await expect.poll(async () => (await withCanon(me)).furniture, { timeout: 60_000 }).toEqual({ sofa, armchair });
+  });
+
+  test("has what is said about it up for as long as it takes to read, and said again if it was not read", async ({ page }) => {
+    const said = page.locator("[data-canon-room] p[class*=said]");
+    const kept = "what you move is kept with your canon.";
+    await putOn(page, "one of mine");
+    await page.reload();
+    await page.getByRole("button", { name: "open it to anyone with the link" }).click();
+    await saved(page);
+    await unpainted(page);
+    await visit(page, `/${me.handle}`);
+    await goIn(page);
+    await walkOver(page, "the capsule");
+    await page.keyboard.press("r");
+    // one after another, before anybody could have read it, and none of them taken for something moved from somewhere else
+    // a notch round and a notch back, because with its face to the wall nobody could get to it
+    for (const notches of [1, 1, 23, 1, 23, 1]) {
+      await turnIt(page, "the capsule", notches);
+      await expect(said).toHaveText(`the capsule is down. ${kept} anyone with the link finds the den like this.`);
+    }
+    const since = Date.now();
+    await expect(said).toHaveCount(0, { timeout: 20_000 });
+    expect(Date.now() - since).toBeGreaterThan(6500);
+    await turnIt(page, "the capsule", 1);
+    await heardInRoom(page, "the capsule is down.");
+    await expect(said).toHaveText("the capsule is down.");
+    // in another building it is another door that has its light on from now on
+    await saved(page);
+    await page.getByRole("combobox", { name: "where you keep it" }).selectOption("library");
+    await expect(page.locator("[data-canon-room] [role=status]:not(.sr-only)")).toHaveCount(0, { timeout: 120_000 });
+    await walkOver(page, "the capsule");
+    await page.keyboard.press("r");
+    await turnIt(page, "the capsule", 1);
+    await heardInRoom(page, `${kept} anyone with the link finds the castle library like this, and it is the door they come to first.`);
+  });
+
+  test("is said to be how a visitor moved it only if it is, and which rooms are how its owner likes them", async ({ page, context }) => {
+    await putOn(page, "one of mine", "two of mine");
+    const room = { den: { sofa: { x: -300, z: 0, rot: 0 } }, library: { capsule: { x: -300, z: 0, rot: 90 } }, last: "den" };
+    await elsewhere(me, { room, place: ["one of mine", { den: stand(-300, -300) }] });
+    await page.reload();
+    await page.getByRole("button", { name: "open it to anyone with the link" }).click();
+    await saved(page);
+    await context.clearCookies();
+    await unpainted(page);
+    // the only thing they had moved is where its owner has since put something
+    await putInBrowser(page, me.handle, "den", { furniture: {}, pieces: { [linkTo("two of mine")]: stand(-300, -300) } });
+    await page.goto(`/${me.handle}`);
+    await expect(page.getByText("the den and the castle library are the way they like them.")).toBeVisible();
+    await goIn(page);
+    await expect(page.locator("[data-canon-room] p[class*=said]")).toHaveText(`it is how the one called ${me.handle} has it. “two of mine” is back where it came from. there is no room there now.`);
+    expect(await inBrowser(page, me.handle)).toBeNull();
+
+    await elsewhere(me, { room: { ...room, vault: room.library, seedbank: room.library, cinema: room.library } });
+    await page.goto(`/${me.handle}`);
+    await expect(page.getByText("all five rooms are the way they like them.")).toBeVisible();
+  });
+
+  test("is only put back for everybody by somebody who can read what they are asked, on whatever they have", async ({ browser, baseURL }) => {
+    for (const phone of [true, false]) {
+      const context = await browser.newContext({ baseURL: baseURL!, ...(phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: { width: 1920, height: 1000 } }) });
+      const page = await context.newPage();
+      await signIn(context, me, baseURL);
+      if (phone) {
+        await visit(page, `/${me.handle}`);
+        await putOn(page, "one of mine");
+        await page.getByRole("button", { name: "open it to anyone with the link" }).click();
+        await saved(page);
+        await elsewhere(me, { room: { den: { sofa: { x: -300, z: 0, rot: 0 } }, last: "den" } });
+      }
+      await unpainted(page);
+      await visit(page, `/${me.handle}`);
+      await goIn(page);
+      await page.getByRole("button", { name: "rearrange" }).click();
+      const bar = page.getByRole("group", { name: "rearranging the room" });
+      const [all, no, question] = [bar.getByRole("button", { name: "put it all back" }), bar.getByRole("button", { name: "leave it as it is" }), bar.getByRole("status")];
+      for (const width of phone ? [430, 390, 375, 360, 320] : [1920, 1280]) {
+        await page.setViewportSize({ width, height: phone ? 700 : 800 });
+        const was = (await all.boundingBox())!;
+        await all.click();
+        await expect(question).toHaveText("put it back for everybody?");
+        const parts = await bar.locator("button, [role=status]").evaluateAll((all) =>
+          all.map((el) => {
+            const [box, clear] = [el.getBoundingClientRect(), getComputedStyle(el).opacity];
+            return { says: el.textContent, left: box.left, right: box.right, clear, cut: el.scrollWidth > el.clientWidth + 1 };
+          }),
+        );
+        expect(parts.map((p) => p.says), `${width}`).toEqual(["put it back for everybody?", "yes, for everybody", "leave it as it is", phone ? "done" : "doneesc"]);
+        for (const { says, left, right, clear, cut } of parts) expect([left >= 0, right <= width, clear, cut], `${says} at ${width}`).toEqual([true, true, "1", false]);
+        // the question is beside its answers, or on a line of its own over them
+        if (!phone) expect(parts[1]!.left - parts[0]!.right, `${width}`).toBeLessThan(30);
+        // and pressed twice it has done nothing: whichever end of it that was
+        const is = (await no.boundingBox())!;
+        expect([is.x <= was.x, is.x + is.width >= was.x + was.width, Math.abs(is.y - was.y) < 1], `${width}`).toEqual([true, true, true]);
+        await no.click();
+      }
+      await context.close();
+    }
+  });
+
+  test("says where somebody is who is looking at a piece that has been put there", async ({ page, context }) => {
+    await putOn(page, "one of mine", "two of mine");
+    await elsewhere(me, { room: { den: {}, last: "den" }, place: ["two of mine", { den: { x: 0, y: 65, z: 23, rot: 0, mount: "stand", on: "fireplace" } }] });
+    await page.reload();
+    await page.getByRole("button", { name: "open it to anyone with the link" }).click();
+    await saved(page);
+    await context.clearCookies();
+    await unpainted(page);
+    await page.goto(`/${me.handle}`);
+    await goIn(page);
+    await walkOver(page, "the fireplace");
+    await expect(caption(page)).toContainText("two of mine", { timeout: 30_000 });
+    await expect(page.getByRole("combobox", { name: "walk to" })).toHaveValue("the fireplace");
+    await expect(page.getByRole("group", { name: "the channel" })).toHaveText("the fireplace");
   });
 });
 

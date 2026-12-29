@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Database } from "./database.types";
+import type { Database, Json } from "./database.types";
 import { z } from "zod";
+import { furnished, pieceKey, PLACE_MAX, ROOM_MAX, roomsFrom, written, type Building, type Furnishing, type Rooms } from "./arrange";
 import { kindOf, newLinkSchema } from "./drafts";
 import { canonicalUrl, rearrange, STEP } from "./links";
 import { entrySchema, weightSchema, type Entry } from "./schema";
@@ -27,13 +28,17 @@ export type Shelf = {
   /** may anybody holding the link see it, or only its owner and the people they let in? */
   readonly open: boolean;
   readonly entries: readonly Kept[];
+  /** how the rooms of it are arranged, if anything in them has been moved. the pieces in them go by their addresses */
+  readonly rooms: Rooms | undefined;
 };
 
-const ENTRY = "id, title, kind, runtime, why, weight, highlighted, position" as const;
-const COLUMNS = `id, audience, entries ( ${ENTRY}, works ( id, canonical_url ) )` as const;
+const ENTRY = "id, work_id, address, title, kind, runtime, why, weight, highlighted, position" as const;
+const COLUMNS = `id, audience, room, entries ( ${ENTRY}, place )` as const;
 
 type Row = {
   id: string;
+  work_id: string;
+  address: string;
   title: string;
   kind: string;
   runtime: string | null;
@@ -41,13 +46,10 @@ type Row = {
   weight: number;
   highlighted: boolean;
   position: number;
-  works: { id: string; canonical_url: string } | null;
 };
 
 function keptFrom(row: Row): Kept | null {
-  if (!row.works) return null;
-  const { kind, title, runtime } = row;
-  const { id, canonical_url: url } = row.works;
+  const { work_id: id, address: url, kind, title, runtime } = row;
   const youtubeId = videoIdFrom(url);
   const entry = entrySchema.safeParse({
     work: { id, kind, title, url, runtime: runtime || "—", ...(youtubeId ? { youtubeId } : {}) },
@@ -68,8 +70,17 @@ export async function readShelf(client: Client, ownerId: string): Promise<Shelf 
   const { data, error } = await client.from("shelves").select(COLUMNS).eq("owner_id", ownerId).eq("slug", SLUG).maybeSingle();
   if (error) throw new Error(`could not read the shelf of ${ownerId}: ${error.message}`);
   if (!data) return null;
-  const rows = [...(data.entries as Row[])].sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
-  return { id: data.id, open: data.audience === "everyone", entries: rows.flatMap((row) => keptFrom(row) ?? []) };
+  const rows = [...(data.entries as (Row & { place: Json })[])].sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
+  const kept = rows.flatMap((row) => {
+    const entry = keptFrom(row);
+    return entry ? [{ entry, place: row.place }] : [];
+  });
+  return {
+    id: data.id,
+    open: data.audience === "everyone",
+    entries: kept.map(({ entry }) => entry),
+    rooms: roomsFrom(data.room, kept.map(({ entry, place }) => [pieceKey(entry.work.url), place])),
+  };
 }
 
 /** The shelf to put something on, made the first time somebody puts something on it. */
@@ -117,6 +128,7 @@ export async function putOn(client: Client, ownerId: string, link: Link): Promis
     .insert({
       shelf_id: shelfId,
       work_id: workId,
+      address: url,
       title: link.title,
       kind: kindOf(link),
       runtime: link.runtime || null,
@@ -129,8 +141,7 @@ export async function putOn(client: Client, ownerId: string, link: Link): Promis
     .single();
   if (error?.code === "23505") throw new AlreadyThere(link.title);
   if (error) throw new Error(`could not put it on the shelf: ${error.message}`);
-  // its address is not asked for in the same breath: when that is looked for, the piece that lets them see it is not there yet
-  const kept = keptFrom({ ...data, works: { id: workId, canonical_url: url } });
+  const kept = keptFrom(data);
   if (!kept) throw new Error(`entry ${data.id} was saved but does not read back`);
   return kept;
 }
@@ -208,4 +219,65 @@ export async function openTo(client: Client, ownerId: string, everyone: boolean)
   const shelfId = await shelfFor(client, ownerId);
   const { error } = await client.from("shelves").update({ audience: everyone ? "everyone" : "invited" }).eq("id", shelfId);
   if (error) throw new Error(`could not change who can see the shelf: ${error.message}`);
+}
+
+/** There is more moved than the row it goes in can hold. */
+export class TooMuch extends Error {}
+
+/**
+ * Keep what has been moved in the rooms, laid over whatever is kept by now.
+ *
+ * Each of the two columns can only be written whole, so it is only written if
+ * it is still as it was read: `times` goes up with every change to it, and one
+ * that says something else by then is read again. Two devices at once each
+ * move what they moved, and neither puts back what the other did.
+ *
+ * Comes back with the buildings where not all of it counted.
+ */
+export async function furnish(client: Client, ownerId: string, moved: Furnishing): Promise<Building[]> {
+  type Written = { error: { code?: string; message: string } | null; data: unknown[] | null; of: number };
+  /** did all of them go in? */
+  const done = (all: readonly Written[]): boolean => {
+    const failed = all.find((one) => one.error)?.error;
+    if (failed?.code === "23514") throw new TooMuch(failed.message);
+    if (failed) throw new Error(`could not keep the rooms of ${ownerId}: ${failed.message}`);
+    return all.every(({ data, of }) => data?.length === of);
+  };
+  const next = (value: object, times: string | null, most: number): Json => {
+    const now = { ...value, times: Number.isSafeInteger(Number(times)) ? Number(times) + 1 : 1 };
+    if (written(now) > most) throw new TooMuch(`${written(now)} bytes, and ${most} is the most`);
+    return now as Json;
+  };
+  for (let tries = 0; tries < 10; tries++) {
+    const { data, error } = await client
+      .from("shelves")
+      .select("id, room, times:room->>times, entries ( id, place, times:place->>times )")
+      .eq("owner_id", ownerId)
+      .eq("slug", SLUG)
+      .maybeSingle();
+    if (error) throw new Error(`could not read the rooms of ${ownerId}: ${error.message}`);
+    // there is no room without a shelf to come in from. said, and not taken for saved: the browser lets go of what is
+    if (!data) throw new Error(`${ownerId} has no shelf to keep the rooms of`);
+    const { room, places, late } = furnished(data.room, data.entries, moved);
+    const times = new Map(data.entries.map((e) => [e.id, e.times]));
+    // those that come to the same are asked for together: a room put back as it came is all of them, and all of them nowhere
+    const alike = new Map<string, { was: string | null; place: Json; ids: string[] }>();
+    for (const [i, { id, place }] of places.entries()) {
+      const was = times.get(id) ?? null;
+      const now = next(place, was, PLACE_MAX);
+      // they go in the address of what is asked for, and there is only so much of that
+      const as = JSON.stringify([Math.floor(i / 50), was, now]);
+      alike.set(as, { was, place: now, ids: [...(alike.get(as)?.ids ?? []), id] });
+    }
+    const put = [...alike.values()].map(async ({ was, place, ids }) => ({
+      ...(await client.from("entries").update({ place }).in("id", ids).filter("place->>times", was === null ? "is" : "eq", was).select("id")),
+      of: ids.length,
+    }));
+    if (!done(await Promise.all(put))) continue;
+    // the pieces first: a building is arranged when the room says so, and if this never gets there it has all still to be done
+    if (!room) return late;
+    const stood = client.from("shelves").update({ room: next(room, data.times, ROOM_MAX) }).eq("id", data.id).filter("room->>times", data.times === null ? "is" : "eq", data.times);
+    if (done([{ ...(await stood.select("id")), of: 1 }])) return late;
+  }
+  throw new Error(`the rooms of ${ownerId} were being changed by somebody else the whole time`);
 }

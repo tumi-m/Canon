@@ -1,10 +1,12 @@
 import { createClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { BUILDINGS, furnishingSchema, ROOM_MAX, written, type Place } from "@/lib/arrange";
 import type { Database } from "@/lib/database.types";
 import { newLinkSchema } from "@/lib/drafts";
 import { detailsFrom } from "@/lib/lookup";
-import { AlreadyThere, arrange, change, changeSchema, openTo, putOn, readShelf, takeOff, type Client } from "@/lib/shelf";
+import { AlreadyThere, arrange, change, changeSchema, furnish, openTo, putOn, readShelf, takeOff, TooMuch, type Client } from "@/lib/shelf";
 import { ANON_KEY, newPerson, sessionFor, startStack, type Person, type Stack } from "../stack/supabase";
+import { admin, rowsAs } from "./db";
 
 /**
  * Keeping a canon, end to end on the server's side: the app's own functions,
@@ -168,8 +170,8 @@ describe("who can see it", () => {
     expect(await readShelf(as(passer), shy.id)).toBeNull();
     // nor is what it is or where, to somebody who asks for that and not for the shelf
     for (const client of [as(), as(passer)]) {
-      expect((await client.from("works").select("canonical_url").eq("canonical_url", "https://example.com/secret")).data).toEqual([]);
       expect((await client.from("entries").select("title").eq("title", "piece secret")).data).toEqual([]);
+      expect((await client.from("entries").select("title").eq("address", "https://example.com/secret")).data).toEqual([]);
     }
     // positive control: it is there, for the person whose it is
     expect(await readShelf(as(shy), shy.id)).toMatchObject({ open: false, entries: [{ why: "because secret" }] });
@@ -187,5 +189,335 @@ describe("who can see it", () => {
     await expect(openTo(as(guest), host.id, true)).rejects.toThrow();
     expect(await readShelf(as(guest), host.id)).toBeNull();
     expect((await readShelf(as(host), host.id))?.entries).toHaveLength(1);
+  });
+});
+
+describe("the list of works everybody shares", () => {
+  /** What the database says to somebody who asks it themselves, and not through the app. */
+  const ask = async (path: string, person?: Person) => {
+    const token = person ? sessionFor(person).access_token : ANON_KEY;
+    const answer = await fetch(`${stack.url}/rest/v1/${path}`, { headers: { Authorization: `Bearer ${token}` } });
+    return { ok: answer.ok, said: (await answer.json()) as unknown };
+  };
+  const refused = { ok: false, said: { code: "42501", message: "permission denied for table works" } };
+
+  it("is nobody's to read: not a column, not what postgres notes beside each row, not by way of a piece", async () => {
+    const [keeper, passer] = [newPerson(stack.database, "keeps_it_open"), newPerson(stack.database, "passes_by")];
+    const { id, work } = await putOn(as(keeper), keeper.id, link("on-the-list"));
+    await openTo(as(keeper), keeper.id, true);
+    for (const person of [undefined, passer, keeper]) {
+      // xmin said whether an address was here before you were, and ctid says it as well
+      for (const column of ["*", "id", "canonical_url", "external_ids", "xmin", "ctid"])
+        expect(await ask(`works?select=${column}`, person), column).toMatchObject(refused);
+      for (const way of ["entries_work_id_fkey", "entries_address_is_its_works"]) {
+        expect(await ask(`entries?select=works!${way}(xmin)`, person), way).toMatchObject(refused);
+        expect(await ask(`entries?select=id,works!${way}!inner()&works.canonical_url=eq.${work.url}`, person), way).toMatchObject(refused);
+      }
+      expect((await ask("entries?select=works(canonical_url)", person)).ok).toBe(false);
+      // positive control: this one is on an open shelf, and says where it is itself
+      expect(await ask(`entries?select=work_id,address&id=eq.${id}`, person)).toEqual({ ok: true, said: [{ work_id: work.id, address: work.url }] });
+    }
+  });
+});
+
+describe("a piece many people keep on shelves that are closed", () => {
+  const MANY = 400;
+  const known = { url: "https://example.com/everybody-has-it", title: "everybody has it", room: '{"den": {"sofa": {"x": 1}}}', place: '{"den": {"x": 1}}' };
+  const unknown = { url: "https://example.com/nobody-has-this", title: "nobody has this" };
+  let popular: Person;
+
+  beforeAll(async () => {
+    // the closed ones first: a search for one that may be seen has all of them to get past
+    admin(
+      stack.database,
+      `insert into auth.users (id, email) select gen_random_uuid(), 'many_' || n || '@example.com' from generate_series(1, ${MANY}) n;
+       insert into profiles (id, handle, display_name) select id, split_part(email, '@', 1), 'one of many' from auth.users where email like 'many\\_%';
+       insert into shelves (owner_id, name, slug, audience, room) select id, 'the canon', 'canon', 'invited', '${known.room}' from profiles where handle like 'many\\_%';
+       insert into entries (shelf_id, work_id, address, title, kind, runtime, why, place)
+         select s.id, work_for('${known.url}'), '${known.url}', '${known.title}', 'film', '1hr 47m', 'because everybody does', '${known.place}'
+         from shelves s join profiles p on p.id = s.owner_id where p.handle like 'many\\_%';`,
+    );
+    popular = newPerson(stack.database, "has_it_too");
+    await putOn(as(popular), popular.id, link("everybody-has-it", known));
+    await openTo(as(popular), popular.id, true);
+    admin(stack.database, "analyze");
+  });
+
+  it("is not counted by a guess at how many are called that, are there, have that said of them, or stand there", async () => {
+    const asked = async (column: "title" | "address" | "why" | "weight", value: string) =>
+      (await as().from("entries").select("id", { count: "planned", head: true }).eq(column, value)).count;
+    const planned = (where: string, rows = "entries") =>
+      (JSON.parse(rowsAs(stack.database, "anon", `explain (format json) select 1 from ${rows} where ${where}`).join("\n")) as [{ Plan: { "Plan Rows": number } }])[0].Plan["Plan Rows"];
+
+    // positive control: a guess does follow what is common, where postgres has noted what is
+    expect(await asked("weight", "2")).toBeGreaterThan((await asked("weight", "1"))!);
+    expect(planned("weight = 2")).toBeGreaterThan(planned("weight = 1"));
+
+    expect(await asked("title", known.title)).toBe(await asked("title", unknown.title));
+    expect(await asked("address", known.url)).toBe(await asked("address", unknown.url));
+    expect(await asked("why", "because everybody does")).toBe(await asked("why", "because nobody does"));
+    for (const [has, hasNot] of [
+      [`title = '${known.title}'`, `title = '${unknown.title}'`],
+      ["title like 'every%'", "title like 'nobod%'"],
+      [`address = '${known.url}'`, `address = '${unknown.url}'`],
+      ["kind = 'film'", "kind = 'tv'"],
+      ["runtime = '1hr 47m'", "runtime = '9hr 59m'"],
+      // it does note these two. what it would have to ask them with is not trusted with a row nobody may see, so it does not look
+      [`place = '${known.place}'`, `place = '{"den": {"x": 2}}'`],
+      [`place @> '${known.place}'`, `place @> '{"den": {"x": 2}}'`],
+      [`place < '${known.place}'`, `place < '{}'`],
+    ] as const)
+      expect(planned(has), has).toBe(planned(hasNot));
+    for (const how of ["=", "@>", "<"]) expect(planned(`room ${how} '${known.room}'`, "shelves"), how).toBe(planned(`room ${how} '{"den": {"sofa": {"x": 2}}}'`, "shelves"));
+  });
+
+  it("is not gone through to read an open one that has it", async () => {
+    const alone = newPerson(stack.database, "has_its_own");
+    await putOn(as(alone), alone.id, link("only-here"));
+    await openTo(as(alone), alone.id, true);
+
+    /** How many rows postgres goes through for the app to read somebody's shelf: what it did, for whatever the app asks of it. */
+    const goneThrough = async (person: Person) => {
+      type Step = { "Relation Name"?: string; "Actual Rows": number; "Actual Loops": number; "Rows Removed by Filter"?: number; Plans?: Step[] };
+      const rows = (step: Step): number =>
+        (step["Relation Name"] ? (step["Actual Rows"] + (step["Rows Removed by Filter"] ?? 0)) * step["Actual Loops"] : 0) +
+        (step.Plans ?? []).reduce((sum, next) => sum + rows(next), 0);
+      let through = 0;
+      const watched = createClient<Database>(stack.url, ANON_KEY, {
+        auth: { persistSession: false },
+        global: {
+          fetch: async (to, how) => {
+            const headers = new Headers(how?.headers);
+            headers.set("accept", "application/vnd.pgrst.plan+json; options=analyze");
+            const [{ Plan }] = (await (await fetch(to, { ...how, headers })).json()) as [{ Plan: Step }];
+            through += rows(Plan);
+            return fetch(to, how);
+          },
+        },
+      });
+      expect((await readShelf(watched, person.id))?.entries).toHaveLength(1);
+      return through;
+    };
+    // the shelf, the piece, and the shelf again for the piece: a few, and as many whoever else has it
+    const itsOwn = await goneThrough(alone);
+    expect(itsOwn).toBeGreaterThan(1);
+    expect(itsOwn).toBeLessThan(10);
+    expect(await goneThrough(popular)).toBe(itsOwn);
+  });
+});
+
+describe("where things stand in the rooms of it", () => {
+  const sofa = { x: 100.5, z: -40, rot: 270 };
+  const chair = { x: -300, z: 12.3, rot: 15 };
+  const floor: Place = { x: 10, y: 290, z: -20.1, rot: 5, mount: "stand" };
+  const wall: Place = { x: -1046, y: -40, z: -700.5, rot: 90, mount: "wall" };
+  const at = (n: number | string) => `https://example.com/${n}`;
+  /** as the page sends it, and as the action reads it */
+  const move = (client: Client, who: Person, moved: object, last?: string) => furnish(client, who.id, furnishingSchema.parse({ in: moved, ...(last ? { last } : {}) }));
+  const only = (more: object) => ({ furniture: {}, pieces: {}, ...more });
+  /** somebody, and what has been asked for as them */
+  const counted = (person?: Person) => {
+    const asked: string[] = [];
+    const client: Client = createClient<Database>(stack.url, ANON_KEY, {
+      auth: { persistSession: false },
+      global: {
+        headers: person ? { Authorization: `Bearer ${sessionFor(person).access_token}` } : {},
+        fetch: (to, how) => (asked.push(`${how?.method} ${new URL(String(to)).pathname.split("/").at(-1)}`), fetch(to, how)),
+      },
+    });
+    return { client, asked };
+  };
+
+  it("is kept with it, for whoever may see it and for nobody else", async () => {
+    const [ivy, passer] = [newPerson(stack.database, "ivy_arranges"), newPerson(stack.database, "ivys_passer")];
+    const { id } = await putOn(as(ivy), ivy.id, link("ivy"));
+    // a canon nobody has arranged says nothing about it
+    expect((await readShelf(as(ivy), ivy.id))?.rooms).toBeUndefined();
+    await move(as(ivy), ivy, { library: only({ furniture: { clock: chair } }) }, "library");
+    await move(as(ivy), ivy, { den: only({ furniture: { sofa }, pieces: { [id]: floor } }) }, "den");
+    const rooms = { door: "den", in: { den: { furniture: { sofa }, pieces: { [at("ivy")]: floor } }, library: { furniture: { clock: chair }, pieces: {} } } };
+    expect((await readShelf(as(ivy), ivy.id))?.rooms).toEqual(rooms);
+
+    for (const client of [as(), as(passer)]) {
+      expect(await readShelf(client, ivy.id)).toBeNull();
+      // nor to somebody who asks for that, and not for the shelf
+      expect((await client.from("shelves").select("room").eq("owner_id", ivy.id)).data).toEqual([]);
+      expect((await client.from("entries").select("place").eq("id", id)).data).toEqual([]);
+      expect((await client.from("shelves").select("id").not("room->den", "is", null)).data).toEqual([]);
+    }
+    await openTo(as(ivy), ivy.id, true);
+    for (const client of [as(), as(passer)]) expect((await readShelf(client, ivy.id))?.rooms).toEqual(rooms);
+    // seen is not owned
+    await move(as(passer), ivy, { den: only({ furniture: { sofa: null }, pieces: { [id]: null } }) }).catch(() => {});
+    expect((await as(passer).from("shelves").update({ room: {} }).eq("owner_id", ivy.id).select("id")).data).toEqual([]);
+    expect((await as(passer).from("entries").update({ place: {} }).eq("id", id).select("id")).data).toEqual([]);
+    expect((await readShelf(as(), ivy.id))?.rooms).toEqual(rooms);
+    await openTo(as(ivy), ivy.id, false);
+    expect(await readShelf(as(), ivy.id)).toBeNull();
+  });
+
+  it("is asked for along with everything on it and where each of those is, once", async () => {
+    const abe = newPerson(stack.database, "abe_asks_once");
+    const pasted = newLinkSchema.parse({ url: "https://youtu.be/THjekE5p2aw?si=who-sent-it", title: "second sky", why: "it is", weight: 3 });
+    const kept = [await putOn(as(abe), abe.id, pasted), await putOn(as(abe), abe.id, link("abe"))] as const;
+    await move(as(abe), abe, { den: only({ furniture: { sofa }, pieces: { [kept[0].id]: wall, [kept[1].id]: floor } }) }, "den");
+    await openTo(as(abe), abe.id, true);
+    for (const person of [abe, undefined]) {
+      const { client, asked } = counted(person);
+      // each at the one address there is for it, and stood under that name
+      expect(await readShelf(client, abe.id)).toMatchObject({
+        entries: kept,
+        rooms: { door: "den", in: { den: { furniture: { sofa }, pieces: { "https://www.youtube.com/watch?v=THjekE5p2aw": wall, [at("abe")]: floor } } } },
+      });
+      expect(asked).toEqual(["GET shelves"]);
+    }
+  });
+
+  it("two devices at once each move what they moved, and put back nothing the other did", async () => {
+    const max = newPerson(stack.database, "max_two_devices");
+    const client = as(max);
+    const kept = await Promise.all(["m1", "m2", "m3"].map((n) => putOn(client, max.id, link(n))));
+    const [one, two, three] = kept.map((k) => k.id) as [string, string, string];
+    await Promise.all([
+      move(client, max, { den: only({ furniture: { sofa } }) }, "den"),
+      move(client, max, { den: only({ furniture: { armchair: chair } }) }, "den"),
+      move(client, max, { den: only({ pieces: { [one]: floor } }) }, "den"),
+      // the same piece, in another building
+      move(client, max, { vault: only({ pieces: { [one]: wall } }) }, "vault"),
+      move(client, max, { library: only({ furniture: { clock: chair } }) }, "library"),
+      move(client, max, { den: only({ pieces: { [two]: wall, [three]: { ...floor, on: "sofa" } } }) }, "den"),
+    ]);
+    const rooms = (await readShelf(client, max.id))!.rooms!;
+    expect(rooms.in).toEqual({
+      den: { furniture: { sofa, armchair: chair }, pieces: { [at("m1")]: floor, [at("m2")]: wall, [at("m3")]: { ...floor, on: "sofa" } } },
+      library: { furniture: { clock: chair }, pieces: {} },
+      vault: { furniture: {}, pieces: { [at("m1")]: wall } },
+    });
+    // and what is put back is put back, whatever else has been moved since it was read
+    await Promise.all([
+      move(client, max, { den: only({ furniture: { sofa: null }, pieces: { [one]: null } }) }, "den"),
+      move(client, max, { den: only({ furniture: { armchair: sofa } }) }, "den"),
+    ]);
+    expect((await readShelf(client, max.id))!.rooms!.in).toMatchObject({ den: { furniture: { armchair: sofa }, pieces: { [at("m2")]: wall } }, vault: { pieces: { [at("m1")]: wall } } });
+    expect(Object.keys((await readShelf(client, max.id))!.rooms!.in.den!.furniture)).toEqual(["armchair"]);
+  });
+
+  it("what was in a browser from before goes up where nothing is kept, and never over anything that is", async () => {
+    const lou = newPerson(stack.database, "lou_before");
+    const { id } = await putOn(as(lou), lou.id, link("lou"));
+    const before = { furniture: { sofa }, pieces: { [id]: floor }, first: true };
+    expect(await move(as(lou), lou, { library: only({ furniture: { clock: chair } }) }, "library")).toEqual([]);
+    // and says which of them that was
+    expect(await move(as(lou), lou, { den: before, library: { furniture: { clock: null, globe: sofa }, pieces: {}, first: true } })).toEqual(["library"]);
+    const rooms = (await readShelf(as(lou), lou.id))?.rooms;
+    expect(rooms).toEqual({ door: "library", in: { den: { furniture: { sofa }, pieces: { [at("lou")]: floor } }, library: { furniture: { clock: chair }, pieces: {} } } });
+    // asked for again, because nobody heard that it got there, it is not said to be otherwise than it was sent
+    expect(await move(as(lou), lou, { den: before })).toEqual([]);
+    // it has all been put back since, which is a way of having it too
+    await move(as(lou), lou, { den: only({ furniture: { sofa: null }, pieces: { [id]: null } }) }, "den");
+    expect(await move(as(lou), lou, { den: before })).toEqual(["den"]);
+    expect((await readShelf(as(lou), lou.id))?.rooms?.in.den).toEqual({ furniture: {}, pieces: {} });
+  });
+
+  it("what is asked for again does not go over what has been moved from somewhere else since, and that is said", async () => {
+    const kit = newPerson(stack.database, "kit_twice");
+    const client = as(kit);
+    const { id } = await putOn(client, kit.id, link("kit"));
+    const there = async () => (await readShelf(client, kit.id))?.rooms?.in.den;
+    const first = only({ furniture: { sofa }, pieces: { [id]: floor } });
+    await move(client, kit, { den: first }, "den");
+    // moved again before there was an answer to that, and nobody heard. it is still from here
+    const then = only({ furniture: { sofa: chair }, pieces: { [id]: wall } });
+    const again = { ...then, over: only({ furniture: { sofa: null }, pieces: { [id]: null } }), asked: [first, then] };
+    expect(await move(client, kit, { den: again }, "den")).toEqual([]);
+    expect(await there()).toEqual({ furniture: { sofa: chair }, pieces: { [at("kit")]: wall } });
+    // and this is from another device
+    await move(client, kit, { den: only({ furniture: { sofa: { ...sofa, x: 7 } }, pieces: { [id]: { ...floor, x: 7 } } }) }, "den");
+    expect(await move(client, kit, { den: again }, "den")).toEqual(["den"]);
+    expect(await there()).toEqual({ furniture: { sofa: { ...sofa, x: 7 } }, pieces: { [at("kit")]: { ...floor, x: 7 } } });
+  });
+
+  it("is not written once for every piece when a whole room is put back", async () => {
+    const wes = newPerson(stack.database, "wes_puts_back");
+    const kept: { id: string }[] = [];
+    for (const n of ["w1", "w2", "w3", "w4", "w5", "w6"]) kept.push(await putOn(as(wes), wes.id, link(n)));
+    const places = Object.fromEntries(kept.map(({ id }, i) => [id, { ...floor, x: i * 10 }]));
+    await move(as(wes), wes, { den: only({ furniture: { sofa }, pieces: places }) }, "den");
+    // one of them has been moved more often than the others, and is still one of them
+    await move(as(wes), wes, { den: only({ pieces: { [kept[0]!.id]: wall } }) }, "den");
+    const { client, asked } = counted(wes);
+    await move(client, wes, { den: only({ furniture: { sofa: null }, pieces: Object.fromEntries(kept.map(({ id }) => [id, null])) }) }, "den");
+    expect(asked.sort()).toEqual(["GET shelves", "PATCH entries", "PATCH entries", "PATCH shelves"]);
+    expect((await readShelf(as(wes), wes.id))?.rooms?.in.den).toEqual({ furniture: {}, pieces: {} });
+  });
+
+  it("goes with a piece that is taken off, and stays with one that is only said better", async () => {
+    const una = newPerson(stack.database, "una_takes_off");
+    const [one, two] = [await putOn(as(una), una.id, link("u1")), await putOn(as(una), una.id, link("u2"))];
+    await move(as(una), una, { den: only({ pieces: { [one.id]: floor, [two.id]: wall } }) }, "den");
+    await change(as(una), two.id, { why: "said better" });
+    await takeOff(as(una), one.id);
+    await putOn(as(una), una.id, link("u1"));
+    expect((await readShelf(as(una), una.id))?.rooms?.in.den?.pieces).toEqual({ [at("u2")]: wall });
+    // and what is moved after it has gone is moved nowhere, without a fuss
+    await move(as(una), una, { den: only({ pieces: { [one.id]: floor } }) }, "den");
+    expect((await readShelf(as(una), una.id))?.rooms?.in.den?.pieces).toEqual({ [at("u2")]: wall });
+  });
+
+  it("is with it again once it has been put back, at the address its work has and nobody else's piece any different", async () => {
+    const [ned, too] = [newPerson(stack.database, "ned_puts_back"), newPerson(stack.database, "ned_has_too")];
+    const rows = (who: Person) =>
+      admin(
+        stack.database,
+        `select e.id, e.address, e.address = w.canonical_url, e.work_id, e.place->'den' from entries e
+         join works w on w.id = e.work_id join shelves s on s.id = e.shelf_id where s.owner_id = '${who.id}'`,
+      ).map(([id, address, its, work, den]) => ({ id, address, its, work, den: den ? (JSON.parse(den) as Place) : null }));
+    const theirs = await putOn(as(too), too.id, link("ned"));
+    await move(as(too), too, { den: only({ pieces: { [theirs.id]: wall } }) }, "den");
+    const first = await putOn(as(ned), ned.id, link("ned?utm_source=friend"));
+    await move(as(ned), ned, { den: only({ pieces: { [first.id]: floor } }) }, "den");
+    const was = { address: at("ned"), its: "t", work: theirs.work.id, den: floor };
+    expect(rows(ned)).toEqual([{ id: first.id, ...was }]);
+    await takeOff(as(ned), first.id);
+    expect(rows(ned)).toEqual([]);
+    // as the page does it: the link is the address it had
+    const again = await putOn(as(ned), ned.id, link("ned", { url: first.work.url }));
+    await move(as(ned), ned, { den: only({ pieces: { [again.id]: floor } }) });
+    expect(rows(ned)).toEqual([{ id: again.id, ...was }]);
+    expect(rows(too)).toEqual([{ id: theirs.id, ...was, den: wall }]);
+  });
+
+  it("counts what it writes as the database does, and says so when it is more than there is room for", async () => {
+    const pat = newPerson(stack.database, "pat_has_everything");
+    await putOn(as(pat), pat.id, link("pat"));
+    const many = (long: number) => ({ furniture: Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`${"thing-".repeat(9).slice(0, long)}${i}`, { x: -1049.9, z: -1559.9, rot: 359.9 }])), pieces: {} });
+    // sixty things in all five of them is more than any room has
+    await move(as(pat), pat, Object.fromEntries(BUILDINGS.map((b) => [b, many(3)])), "den");
+    const [[bytes, text]] = admin(stack.database, `select octet_length(room::text), room from shelves where owner_id = '${pat.id}'`) as [[string, string]];
+    expect(written(JSON.parse(text))).toBe(Number(bytes));
+    expect(Number(bytes)).toBeLessThanOrEqual(ROOM_MAX);
+    const had = await readShelf(as(pat), pat.id);
+    await expect(move(as(pat), pat, Object.fromEntries(BUILDINGS.map((b) => [b, many(40)])), "den")).rejects.toBeInstanceOf(TooMuch);
+    expect(await readShelf(as(pat), pat.id)).toEqual(had);
+  });
+
+  it("whatever somebody writes in their own row by hand, there is a room, and the next thing they move goes in it", async () => {
+    const zed = newPerson(stack.database, "zed_by_hand");
+    const { id } = await putOn(as(zed), zed.id, link("zed"));
+    for (const [room, place] of [
+      [{ den: "words for your screen", last: "den" }, { den: 7 }],
+      [{ den: { sofa: { x: 1e308, z: 0, rot: 0 }, "<b>boo</b>": { x: 0, z: 0 } }, attic: { sofa }, last: "attic", times: "never" }, { den: { ...floor, y: -1e9 }, times: "" }],
+      [{ den: [], library: null, times: 1.5 }, { den: { ...floor, on: "x".repeat(900) }, times: { of: "day" } }],
+      [{ times: -0.0, last: ["den"], den: { constructor: { x: 0, z: 0, rot: 0 } } }, { times: null }],
+    ] as const) {
+      const wrote = await as(zed).from("shelves").update({ room: room as object as Record<string, never> }).eq("owner_id", zed.id).select("id");
+      expect(wrote.data).toHaveLength(1);
+      expect((await as(zed).from("entries").update({ place: place as object as Record<string, never> }).eq("id", id).select("id")).data).toHaveLength(1);
+      const rooms = (await readShelf(as(zed), zed.id))?.rooms;
+      expect(JSON.stringify(rooms ?? {})).not.toMatch(/words|boo|attic|xxx|e\+/);
+      expect(rooms?.in.den?.pieces ?? {}).toEqual({});
+      await move(as(zed), zed, { den: only({ furniture: { sofa }, pieces: { [id]: floor } }) }, "den");
+      expect((await readShelf(as(zed), zed.id))?.rooms).toMatchObject({ door: "den", in: { den: { furniture: { sofa }, pieces: { [at("zed")]: floor } } } });
+    }
   });
 });

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { NOTHING_MOVED, pieceKey, pieceNames } from "@/lib/arrange";
+import { NOTHING_MOVED, pieceKey, pieceNames, type Arrangement, type Place } from "@/lib/arrange";
 import { getCanon } from "@/lib/canon";
 import { DRAFT_PREFIX } from "@/lib/drafts";
 import { placeInTier } from "@/lib/keeping";
 import type { Entry } from "@/lib/schema";
-import { caseNow, filing, halfWay, homeOf, indexNow, inRoom, isAsItCame, isInTwo, onYou, placing, renamed, shelfWords, shelving, slotAt, slotNamed, standing, whereItIs, withinWalls } from "./arranging";
+import { backWhereItWas, caseNow, filing, halfWay, homeOf, indexNow, inRoom, isAsItCame, isInTwo, movedHere, onYou, placing, renamed, shelfWords, shelving, slotAt, slotNamed, standing, theirsOf, whereItIs, withinWalls } from "./arranging";
 import { venueById } from "./venues";
 import { buildWorld, G, outOf, type Unit, type World } from "./world";
 
@@ -248,5 +248,43 @@ describe("saying where things are", () => {
     const table = den.things.find((t) => t.key === "coffee-table")!;
     expect(inRoom(den, { x: 0, y: 0, z: 0, rot: 10, mount: "stand", on: "coffee-table" })).toEqual({ x: table.x, z: table.z, rot: table.rot + 10 });
     expect(inRoom(den, { x: 0, y: 0, z: 0, rot: 10, mount: "stand", on: "a boat" })).toBeNull();
+  });
+});
+
+describe("somebody else's room, with some of it moved", () => {
+  const at = (x: number) => ({ x, z: 0, rot: 0 });
+  const bare = { furniture: { sofa: at(1), clock: at(2) }, pieces: { a: { ...at(3), y: 290, mount: "stand" as const } } };
+  const now = { furniture: { sofa: at(1), clock: at(20), armchair: at(30) }, pieces: {} };
+
+  it("is theirs in what they moved, and the owner's in the rest", () => {
+    expect(theirsOf(now, bare)).toEqual({ furniture: { clock: at(20), armchair: at(30) }, pieces: {} });
+    expect(theirsOf(now, NOTHING_MOVED)).toEqual(now);
+    expect(theirsOf(bare, bare)).toEqual(NOTHING_MOVED);
+  });
+
+  it("goes back to how the owner has it where there is no room for what they did", () => {
+    const went = { furniture: {}, pieces: {} };
+    // nothing would go, the owner's sofa included, and that is not for a visitor to put right
+    expect(backWhereItWas(now, went, bare)).toEqual({ furniture: { sofa: at(1), clock: at(2) }, pieces: {} });
+    // in a room that is nobody's to put back but theirs, it is back where it came from
+    expect(backWhereItWas(now, { furniture: { clock: at(20) }, pieces: {} }, NOTHING_MOVED)).toEqual({ furniture: { clock: at(20) }, pieces: {} });
+  });
+
+  it("has something of theirs in it only if what they moved is in it", () => {
+    const { shelves, furnished, standing: stand, plan } = venueById("den");
+    const onTheFloor: Place = { x: -300, y: G.floorY, z: -300, rot: 30, mount: "stand" };
+    const isIn = (theirs: Arrangement, owners: Arrangement) => {
+      const all = { furniture: { ...owners.furniture, ...theirs.furniture }, pieces: { ...owners.pieces, ...theirs.pieces } };
+      return movedHere(buildWorld(canon, shelves, furnished, stand, plan, all), canon, all, owners);
+    };
+    const armchair = den.things.find((t) => t.key === "armchair")!;
+    const owners: Arrangement = { furniture: { armchair: { x: armchair.x, z: armchair.z, rot: armchair.rot + 3 } }, pieces: {} };
+    for (const bare of [NOTHING_MOVED, owners]) {
+      expect(isIn(NOTHING_MOVED, bare)).toBe(false);
+      expect(isIn({ furniture: {}, pieces: { [pieceKey(canon[0]!.work.url)]: onTheFloor } }, bare)).toBe(true);
+      // it has gone from the shelf since, or there never was such a thing
+      expect(isIn({ furniture: {}, pieces: { "https://example.com/gone": onTheFloor } }, bare)).toBe(false);
+      expect(isIn({ furniture: { "a boat": at(30) }, pieces: {} }, bare)).toBe(false);
+    }
   });
 });

@@ -3,6 +3,7 @@ import type { User } from "@supabase/supabase-js";
 import type { Profile } from "./schema";
 import { handleSchema } from "./schema";
 import { isReserved } from "./account";
+import { arrangedOf, type Rooms } from "./arrange";
 import { getCanon } from "./canon";
 import type { ProfileRecord } from "./database.types";
 import { readShelf, type Kept } from "./shelf";
@@ -36,6 +37,8 @@ export async function currentAccount(): Promise<Account | null> {
 /** A canon, and whether the person looking at it is the person it belongs to. */
 export type AccountCanon = Omit<Profile, "entries"> & {
   readonly entries: readonly Kept[];
+  /** how its owner has the rooms of it, if they have moved anything in them */
+  readonly rooms?: Rooms | undefined;
   /** the owner's side of it — null for everybody else */
   readonly own: { readonly open: boolean } | null;
 };
@@ -67,6 +70,7 @@ export async function accountCanon(handle: string, { asVisitor = true } = {}): P
     readShelf(supabase, data.id),
     asVisitor && (await hasSession()) ? supabase.auth.getUser().then((r) => r.data.user) : null,
   ]);
+  const isTheirs = viewer?.id === data.id;
   return {
     handle: data.handle,
     displayName: data.display_name,
@@ -74,7 +78,9 @@ export async function accountCanon(handle: string, { asVisitor = true } = {}): P
     region: data.region,
     audience: shelf?.open ? "everyone" : data.default_audience,
     entries: shelf?.entries ?? [],
-    own: viewer?.id === data.id ? { open: shelf?.open ?? data.default_audience === "everyone" } : null,
+    // that a room has been put back as it came is for its owner's page to know
+    rooms: isTheirs ? shelf?.rooms : arrangedOf(shelf?.rooms),
+    own: isTheirs ? { open: shelf?.open ?? data.default_audience === "everyone" } : null,
   };
 }
 

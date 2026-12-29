@@ -111,6 +111,8 @@ export async function startStack(options: { port: number; database: string; serv
       PGRST_SERVER_HOST: "127.0.0.1",
       PGRST_SERVER_PORT: String(restPort),
       PGRST_LOG_LEVEL: "crit",
+      // what postgres did to answer, for whoever asks for that: tests/rls counts it
+      PGRST_DB_PLAN_ENABLED: "true",
     },
   });
   const died = new Promise<never>((_, reject) => rest.once("error", reject).once("exit", (code) => reject(new Error(`postgrest stopped (${code})`))));

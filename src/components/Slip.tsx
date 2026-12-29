@@ -11,8 +11,8 @@ export type News = {
   words: string;
   /** what to do about it */
   act?: { label: string; run: () => void };
-  /** where to sign in, if that is what it takes */
-  signIn?: string | undefined;
+  /** where to go about who is signed in, if that is what it takes */
+  door?: { to: string; label: string } | undefined;
   /** the piece whose change did not save: once that is settled there is nothing left to say */
   about?: string;
 };
@@ -43,10 +43,10 @@ export default function Slip({ news, onDone }: { news: News; onDone: () => void 
     <div ref={slip} className={`${styles.slip} ${news.tone === "problem" ? styles.trouble : ""}`} role={news.tone === "problem" ? "alert" : undefined}>
       <p>{news.words}</p>
       <div className={styles.acts}>
-        {news.signIn ? (
+        {news.door ? (
           // in another tab, so that whatever is on this page is still here afterwards
-          <a href={news.signIn} target="_blank" rel="noopener">
-            sign in, in a new tab
+          <a href={news.door.to} target="_blank" rel="noopener">
+            {news.door.label}, in a new tab
           </a>
         ) : null}
         {news.act ? (

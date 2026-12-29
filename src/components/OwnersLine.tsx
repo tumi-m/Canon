@@ -19,7 +19,7 @@ export default function OwnersLine() {
           <span className={`${styles.window} ${open ? styles.lit : ""}`} aria-hidden="true" />
           {open ? (
             <>
-              <b>anyone with the link</b> can see this.
+              <b>anyone with the link</b> can see this.{entries.length ? " they find the room as you leave it." : ""}
             </>
           ) : (
             <>

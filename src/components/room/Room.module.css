@@ -302,8 +302,14 @@
 .asks {
   align-self: center;
   margin-right: auto;
-  padding: 4px 9px 0;
+  /* level with the buttons, which have a rule under them */
+  padding: 4px 9px 3px;
   opacity: 0.72;
+}
+/* and what they are asked, beside the answers to it */
+.question {
+  margin-right: 0;
+  opacity: 1;
 }
 /* the one that does it: paper with ink on it, at the end where the thumb is */
 .board .down {
@@ -1088,6 +1094,18 @@
   }
   .parcelLabel h2 {
     font-size: 27px;
+  }
+}
+
+/* a phone: what they are asked is over the answers to it, which are where they were */
+@media (max-width: 520px) {
+  .doing:has(.question) {
+    flex-wrap: wrap;
+  }
+  .question {
+    flex-basis: 100%;
+    padding: 14px 20px 0;
+    text-align: right;
   }
 }
 

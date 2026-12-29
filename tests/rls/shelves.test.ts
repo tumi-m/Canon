@@ -39,13 +39,17 @@ const entriesSeen = (who: Parameters<typeof rowsAs>[1]) =>
   );
 
 /** The shelves of the fixture whose one piece of their own somebody finds in a table, by its address. */
-const foundBy = (who: Parameters<typeof rowsAs>[1], rows: "works" | "availability") => {
+const foundBy = (who: Parameters<typeof rowsAs>[1], rows: "entries" | "availability") => {
   const at = new Map(admin(url, "select id, canonical_url from works").map(([id, address]) => [id, address]));
-  const ids = rowsAs(url, who, rows === "works" ? "select id from works" : "select work_id from availability");
-  return ids.map(([id]) => at.get(id)!.replace("https://example.com/", "")).sort();
+  const found =
+    rows === "entries"
+      ? rowsAs(url, who, "select distinct address from entries").map(([address]) => address)
+      : rowsAs(url, who, "select work_id from availability").map(([id]) => at.get(id));
+  return found.map((address) => address!.replace("https://example.com/", "")).sort();
 };
 
 const rlsError = /row-level security/;
+const notTheirs = { ok: false, error: expect.stringMatching(/permission denied for table works/) };
 
 beforeAll(() => {
   admin(
@@ -77,13 +81,13 @@ beforeAll(() => {
       where name in ('invited', 'sealed capsule', 'opened capsule');
     insert into household_members (household_owner_id, member_id) values
       ('${OWNER}', '${MEMBER}'), ('${OTHER}', '${NEIGHBOUR}');
-    insert into entries (shelf_id, work_id, title, kind, why)
-      select s.id, w.id, 'a film', 'film', 'because it changed how I see things' from shelves s, works w
+    insert into entries (shelf_id, work_id, address, title, kind, why)
+      select s.id, w.id, w.canonical_url, 'a film', 'film', 'because it changed how I see things' from shelves s, works w
       where w.canonical_url = 'https://example.com/a-film';
     -- and on each shelf something that is on no other, which says by its address where it is
     insert into works (canonical_url) select 'https://example.com/only/' || slug from shelves;
-    insert into entries (shelf_id, work_id, title, kind, why)
-      select s.id, w.id, 'only on ' || s.slug, 'other', 'because' from shelves s
+    insert into entries (shelf_id, work_id, address, title, kind, why)
+      select s.id, w.id, w.canonical_url, 'only on ' || s.slug, 'other', 'because' from shelves s
       join works w on w.canonical_url = 'https://example.com/only/' || s.slug;
     insert into availability (work_id, region, payload)
       select id, 'nz', '{}' from works where canonical_url like '%/only/%';
@@ -188,33 +192,44 @@ describe("what a piece is and where it can be watched", () => {
     const work = () => admin(url, `select id from works where canonical_url = 'https://example.com/only/${slug}'`)[0]![0];
 
     it.each([["signed out", "anon"], ["signed in as somebody else", stranger]] as const)("is zero rows to somebody %s", (_, who) => {
-      expect(rowsAs(url, who, `select * from works where id = '${work()}'`)).toEqual([]);
-      expect(rowsAs(url, who, `select * from works where canonical_url like '%/only/${slug}'`)).toEqual([]);
       expect(rowsAs(url, who, `select * from availability where work_id = '${work()}'`)).toEqual([]);
       expect(rowsAs(url, who, `select * from entries where work_id = '${work()}'`)).toEqual([]);
-      // positive control: whoever put it there gets it, from all three
-      for (const rows of ["works where id", "availability where work_id", "entries where work_id"])
+      expect(rowsAs(url, who, `select * from entries where address like '%/only/${slug}'`)).toEqual([]);
+      // positive control: whoever put it there gets it, from both
+      for (const rows of ["availability where work_id", "entries where work_id"])
         expect(rowsAs(url, owner, `select 1 from ${rows} = '${work()}'`), rows).toHaveLength(1);
     });
   });
 
   it("on a shelf open to everyone, is there for everyone", () => {
     for (const who of ["anon", stranger] as const) {
-      expect(foundBy(who, "works")).toEqual(["a-film", "only/everyone"]);
+      expect(foundBy(who, "entries")).toEqual(["a-film", "only/everyone"]);
       expect(foundBy(who, "availability")).toEqual(["only/everyone"]);
     }
   });
 
   it("is there for who is let in, and no more of it than they are let in to", () => {
     // the capsule is addressed to them, and is not theirs until its date
-    expect(foundBy(invitee, "works")).toEqual(["a-film", "only/everyone", "only/invited", "only/opened"]);
+    expect(foundBy(invitee, "entries")).toEqual(["a-film", "only/everyone", "only/invited", "only/opened"]);
     expect(foundBy(invitee, "availability")).toEqual(["only/everyone", "only/invited", "only/opened"]);
-    expect(foundBy(member, "works")).toEqual(["a-film", "only/everyone", "only/household"]);
-    expect(foundBy(neighbour, "works")).toEqual(["a-film", "only/everyone", "only/theirs"]);
+    expect(foundBy(member, "entries")).toEqual(["a-film", "only/everyone", "only/household"]);
+    expect(foundBy(neighbour, "entries")).toEqual(["a-film", "only/everyone", "only/theirs"]);
     // and what is on no shelf at all is nobody's, the owner of all of these included
-    expect(foundBy(owner, "works")).toEqual(
+    expect(foundBy(owner, "entries")).toEqual(
       ["a-film", ...["everyone", "household", "invited", "opened", "private", "sealed"].map((slug) => `only/${slug}`)],
     );
+  });
+
+  it("is not told by the list of works, which nobody may read any of, whoever they are and whatever is theirs", () => {
+    for (const who of ["anon", stranger, invitee, owner] as const) {
+      // the last two are what postgres notes beside each row, and say which came first
+      for (const what of ["*", "1", "count(*)", "id", "canonical_url", "external_ids", "xmin", "ctid"])
+        expect(as(url, who, `select ${what} from works`), what).toEqual(notTheirs);
+      expect(as(url, who, "select w.canonical_url from entries e join works w on w.id = e.work_id")).toEqual(notTheirs);
+      expect(as(url, who, "select 1 from entries e where exists (select 1 from works w where w.id = e.work_id)")).toEqual(notTheirs);
+    }
+    // positive control: there is something in it
+    expect(admin(url, "select count(*) from works")).toEqual([["9"]]);
   });
 });
 
@@ -223,8 +238,8 @@ describe("writes", () => {
     const result = as(
       url,
       stranger,
-      `insert into entries (shelf_id, work_id, title, kind, why)
-       select s.id, w.id, 'mine now', 'other', 'mine now' from shelves s, works w where s.name = 'everyone'`,
+      `insert into entries (shelf_id, work_id, address, title, kind, why)
+       select s.id, work_for('https://example.com/mine'), 'https://example.com/mine', 'mine now', 'other', 'mine now' from shelves s where s.name = 'everyone'`,
     );
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toMatch(rlsError);
@@ -263,17 +278,17 @@ describe("writes", () => {
   it("nobody writes in the catalogue, or in where things can be watched, by hand", () => {
     const work = admin(url, "select id from works where canonical_url like '%/only/everyone'")[0]![0];
     for (const who of ["anon", stranger, owner] as const) {
-      for (const insert of [
-        "works (canonical_url) values ('https://example.com/x')",
-        `availability (work_id, region, payload) values ('${work}', 'gb', '{}')`,
-      ]) {
-        const result = as(url, who, `insert into ${insert}`);
-        expect(result.ok, insert).toBe(false);
-        if (!result.ok) expect(result.error).toMatch(rlsError);
-      }
+      const result = as(url, who, `insert into availability (work_id, region, payload) values ('${work}', 'gb', '{}')`);
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error).toMatch(rlsError);
       // seen is not owned: this one is on an open shelf, and one of these three put it there
-      expect(rowsAs(url, who, `update works set canonical_url = 'https://example.com/elsewhere' where id = '${work}' returning id`)).toEqual([]);
-      expect(rowsAs(url, who, `delete from works where id = '${work}' returning id`)).toEqual([]);
+      for (const write of [
+        "insert into works (canonical_url) values ('https://example.com/x')",
+        `update works set canonical_url = 'https://example.com/elsewhere' where id = '${work}'`,
+        `delete from works where id = '${work}'`,
+        "truncate works cascade",
+      ])
+        expect(as(url, who, write), write).toEqual(notTheirs);
     }
   });
 
@@ -289,7 +304,106 @@ describe("writes", () => {
     // one somebody keeps in private is found the same way, and nothing about it says that they do
     const theirs = admin(url, "select id from works where canonical_url like '%/only/private'")[0]![0];
     expect(rowsAs(url, stranger, "select work_for('https://example.com/only/private')")).toEqual([[theirs]]);
-    expect(rowsAs(url, stranger, `select work_for('https://example.com/only/private');\nselect * from works where id = '${theirs}'`)).toEqual([[theirs]]);
+    expect(as(url, stranger, `select work_for('https://example.com/only/private');\nselect * from works where id = '${theirs}'`)).toEqual(notTheirs);
+  });
+
+  it("a piece is where its work is, when it is put on and ever after", () => {
+    const put = (work: string, address: string) =>
+      as(
+        url,
+        owner,
+        `insert into entries (shelf_id, work_id, address, title, kind, why)
+         select id, ${work}, ${address}, 'a piece', 'other', 'because' from shelves where name = 'private' returning address`,
+      );
+    const notWhereItIs = { ok: false, error: expect.stringMatching(/entries_address_is_its_works/) };
+    const [here, there] = ["'https://example.com/here'", "'https://example.com/there'"];
+    // there is a work at the other address too, and it is still not this one's
+    expect(rowsAs(url, owner, `select 1 from entries where address = 'https://example.com/a-film' limit 1`)).toHaveLength(1);
+    for (const address of [there, "'https://example.com/a-film'", "'https://example.com/here/'", "'https://EXAMPLE.com/here'", "''"])
+      expect(put(`work_for(${here})`, address), address).toEqual(notWhereItIs);
+    expect(put(`work_for(${here})`, "null")).toMatchObject({ ok: false, error: expect.stringMatching(/null value in column "address"/) });
+
+    const move = (to: string) => as(url, owner, `update entries set ${to} where title = 'only on private' returning address`);
+    expect(move("address = 'https://example.com/a-film'")).toEqual(notWhereItIs);
+    expect(move(`work_id = work_for(${there})`)).toEqual(notWhereItIs);
+    // positive control: with the one its work has, both go through
+    expect(put(`work_for(${here})`, here)).toEqual({ ok: true, rows: [["https://example.com/here"]] });
+    expect(move(`work_id = work_for(${there}), address = ${there}`)).toEqual({ ok: true, rows: [["https://example.com/there"]] });
+  });
+});
+
+describe("where things stand in it", () => {
+  /* What is moved in a room is kept on the shelf, and where a piece has been put on the piece: so each of these says which
+     shelf it is of, and whoever finds one has found something about that shelf. */
+  beforeAll(() => {
+    admin(
+      url,
+      `update shelves set room = jsonb_build_object('den', jsonb_build_object(slug, '{"x": 1, "z": 2, "rot": 3}'::jsonb));
+       update entries e set place = jsonb_build_object('den', jsonb_build_object('on', s.slug)) from shelves s where s.id = e.shelf_id;`,
+    );
+  });
+  const rooms = (who: Parameters<typeof rowsAs>[1]) => rowsAs(url, who, "select jsonb_object_keys(room->'den') from shelves order by 1").map(([of]) => of);
+  const places = (who: Parameters<typeof rowsAs>[1]) => rowsAs(url, who, "select distinct place->'den'->>'on' from entries order by 1").map(([of]) => of);
+
+  it.each([["signed out", "anon"], ["signed in as somebody else", stranger], ["with a household of their own", { user: OTHER }]] as const)(
+    "somebody %s, who is on no list, gets no room and no place from a closed shelf",
+    (_, who) => {
+      const theirs = who === "anon" || who === stranger ? [] : ["theirs"];
+      expect(rooms(who)).toEqual(["everyone", ...theirs]);
+      expect(places(who)).toEqual(["everyone", ...theirs]);
+      // nor by asking for one by what is in it, or whether there is such a thing
+      for (const slug of ["private", "invited", "household", "sealed", "opened"]) {
+        expect(rowsAs(url, who, `select 1 from shelves where room->'den' ? '${slug}'`), slug).toEqual([]);
+        expect(rowsAs(url, who, `select 1 from entries where place @> '{"den": {"on": "${slug}"}}'`), slug).toEqual([]);
+      }
+    },
+  );
+
+  it("an invitee gets the ones they were invited to, and nothing of a capsule before its date", () => {
+    expect(rooms(invitee)).toEqual(["everyone", "invited", "opened"]);
+    expect(places(invitee)).toEqual(["everyone", "invited", "opened"]);
+  });
+
+  it("a household has its own, and not another's", () => {
+    expect(rooms(member)).toEqual(["everyone", "household"]);
+    expect(places(member)).toEqual(["everyone", "household"]);
+    expect(rooms(neighbour)).toEqual(["everyone", "theirs"]);
+    expect(places(neighbour)).toEqual(["everyone", "theirs"]);
+  });
+
+  it("whose it is gets all of it", () => {
+    const all = ["everyone", "household", "invited", "opened", "private", "sealed"];
+    expect(rooms(owner)).toEqual(all);
+    expect(places(owner)).toEqual(all);
+  });
+
+  it("nobody moves anything in a room that is not theirs, however much of it they may see", () => {
+    for (const who of ["anon", stranger, invitee, member, neighbour] as const) {
+      const theirs = (table: string) => `update ${table} set ${table === "shelves" ? "room" : "place"} = '{"den": {}}'`;
+      expect(rowsAs(url, who, `${theirs("shelves")} returning id`)).toEqual([]);
+      expect(rowsAs(url, who, `${theirs("entries")} returning id`)).toEqual([]);
+    }
+    // positive control: whose it is does, in all six
+    expect(rowsAs(url, owner, "update shelves set room = '{}' returning slug")).toHaveLength(6);
+    expect(rowsAs(url, owner, "update entries set place = '{}' returning id")).toHaveLength(12);
+  });
+
+  it.each([
+    ["a room", "shelves", "room", 16384],
+    ["a place", "entries", "place", 2048],
+  ] as const)("%s is an object, and no longer than it may be as it is written out", (_, table, column, most) => {
+    const write = (value: string) => as(url, owner, `update ${table} set ${column} = ${value}`);
+    for (const value of ["'[]'", "'\"den\"'", "'7'", "'null'", "null"]) {
+      const refused = write(value);
+      expect(refused.ok, value).toBe(false);
+      if (!refused.ok) expect(refused.error, value).toMatch(new RegExp(value === "null" ? "not-null" : `${table}_${column}_check`));
+    }
+    // {"a": ""} is nine of them, and they are bytes: a letter that takes three is three
+    const long = (letters: string) => write(`jsonb_build_object('a', ${letters})`);
+    expect(long(`repeat('a', ${most - 9})`).ok).toBe(true);
+    expect(long(`repeat('a', ${most - 8})`).ok).toBe(false);
+    expect(long(`repeat('長', ${Math.floor((most - 9) / 3)})`).ok).toBe(true);
+    expect(long(`repeat('長', ${Math.floor((most - 9) / 3) + 1})`).ok).toBe(false);
   });
 });
 
@@ -355,14 +469,14 @@ describe("the database's own limits", () => {
   });
 });
 
-describe("what people kept before what it is called was theirs to say", () => {
-  // a database that has only had the first migration, with things in it, and then has the second
+describe("what people kept before what it is called, and where it is, was on the piece itself", () => {
+  // a database that has had one migration, with things in it, and then the second, with more, and the third, with more again, and then the rest
   const server = process.env.RLS_DATABASE_URL!;
   const name = `canon_rls_before_${process.pid}_${Date.now()}`;
   const before = onDatabase(server, name);
 
   beforeAll(() => {
-    const [first, second] = migrations() as [string, string];
+    const [first, second, third, ...since] = migrations() as [string, string, string, ...string[]];
     admin(server, `create database ${name}`);
     admin(before, shim());
     admin(before, first);
@@ -385,6 +499,29 @@ describe("what people kept before what it is called was theirs to say", () => {
       `,
     );
     admin(before, second);
+    admin(
+      before,
+      `
+      -- both of them again, under names of their own, and one that only one of them has
+      insert into entries (shelf_id, work_id, title, kind, why, position)
+        select s.id, work_for('https://example.com/essay'), 'an essay, to ' || p.handle, 'article', 'because article', 2048
+        from shelves s join profiles p on p.id = s.owner_id;
+      insert into entries (shelf_id, work_id, title, kind, why, position)
+        select id, work_for('https://example.com/' || repeat('é', 1014)), 'a long way off', 'youtube', 'because youtube', 3072
+        from shelves where owner_id = '${STRANGER}';
+      `,
+    );
+    admin(before, third);
+    admin(
+      before,
+      `
+      -- and one that had to say where it is itself, before it could say where it stands
+      insert into entries (shelf_id, work_id, address, title, kind, why, position)
+        select id, work_for('https://example.com/set'), 'https://example.com/set', 'a set', 'youtube', 'because youtube', 4096
+        from shelves where owner_id = '${OWNER}';
+      `,
+    );
+    for (const sql of since) admin(before, sql);
   });
   afterAll(() => {
     admin(server, `drop database if exists ${name} with (force)`);
@@ -393,27 +530,75 @@ describe("what people kept before what it is called was theirs to say", () => {
   const keptBy = (id: string) =>
     admin(
       before,
-      `select e.title, e.kind, coalesce(e.runtime, 'not said'), e.why, e.weight, e.highlighted, e.position, w.canonical_url
-       from entries e join works w on w.id = e.work_id join shelves s on s.id = e.shelf_id where s.owner_id = '${id}' order by e.kind`,
+      `select e.title, e.kind, coalesce(e.runtime, 'not said'), e.why, e.weight, e.highlighted, e.position, e.address
+       from entries e join shelves s on s.id = e.shelf_id where s.owner_id = '${id}' order by e.kind`,
     );
 
   it("is called what it was called, on every shelf it was on, and nothing else about it has changed", () => {
     const film = ["a film", "film", "1hr 47m", "because film", "3", "t", "1024", "https://example.com/film"];
+    const essay = (to: string) => [`an essay, to ${to}`, "article", "not said", "because article", "2", "f", "2048", "https://example.com/essay"];
     expect(keptBy(OWNER)).toEqual([
+      essay("owner"),
       film,
       // a length longer than one may be is not cut into another length. it is one nobody has said
       ["長".repeat(200), "tv", "not said", "because tv", "3", "t", "1024", "https://example.com/series"],
+      ["a set", "youtube", "not said", "because youtube", "2", "f", "4096", "https://example.com/set"],
     ]);
-    expect(keptBy(STRANGER)).toEqual([film, ["a song", "music", "not said", "because music", "3", "t", "1024", "https://example.com/song"]]);
-    // one work still, whoever keeps it
-    expect(admin(before, "select count(*), count(distinct work_id) from entries")).toEqual([["4", "3"]]);
+    expect(keptBy(STRANGER)).toEqual([
+      essay("stranger"),
+      film,
+      ["a song", "music", "not said", "because music", "3", "t", "1024", "https://example.com/song"],
+      // the longest one may be, in letters of two bytes
+      ["a long way off", "youtube", "not said", "because youtube", "2", "f", "3072", `https://example.com/${"é".repeat(1014)}`],
+    ]);
+    // one work still, whoever keeps it, and every piece where its work is
+    expect(admin(before, "select count(*), count(distinct work_id) from entries")).toEqual([["8", "6"]]);
+    expect(admin(before, "select 1 from entries e join works w on w.id = e.work_id where e.address <> w.canonical_url")).toEqual([]);
+    // and nobody had moved any of it anywhere
+    expect(admin(before, "select distinct room, place from shelves s join entries e on e.shelf_id = s.id")).toEqual([["{}", "{}"]]);
   });
 
   it("is seen by who can see the shelf, as anything put on since is", () => {
     const seen = (who: Parameters<typeof rowsAs>[1]) =>
-      rowsAs(before, who, "select canonical_url from works order by 1").map(([address]) => address!.replace("https://example.com/", ""));
-    expect(seen("anon")).toEqual(["film", "series"]);
-    expect(seen(owner)).toEqual(["film", "series"]);
-    expect(seen(stranger)).toEqual(["film", "series", "song"]);
+      rowsAs(before, who, "select distinct address from entries").map(([address]) => address!.replace("https://example.com/", "")).sort();
+    expect(seen("anon")).toEqual(["essay", "film", "series", "set"]);
+    expect(seen(owner)).toEqual(["essay", "film", "series", "set"]);
+    expect(seen(stranger)).toEqual(["essay", "film", "series", "set", "song", "é".repeat(1014)]);
+    expect(as(before, stranger, "select canonical_url from works")).toEqual(notTheirs);
+  });
+});
+
+describe("a room from before there was anywhere to keep where things stand in it", () => {
+  const server = process.env.RLS_DATABASE_URL!;
+  const name = `canon_rls_bare_${process.pid}_${Date.now()}`;
+  const bare = onDatabase(server, name);
+
+  // the first two, somebody with a shelf, and then everything since, in order
+  beforeAll(() => {
+    const [first, second, ...since] = migrations() as [string, string, ...string[]];
+    expect(since.filter((sql) => /add column room/.test(sql))).toHaveLength(1);
+    admin(server, `create database ${name}`);
+    for (const sql of [shim(), first, second]) admin(bare, sql);
+    admin(
+      bare,
+      `
+      insert into auth.users (id) values ('${OWNER}');
+      insert into profiles (id, handle, display_name) values ('${OWNER}', 'owner', 'Owner');
+      insert into works (canonical_url) values ('https://example.com/film'), ('https://example.com/song');
+      insert into shelves (owner_id, name, slug, audience) values ('${OWNER}', 'the canon', 'canon', 'everyone');
+      insert into entries (shelf_id, work_id, title, kind, why) select s.id, w.id, 'a thing', 'other', 'because' from shelves s, works w;
+      `,
+    );
+    for (const sql of since) admin(bare, sql);
+  });
+  afterAll(() => {
+    admin(server, `drop database if exists ${name} with (force)`);
+  });
+
+  it("comes through with nothing moved in it, and so does everything on it", () => {
+    for (const who of ["anon", owner] as const) {
+      expect(rowsAs(bare, who, "select room from shelves")).toEqual([["{}"]]);
+      expect(rowsAs(bare, who, "select title, place from entries")).toEqual([["a thing", "{}"], ["a thing", "{}"]]);
+    }
   });
 });

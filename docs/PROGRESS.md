@@ -10,12 +10,12 @@ milestone; update it before finishing one.
 | Milestone | State |
 |---|---|
 | **M0 · Foundation** | ✅ done |
-| **M1 · Schema & RLS** | 🟡 both migrations are **approved**, and their row level security is **proved against a real Postgres** (`tests/rls/`, 48 tests, in CI). **Not applied to Supabase yet** — that is `npx supabase db push`, by hand, once a project exists; then generate `database.types.ts` |
+| **M1 · Schema & RLS** | 🟡 the four migrations are **approved**, and their row level security is **proved against a real Postgres** (`tests/rls/`, 73 tests, in CI). **Not applied to Supabase yet** — that is `npx supabase db push`, by hand, once a project exists; then generate `database.types.ts` |
 | **M2 · Auth & profile** | 🟡 **built**: Google, Apple and email-link sign-in, claiming a handle, the account page, `/[handle]` resolving accounts. **Switched off until the Supabase keys are set** in Vercel and the providers configured (README → Accounts) |
 | **M3 · Entries & the text view** | 🟡 **built**: adding, rewriting, reordering, moving, taking off and putting back, open or closed, moving drafts in, titles looked up from the link (and lengths where a page states one, which YouTube's answer does not), link previews. Proved end to end against a real Postgres. **Live when M2 is** — and the plan's own bar, a ten-piece canon in under five minutes with a stopwatch, has not been timed with a person |
 | **M3.5 · YouTube** | ✅ id parsing, embeds, thumbnails, and the channel dial in the room |
-| **M4 · Availability layer** | 🟡 the shape is built (per-region offers, a credit on every item, no synthesised deep links). **The data in it is a sample written by hand** and says so on every item; the live TMDB fetch and Redis cache are not built — **blocked**: needs `TMDB_API_KEY` |
-| **M5 · The room** | ✅ shipping — five buildings made of scanned furniture and photographed materials, each with a plan of its own, lit by their own lamps with measured bounced light, reflections and soft shadows; the memory palace over the mantel; the television on a 90s monitor; a path-traced still on request. **A link pasted in the room is a piece in your hands to put where you like, and the furniture can be moved about**: kept in the browser it was done in, because showing it to a visitor needs two columns the schema does not have. Loaded only when opened. **Not yet seen on a real graphics card** |
+| **M4 · Availability layer** | 🟡 the shape is built (per-region offers, a credit on every item, no synthesised deep links). **The data in it is a sample written by hand** and says so on every item; the live TMDB fetch and Redis cache are not built — **blocked**: needs `TMDB_API_KEY`. Nothing reads the `availability` table yet, and its policy is written the way that made an open shelf slow, asking every piece that is the same work in turn, so it wants putting right before anything does |
+| **M5 · The room** | ✅ shipping — five buildings made of scanned furniture and photographed materials, each with a plan of its own, lit by their own lamps with measured bounced light, reflections and soft shadows; the memory palace over the mantel; the television on a 90s monitor; a path-traced still on request. **A link pasted in the room is a piece in your hands to put where you like, and the furniture can be moved about**: on your own canon it is kept with it and is how a visitor finds the room, and anywhere else it is kept in the browser it was done in. Loaded only when opened. **Not yet seen on a real graphics card** |
 | **M6 · Audiences, invites, capsules** | 🟡 the database enforces all four audiences and the capsule's date; the page offers only the second and the last — closed, which is `invited` with nobody invited, or anyone with the link. Inviting by name, households and making a capsule have no interface |
 | **M7 · Membership** | ⬜ not started — **blocked**: needs Stripe keys |
 | **M8 · Regional archive** | ⬜ not started |
@@ -62,7 +62,7 @@ table written by hand, each answer says "an example, not looked up", and
 JustWatch and TMDB are credited with none of it. Accounts stay switched off — no
 sign-in link anywhere — until a real Supabase project's keys are set.
 
-Specifically: neither migration is applied to any Supabase project; no account
+Specifically: no migration is applied to any Supabase project; no account
 deletion (it needs the service-role key, which belongs in
 `src/lib/supabase/admin.ts` only, and was not needed for anything else); no
 payments; no notes on a piece, though the database has room for them.
@@ -71,20 +71,31 @@ payments; no notes on a piece, though the database has room for them.
 security, not by the app.** Nothing in `src/lib/` keeps anybody out of
 anything, by design.
 
-**The second migration goes with the first, and with the app as it is now.**
+**The four migrations go together, and with the app as it is now.**
 `0002_titles_on_entries.sql` puts what a piece is called, what it is and how
 long it takes on `entries`, as each person says it. That leaves an address in
-`works`, read only by who can see a shelf it is on and put there only through
-`work_for`. It also has the limits only the app used to keep: a web address of
+`works`, put there only through `work_for`. `0003_addresses_on_entries.sql` puts
+a copy of it on `entries`, held to the work's by a foreign key, and nobody may
+read `works` at all. README → Accounts has what is left to settle.
+The second also has the limits only the app used to keep: a web address of
 at most 2,048 bytes, a length of at most 20 characters, and the site's own
 handles, which are `RESERVED` in `src/lib/account.ts`. **A new one goes in both**,
 so it takes a migration; a test fails if they differ. A piece cannot be given
 another title once it is on a shelf: there is no form for it yet.
 
+`0004_where_things_stand.sql` puts how an owner has arranged their rooms on
+`shelves.room`, and where a piece stands on `entries.place`. Nothing in the
+database looks inside either but to see that it is an object and not too big, so
+what is read out of them is checked like anything anybody typed (`roomsFrom` in
+`src/lib/arrange.ts`). Each has a `times` in it that goes up with every write,
+and is only written if that is what it was when it was read: **write them
+through `furnish` in `shelf.ts` and nothing else**, or two devices undo each
+other.
+
 ## What the next session needs to know
 
 1. **Accounts are built and waiting on the project's owner**, in this order:
-   a Supabase project; both migrations applied (`npx supabase db push` — in the
+   a Supabase project; every migration applied (`npx supabase db push` — in the
    agent's deny list on purpose); the two public keys in Vercel and a redeploy; the
    redirect URLs; then the Google and Apple providers. README → Accounts has
    each step. The Apple client secret expires after at most six months; somebody

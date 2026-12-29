@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { inThisBrowser, type Rooms } from "@/lib/arrange";
 import { changeDraft, loadDrafts, returnDraft } from "@/lib/drafts";
 import { anchorOf, placeInTier } from "@/lib/keeping";
 import type { Entry, Region } from "@/lib/schema";
@@ -53,6 +54,7 @@ export default function RoomLauncher({
   region,
   displayName,
   handle,
+  rooms,
   listHref,
   on = "wall",
 }: {
@@ -61,6 +63,8 @@ export default function RoomLauncher({
   displayName: string;
   /** whose canon: what drafts added here are kept under */
   handle: string;
+  /** how its owner has the rooms of it, if they have moved anything */
+  rooms?: Rooms | undefined;
   /** where "read it as a list" goes: this canon, this region, the list view */
   listHref: string;
   /** what the doors are drawn against */
@@ -81,7 +85,10 @@ export default function RoomLauncher({
   }, [entries, mine, drafts]);
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState<string | null>(null);
-  const [venue, setVenue] = useState<VenueId>(DEFAULT_VENUE);
+  // the door you come to first is the one to the room they last moved something in
+  const door = rooms?.door ?? DEFAULT_VENUE;
+  const [venue, setVenue] = useState<VenueId>(door);
+  const keeps = useMemo(() => keeping?.room ?? inThisBrowser(handle, rooms), [keeping?.room, handle, rooms]);
   useEffect(() => {
     if (performance.now() - parting.at < 10_000 && parting.words) setNote(parting.words);
     parting = { words: "", at: 0 };
@@ -165,8 +172,10 @@ export default function RoomLauncher({
       {open ? (
         <Room
           entries={shelved}
-          handle={handle}
+          keeps={keeps}
           own={!!keeping}
+          open={!!keeping?.open}
+          door={door}
           // the very piece that is on the shelf now, so that nothing with the same address is ever taken for it
           onAdd={(link) => (keeping ? keeping.add(link) : keepDraft(handle, link))}
           news={keeping?.news}
