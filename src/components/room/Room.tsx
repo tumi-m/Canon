@@ -2230,7 +2230,14 @@ function RoomScene({
           ) : arranging ? (
             <div className={`${styles.group} ${styles.doing}`} role="group" aria-label="rearranging the room">
               <span className={`${styles.asks} ${asking ? styles.question : ""}`} role="status">
-                {asking ? (open ? "put it back for everybody?" : "put it all back?") : "pick something up."}
+                {asking ? (
+                  open ? "put it back for everybody?" : "put it all back?"
+                ) : (
+                  <>
+                    <span className={styles.whole}>pick something up.</span>
+                    <span className={styles.brief} aria-hidden="true">pick one up.</span>
+                  </>
+                )}
               </span>
               {asking ? (
                 <button

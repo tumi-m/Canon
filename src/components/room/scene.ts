@@ -1010,7 +1010,7 @@ export function buildStage(
           channelCount
             ? [
                 { text: "take a seat", size: 118, colour: "#1f0d08", font: "spine" },
-                { text: `${channelCount} channels of this canon`, size: 34, colour: "#26160e", gap: 6 },
+                { text: `${channelCount} ${channelCount === 1 ? "channel" : "channels"} of this canon`, size: 34, colour: "#26160e", gap: 6 },
                 { text: "press T to watch", size: 34, colour: "#26160e", gap: 30 },
               ]
             : [
@@ -1022,7 +1022,7 @@ export function buildStage(
           channelCount
             ? [
                 { text: "the set", size: 64, colour: "#7fa892", font: "spine" },
-                { text: `${channelCount} channels of ${entries.length ? "this canon" : "nothing"}`, size: 24, colour: "#56705f", gap: 14 },
+                { text: `${channelCount} ${channelCount === 1 ? "channel" : "channels"} of ${entries.length ? "this canon" : "nothing"}`, size: 24, colour: "#56705f", gap: 14 },
                 { text: "press T to watch", size: 24, colour: "#9fd4b8", gap: 26 },
               ]
             : [
