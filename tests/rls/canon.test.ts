@@ -602,6 +602,9 @@ describe("where things stand in the rooms of it", () => {
     // a long list of nothing is put down for its size, and not gone through first: that takes longer than anybody has
     const noughts = `set local statement_timeout = '5s'; update shelves set room = jsonb_build_object('a', (select jsonb_agg(0) from generate_series(1, 400000))) where owner_id = '${yan.id}'`;
     expect(inDatabaseAs(stack.database, { user: yan.id }, noughts)).toEqual({ ok: false, error: expect.stringMatching(/shelves_room_check/) });
+    // nor is it for whoever asks to say that there is room for it
+    const all = `set local statement_timeout = '5s'; select fits((select jsonb_agg(0) from generate_series(1, 400000)), 500000000)`;
+    expect(rowsAs(stack.database, { user: yan.id }, all)).toEqual([["f"]]);
     // and nobody who has not signed in may ask
     const asked = await fetch(`${stack.url}/rest/v1/rpc/fits`, { method: "POST", body: '{"value": {}, "most": 9}', headers: { apikey: ANON_KEY, "content-type": "application/json" } });
     expect(await asked.json()).toMatchObject({ code: "42501" });

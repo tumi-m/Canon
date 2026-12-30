@@ -105,8 +105,8 @@ project does not. **`notes`, `invites`, `household_members` and `availability`
 are open to nobody on a project like that, and the policies on `notes` and
 `availability` still ask in the slow way**: whatever first reads one of them
 brings a `grant` and a policy like those on `entries` in its own migration.
-**One line of it wants changing before any of this is switched on**: README →
-Accounts says why.
+**`fits` is for columns with room for 16,384 bytes at the most**, whatever it is
+told: one with room for more takes a function of its own.
 
 ## What the next session needs to know
 

@@ -569,12 +569,6 @@ so](https://github.com/orgs/supabase/discussions/45329): this one says so, for
 table the app reads takes a `grant` in its own migration**; the browser tests
 run on a project like that, and stop if it is forgotten.
 
-**Do not switch it on yet: one line of that wants changing.** `fits` is told by
-whoever asks what the most is, and anybody signed in may ask. Told an enormous
-one, it goes through a long list of noughts for as long as the request is
-allowed to take, and a few of those at once are a server with no time for
-anybody else.
-
 **Switching it on** — the parts only the project's owner can do:
 
 1. **Supabase.** Create a project. Link and apply the migrations yourself —
