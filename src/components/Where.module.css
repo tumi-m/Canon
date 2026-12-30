@@ -1,0 +1,21 @@
+.where {
+  font: 400 18px/1.45 var(--serif);
+  color: inherit;
+}
+.where a {
+  font-weight: 650;
+}
+.credit {
+  display: block;
+  margin-top: 3px;
+  font: 400 12px/1.4 var(--mono);
+  color: var(--ink-soft);
+}
+.where a {
+  padding-block: 4px;
+}
+@media (pointer: coarse) {
+  .where a {
+    padding-block: 12px;
+  }
+}

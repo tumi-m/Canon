@@ -1,0 +1,46 @@
+/* The way into the room, on the page: five doors standing on one step. */
+
+.way {
+  min-width: 0;
+}
+.step {
+  position: relative;
+  display: block;
+  width: 100%;
+  /* the same edge the shelves have */
+  border-top: 4px solid var(--timber);
+}
+.blurb,
+.note {
+  padding-top: 12px;
+  color: var(--ink-soft);
+  font: 400 17px/1.35 var(--serif);
+  text-wrap: pretty;
+}
+/* two lines of it, whichever door it is about, so that nothing below moves */
+.blurb {
+  min-height: calc(2.7em + 12px);
+}
+.note {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* the few hundred milliseconds between the press and the room's code arriving */
+.pending {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--night);
+  color: var(--phos-dim);
+  font: 400 13px/1.5 var(--mono);
+  animation: pendingIn 0.3s ease-out both;
+}
+@keyframes pendingIn {
+  from {
+    opacity: 0;
+  }
+}

@@ -1,0 +1,87 @@
+.shelf {
+  /* how thick the first piece might be */
+  --place: 27.6vw;
+  /* the one line everything in the dashes hangs on, on the paper and off it */
+  --inset: clamp(18px, 1.9vw, 34px);
+}
+.stands {
+  display: grid;
+  grid-template-columns: var(--place) minmax(0, 1fr);
+  gap: 48px;
+  align-items: end;
+  padding: 0 var(--gut);
+}
+/* the ruler starts at the left, and so does the first piece. what is said about it stands after it */
+.beside {
+  order: 1;
+}
+.place {
+  /* as tall as what stands on the shelf on the front page */
+  min-height: calc(340 * 100vw / 1328);
+  height: auto;
+  gap: 0;
+  padding: 0;
+}
+.says {
+  container-type: inline-size;
+  padding: 18px var(--inset);
+  font: 400 clamp(20px, 1.7vw, 32px) / 1.2 var(--serif);
+  overflow-wrap: anywhere;
+}
+/* cream stock whatever the hour, lying over the dashes, which are 2px, and 3px past them */
+.card {
+  --ink: var(--press);
+  --on-ink: var(--card);
+  --focus: var(--press);
+  color-scheme: light;
+  --past: 5px;
+  margin: 0 calc(-1 * var(--past));
+  /* what it sticks out by is given back inside, and what is written on it is on the line of what is not */
+  padding: clamp(16px, 1.6vw, 26px) calc(var(--inset) + var(--past)) clamp(20px, 1.8vw, 30px);
+  background: var(--band-great);
+  color: var(--press);
+  box-shadow: 0 2px 0 color-mix(in srgb, var(--card) 45%, var(--press));
+}
+.under {
+  min-height: 48px;
+  padding: 14px var(--inset) 18px;
+  font: 400 17px/1.35 var(--serif);
+  text-wrap: pretty;
+}
+
+.board {
+  height: 40px;
+  padding: 0 var(--gut);
+  background: var(--night);
+  border-top: 4px solid var(--timber);
+  color: var(--phos-dim);
+  font: 400 12px/1 var(--mono);
+}
+.board span {
+  display: block;
+  height: 20px;
+  padding: 10px 0 0 6px;
+  border-left: 1px solid;
+}
+.board span::before {
+  content: "0h";
+}
+
+/* the words and the place are over each other before the place is too narrow to write in */
+@media (max-width: 860px) {
+  .shelf {
+    --place: min(100%, 460px);
+  }
+  .stands {
+    grid-template-columns: minmax(0, var(--place));
+    gap: 36px;
+    /* what is beside it is over it now, and has the whole width */
+    & > .beside {
+      order: 0;
+      width: calc(100vw - 2 * var(--gut));
+    }
+  }
+  .place {
+    min-height: 300px;
+  }
+}

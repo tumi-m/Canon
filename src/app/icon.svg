@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- three pieces on a board, the thick red one the one that changed you. whole units, so it is sharp at 16 and 32 -->
+  <path fill="#14201b" d="M0 0h32v32H0z"/>
+  <path fill="#fcf6e7" d="M4 8h4v16H4z"/>
+  <path fill="#c2261b" d="M8 4h12v20H8z"/>
+  <path fill="#a9c3b0" d="M22 10h6v14h-6z"/>
+  <path fill="#e8923a" d="M0 24h32v2H0z"/>
+</svg>
